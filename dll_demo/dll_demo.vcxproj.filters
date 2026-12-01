@@ -29,6 +29,7 @@
       <Filter>pch</Filter>
     </ClInclude>
     <ClInclude Include="hooks.h" />
+    <ClInclude Include="discovery.h" />
     <ClInclude Include="third_party\minhook\include\MinHook.h">
       <Filter>third_party\minhook\include</Filter>
     </ClInclude>
@@ -60,6 +61,7 @@
     </ClCompile>
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="present.cpp" />
+    <ClCompile Include="discovery.cpp" />
     <ClCompile Include="third_party\minhook\src\buffer.c">
       <Filter>third_party\minhook\src</Filter>
     </ClCompile>

@@ -1,48 +1,107 @@
-cmake_minimum_required(VERSION 3.15)
-project(flashgui VERSION 1.0.0 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.21)
+project(flashgui VERSION 1.0.0 LANGUAGES C CXX)
 
-# Library target
+if(NOT WIN32)
+    message(FATAL_ERROR "flashgui is Win32 only (Direct3D 11 and 12)")
+endif()
+
+option(FLASHGUI_BUILD_EXAMPLES "Build exe_demo and hosted_demo" OFF)
+option(FLASHGUI_STATIC_RUNTIME "Use the static crt (/MT, /MTd) when CMAKE_MSVC_RUNTIME_LIBRARY is not set" OFF)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+# the crt follows CMAKE_MSVC_RUNTIME_LIBRARY (vcpkg port builds set it from the triplet), cmake's default is /MD, /MDd.
+# whatever links flashgui has to use the same one
+if(FLASHGUI_STATIC_RUNTIME AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+# d3dx12.h, only the library's own sources include it
+find_package(directx-headers CONFIG REQUIRED)
+
 add_library(flashgui STATIC
-    flashgui/renderer.cpp
-    flashgui/fonts.cpp
-    flashgui/dxgicontext.cpp
-    flashgui/procmanager.cpp
+    flashgui/dx11_backend.cpp
+    flashgui/dx12_backend.cpp
     flashgui/flashgui.cpp
+    flashgui/fonts.cpp
+    flashgui/input.cpp
     flashgui/pch.cpp
-    # Add other source files
+    flashgui/renderer.cpp
+    flashgui/win32_input.cpp
+    flashgui/window.cpp
+    flashgui/shaders/quad_ps.c
+    flashgui/shaders/quad_vs.c
 )
+add_library(flashgui::flashgui ALIAS flashgui)
 
 target_include_directories(flashgui
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/flashgui/include>
-        $<INSTALL_INTERFACE:include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/flashgui
 )
 
-target_compile_features(flashgui PUBLIC cxx_std_17)
+# the library is built as c++latest / clatest like the vcxproj, the public headers only need c++17
+set_target_properties(flashgui PROPERTIES
+    CXX_STANDARD 23
+    CXX_STANDARD_REQUIRED ON
+    C_STANDARD 23
+    C_STANDARD_REQUIRED ON
+)
+target_compile_features(flashgui INTERFACE cxx_std_17)
 
-# Find dependencies
-find_package(directx-headers CONFIG REQUIRED)
-find_package(directxtk12 CONFIG REQUIRED)
-
-target_link_libraries(flashgui
-    PUBLIC
-        Microsoft::DirectX-Headers
-        Microsoft::DirectXTK12
-        d3d12.lib
-        dxgi.lib
-        dwrite.lib
+target_compile_definitions(flashgui PRIVATE
+    NOMINMAX
+    UNICODE
+    _UNICODE
+    _LIB
 )
 
-# Installation
-include(GNUInstallDirs)
+target_compile_options(flashgui PRIVATE /W3 /sdl /permissive- /utf-8)
+
+target_precompile_headers(flashgui PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/flashgui/pch.h>)
+
+target_link_libraries(flashgui
+    PRIVATE
+        $<BUILD_INTERFACE:Microsoft::DirectX-Headers>
+    PUBLIC
+        d3d11
+        d3d12
+        dxgi
+        dcomp # per_pixel_alpha binds the swapchain to the window through directcomposition
+        d3dcompiler
+        dwrite
+        dxguid # IID_ID3D12Device from d3dx12's UpdateSubresources, the .sln gets it from vcpkg's DirectX-Guids auto-link
+)
+
+if(FLASHGUI_BUILD_EXAMPLES)
+    add_executable(exe_demo WIN32
+        exe_demo/pch.cpp
+        exe_demo/winmain.cpp
+    )
+    set_target_properties(exe_demo PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    target_compile_definitions(exe_demo PRIVATE NOMINMAX UNICODE _UNICODE)
+    target_compile_options(exe_demo PRIVATE /W3 /sdl /permissive- /utf-8)
+    target_precompile_headers(exe_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/exe_demo/pch.h)
+    target_link_libraries(exe_demo PRIVATE flashgui)
+
+    add_executable(hosted_demo
+        hosted_demo/pch.cpp
+        hosted_demo/user_swapchain.cpp
+        hosted_demo/winmain.cpp
+    )
+    set_target_properties(hosted_demo PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    target_compile_definitions(hosted_demo PRIVATE NOMINMAX UNICODE _UNICODE)
+    target_compile_options(hosted_demo PRIVATE /W3 /sdl /permissive- /utf-8)
+    target_precompile_headers(hosted_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/hosted_demo/pch.h)
+    target_link_libraries(hosted_demo PRIVATE flashgui)
+endif()
 
 install(TARGETS flashgui
     EXPORT flashgui-targets
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
 install(DIRECTORY flashgui/include/
@@ -54,9 +113,6 @@ install(EXPORT flashgui-targets
     NAMESPACE flashgui::
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/flashgui
 )
-
-# Create config file
-include(CMakePackageConfigHelpers)
 
 configure_package_config_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/flashgui-config.cmake.in

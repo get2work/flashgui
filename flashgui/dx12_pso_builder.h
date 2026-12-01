@@ -4,8 +4,6 @@
 #include <string>
 #include <vector>
 #include <iostream>
-#include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <directx/d3dx12.h>
 
@@ -125,7 +123,7 @@ namespace fgui {
 			m_blend_desc.RenderTarget[0].BlendOp = D3D12_BLEND_OP_ADD;
 			// premultiplied RGB requires alpha blending to accumulate correctly as well
 			m_blend_desc.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ONE;
-			m_blend_desc.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA; // was D3D12_BLEND_ZERO
+			m_blend_desc.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
 			m_blend_desc.RenderTarget[0].BlendOpAlpha = D3D12_BLEND_OP_ADD;
 			m_blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 			return *this;
@@ -183,20 +181,6 @@ namespace fgui {
 				throw std::runtime_error("Root signature must be set");
 			}
 
-			// Feature query: ResourceHeapTier for diagnostics
-			D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
-			HRESULT hrOpt = m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
-			if (SUCCEEDED(hrOpt)) {
-				std::ostringstream oss;
-				oss << "[flashgui] D3D12_OPTIONS.ResourceHeapTier = " << static_cast<int>(options.ResourceHeapTier) << "\n";
-				OutputDebugStringA(oss.str().c_str());
-				std::cerr << oss.str();
-			} else {
-				std::string msg = "CheckFeatureSupport(D3D12_OPTIONS) failed, HRESULT: " + std::to_string(hrOpt) + "\n";
-				OutputDebugStringA(msg.c_str());
-				std::cerr << msg;
-			}
-
 			// Validate required fields
 			if (m_num_render_targets == 0) {
 				throw std::runtime_error("At least one render target must be set");
@@ -210,19 +194,19 @@ namespace fgui {
 			}
 
 			// Input layout handling: if empty but allowed, zero it out for PSO desc
-			D3D12_INPUT_LAYOUT_DESC inputLayoutDesc = {};
+			D3D12_INPUT_LAYOUT_DESC input_layout_desc = {};
 			if (!m_allow_empty_input_layout) {
 				if (m_input_layout.pInputElementDescs == nullptr || m_input_layout.NumElements == 0) {
 					throw std::runtime_error("Input layout must be set and cannot be empty");
 				}
-				inputLayoutDesc = m_input_layout;
+				input_layout_desc = m_input_layout;
 			} else {
 				// If allowed and no elements provided, keep empty input layout
 				if (m_input_layout.NumElements > 0 && m_input_layout.pInputElementDescs != nullptr) {
-					inputLayoutDesc = m_input_layout;
+					input_layout_desc = m_input_layout;
 				} else {
-					inputLayoutDesc.NumElements = 0;
-					inputLayoutDesc.pInputElementDescs = nullptr;
+					input_layout_desc.NumElements = 0;
+					input_layout_desc.pInputElementDescs = nullptr;
 				}
 			}
 
@@ -233,7 +217,7 @@ namespace fgui {
 			pso_desc.BlendState = m_blend_desc;
 			pso_desc.RasterizerState = m_rasterizer_desc;
 			pso_desc.DepthStencilState = m_depth_stencil_desc;
-			pso_desc.InputLayout = inputLayoutDesc;
+			pso_desc.InputLayout = input_layout_desc;
 			pso_desc.PrimitiveTopologyType = m_primitive_topology;
 			pso_desc.SampleDesc = m_sample_desc;
 			pso_desc.SampleMask = m_sample_mask;

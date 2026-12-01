@@ -364,3 +364,7 @@ FodyWeavers.xsd
 
 # All vcpkg_installed files
 /vcpkg_installed/
+
+# Scratch builds / harnesses and agent workspace
+/_scratch/
+/.enma/

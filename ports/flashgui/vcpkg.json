@@ -1,7 +1,7 @@
 {
   "name": "flashgui",
   "version-string": "1.0.0",
-  "description": "Direct3D 12 immediate mode GUI rendering library",
+  "description": "Direct3D 11 and 12 immediate mode GUI rendering library",
   "homepage": "https://github.com/get2work/flashgui",
   "license": "MIT",
   "dependencies": [
@@ -13,8 +13,7 @@
       "name": "vcpkg-cmake-config",
       "host": true
     },
-    "directx-headers",
-    "directxtk12"
+    "directx-headers"
   ],
   "supports": "windows & !uwp"
 }

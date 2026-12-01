@@ -1,240 +1,177 @@
 #include "pch.h"
-#include "include/flashgui.h"
+#include "include/flashgui_dx11.h"
+#include "include/flashgui_dx12.h"
+#include "dx11_backend.h"
+#include "dx12_backend.h"
+
+// link at the consumer, rather than merging two import libraries into flashgui.lib
+#pragma comment(lib, "d3d11.lib")
 
 using Microsoft::WRL::ComPtr;
 
 namespace fgui {
+	std::unique_ptr<c_window> window;
+	std::unique_ptr<c_renderer> render;
 
-	//global definitions
-	std::unique_ptr<c_renderer> render = nullptr;
-	std::unique_ptr<c_process> process = nullptr;
-
-	hook_data hk::hookinfo = {};
-
-	hk::fn_present hk::o_present = nullptr;
-	hk::fn_resize_buffers hk::o_resize_buffers = nullptr;
-
-	bool initialize(UINT buffer_count, IDXGISwapChain3* swapchain, ID3D12CommandQueue* cmd_queue) {
-		if (!render) {
-			process = std::make_unique<c_process>();
-
-			render = std::make_unique<c_renderer>(D3D_FEATURE_LEVEL_12_1, buffer_count);
-
-			if (!render) {
-				std::cerr << "[flashgui] Failed to create renderer instance" << std::endl;
-				return false; // initialization failed
-			}
-
-			render->initialize(swapchain, cmd_queue);
-
-			SetWindowLongPtr(process->window.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(render.get()));	
+	struct s_backend_access {
+		static c_backend* get() {
+			return render ? render->m_backend.get() : nullptr;
 		}
-		return true; // initialization successful
+	};
+
+	static bool validate_window(HWND hwnd) {
+		if (IsWindow(hwnd))
+			return true;
+
+		std::cerr << "[flashgui] Initialization needs a valid window" << std::endl;
+		return false;
 	}
 
-	bool initialize(UINT buffer_count, render_mode draw_mode, HWND in_hwnd) {
+	template <typename t_backend, typename t_make_backend>
+	static bool initialize_renderer(bool create_window, HWND hwnd, t_make_backend make_backend) {
+		if (render)
+			return dynamic_cast<t_backend*>(s_backend_access::get()) != nullptr;
 
-		process = std::make_unique<c_process>(true, GetCurrentProcessId(), GetModuleHandleA(nullptr), in_hwnd);
-		render = std::make_unique<c_renderer>(D3D_FEATURE_LEVEL_12_1, buffer_count);
-
-		if (!render) {
-			std::cerr << "[flashgui] Failed to create renderer instance" << std::endl;
-			return false; // initialization failed
-		}
-		render->initialize();
-		SetWindowLongPtr(process->window.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(render.get()));
-		return true;
-	}
-
-	bool initialize(DWORD processID, HINSTANCE dll_module, HWND in_hwnd) {
 		try {
-			hk::hookinfo = hk::get_info(processID, dll_module, in_hwnd);
-			SetWindowLongPtr(process->window.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(render.get()));
-			return true; // initialization successful
+			// dx12 reads the window during initialization
+			window = std::make_unique<c_window>(create_window, GetCurrentProcessId(), GetModuleHandleW(nullptr), hwnd);
+			auto renderer = std::make_unique<c_renderer>(make_backend());
+			renderer->initialize();
+			render = std::move(renderer);
+			return true;
 		}
 		catch (const std::exception& ex) {
 			std::cerr << "[flashgui] Initialization failed: " << ex.what() << std::endl;
-			return false; // initialization failed
 		}
+		catch (...) {
+			std::cerr << "[flashgui] Initialization failed with an unknown exception" << std::endl;
+		}
+
+		window.reset();
+		return false;
 	}
 
-	// vmt function indices for IDXGISwapChain3
-	enum class idxgi_swapchain_vmt : UINT {
-		present = 8,
-		resize_buffers = 13
-	};
-
-	hook_data hk::get_info(DWORD pid, HINSTANCE module_handle, HWND in_hwnd) {
-		process = std::make_unique<c_process>(false, pid, module_handle, in_hwnd);
-		SetWindowLongPtr(process->window.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(process.get()));
-
-		ComPtr<IDXGIFactory7> dxgi_factory;
-		UINT dxgi_factory_flags = 0;
-
-		HRESULT hr = CreateDXGIFactory2(dxgi_factory_flags, IID_PPV_ARGS(&dxgi_factory));
-
-		if (FAILED(hr)) {
-			throw std::runtime_error("Failed to create DXGI factory, HRESULT: " + std::to_string(hr));
+	bool initialize(UINT buffer_count, IDXGISwapChain3* swapchain, ID3D12CommandQueue* cmd_queue, HWND in_hwnd) {
+		if (!swapchain) {
+			std::cerr << "[flashgui] External initialization needs a swapchain" << std::endl;
+			return false;
 		}
 
-		ComPtr<IDXGIAdapter1> adapter;
+		// GetHwnd fails on a swapchain made without an hwnd, c_window then looks the window up by pid
+		if (!in_hwnd && FAILED(swapchain->GetHwnd(&in_hwnd)))
+			in_hwnd = nullptr;
+		if (in_hwnd && !validate_window(in_hwnd))
+			return false;
 
-		hr = dxgi_factory->EnumAdapterByGpuPreference(
-			0, // adapter index
-			DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, // prefer high-performance GPU
-			IID_PPV_ARGS(&adapter)
-		);
+		if (render)
+			return dynamic_cast<c_dx12_backend*>(s_backend_access::get()) != nullptr;
 
-		if (FAILED(hr)) {
-			throw std::runtime_error("Failed to enumerate adapter, HRESULT: " + std::to_string(hr));
-		}
+		ComPtr<ID3D12CommandQueue> queue = cmd_queue;
 
-		ComPtr<ID3D12Device> device;
-
-		const D3D_FEATURE_LEVEL levels[] = {
-			D3D_FEATURE_LEVEL_12_1, //0xC100
-			D3D_FEATURE_LEVEL_12_0, //0x
-			D3D_FEATURE_LEVEL_11_1,
-			D3D_FEATURE_LEVEL_11_0
-		};
-
-		D3D_FEATURE_LEVEL feature_level = D3D_FEATURE_LEVEL_12_1; // default feature level
-		for (auto level : levels) {
-			hr = D3D12CreateDevice(adapter.Get(), level, IID_PPV_ARGS(&device));
-			if (SUCCEEDED(hr)) {
-				feature_level = level;
-				break;
+		if (!queue) {
+			// a d3d12 swapchain is created from a command queue, some dxgi versions hand it back as the "device"
+			HRESULT hr = swapchain->GetDevice(IID_PPV_ARGS(&queue));
+			if (FAILED(hr) || !queue) {
+				std::cerr << "[flashgui] No command queue was supplied and the swapchain did not return one, HRESULT: " << hr << std::endl;
+				return false;
 			}
 		}
 
-		printf("[flashgui] Created D3D12 device with feature level: 0x%X\n", feature_level);
-
-		if (FAILED(hr)) {
-			throw std::runtime_error("Failed to create D3D12 device, HRESULT: " + std::to_string(hr));
-		}
-
-		ComPtr<ID3D12CommandQueue> command_queue;
-
-		// create the command queue
-		D3D12_COMMAND_QUEUE_DESC queue_desc = {};
-		queue_desc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-		queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-
-		hr = device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&command_queue));
-
-		/*
-			Create dummy window
-		*/
-		WNDCLASSA wc = {};
-		wc.lpfnWndProc = DefWindowProcA;
-		wc.hInstance = process->get_instance();
-		wc.lpszClassName = "XBox Game Bar";
-
-		RegisterClassA(&wc);
-
-		HWND hwnd_overlay = CreateWindowExA(
-			WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
-			wc.lpszClassName,
-			"Overlay",
-			WS_POPUP,
-			10, 10,
-			process->window.width, process->window.height,
-			nullptr, nullptr, process->get_instance(), nullptr
-		);
-
-		if (!hwnd_overlay) {
-			throw std::runtime_error("Failed to create dummy window");
-		}
-
-		SetLayeredWindowAttributes(hwnd_overlay, RGB(0, 0, 0), 255, LWA_COLORKEY);
-		SetWindowLongPtrA(hwnd_overlay, GWL_EXSTYLE, GetWindowLongPtrA(hwnd_overlay, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
-		ShowWindow(hwnd_overlay, SW_SHOW);
-
-		// Setup swapchain description
-		DXGI_SWAP_CHAIN_DESC1 swapchain_desc = {};
-
-		swapchain_desc.Width = process->window.width; // Set the width of the swapchain
-		swapchain_desc.Height = process->window.height; // Set the height of the swapchain
-		swapchain_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; // Set the format of the swapchain
-		swapchain_desc.Stereo = FALSE; // No stereo rendering
-		swapchain_desc.SampleDesc.Count = 1; // No multisampling
-		swapchain_desc.SampleDesc.Quality = 0; // No multisampling quality
-
-		swapchain_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-		swapchain_desc.BufferCount = 2; // Double buffering (doesnt matter for getting analysis)
-
-		swapchain_desc.Scaling = DXGI_SCALING_STRETCH; // Stretch the swapchain to fit the window
-		swapchain_desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING; // Allow mode switching
-		swapchain_desc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED; // No alpha mode
-		swapchain_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD; // Use flip discard for better performance
-
-		ComPtr<IDXGISwapChain1> swapchain1;
-
-		// Create the swapchain
-		hr = dxgi_factory->CreateSwapChainForHwnd(
-			command_queue.Get(), // Command queue for the swapchain
-			hwnd_overlay, // Handle to the overlay window
-			&swapchain_desc, // Swapchain description
-			nullptr, // No additional parameters
-			nullptr, // No restrict to output
-			&swapchain1 // Output swapchain pointer
-		);
-		if (FAILED(hr)) {
-			throw std::runtime_error("Failed to create swapchain1, HRESULT: " + std::to_string(hr));
-		}
-
-		ComPtr<IDXGISwapChain3> swapchain3;
-
-		// Query the swapchain for IDXGISwapChain3
-		hr = swapchain1.As(&swapchain3);
-		if (FAILED(hr)) {
-			throw std::runtime_error("Failed to query IDXGISwapChain3, HRESULT: " + std::to_string(hr));
-		}
-
-		//search for command queue offset in IDXGISwapChain3
-
-		// search for the offset to the command queue from the swapchain
-		// this offset is different between windows 10 and 11
-		unsigned int current = 0;
-		while (true)
-		{
-			if (current > 0x1000)
-			{
-				throw std::runtime_error("Failed to find command queue offset in IDXGISwapChain3");
-				break;
-			}
-
-			ID3D12CommandQueue* cc = *(ID3D12CommandQueue**)(swapchain1.Get() + current);
-			if (cc == command_queue.Get())
-			{
-				hookinfo.command_queue_offset = current;
-				break;
-			}
-
-			current++;
-		}
-
-		void** vmt_table_ptr = *(void***)swapchain3.Get();
-
-		if (!vmt_table_ptr) {
-			throw std::runtime_error("Failed to get swapchain vtable pointer");
-		}
-
-		hookinfo.p_present = (hk::fn_present)(vmt_table_ptr[(UINT)idxgi_swapchain_vmt::present]);
-		hookinfo.p_resizebuffers = (hk::fn_resize_buffers)(vmt_table_ptr[(UINT)idxgi_swapchain_vmt::resize_buffers]);
-
-		if (hwnd_overlay) {
-			DestroyWindow(hwnd_overlay);
-			UnregisterClassA("XBox Game Bar", process->get_instance());
-			hwnd_overlay = nullptr;
-		}
-
-		if (!render) {
-			render = std::make_unique<c_renderer>(feature_level, 1);
-		}
-		
-		return hookinfo; // return the hook data containing the command queue offset and function pointers
-		
-		// comPtrs are automatically released when they go out of scope, so no need to manually release them.
+		return initialize_renderer<c_dx12_backend>(false, in_hwnd, [&] {
+			auto backend = std::make_unique<c_dx12_backend>(D3D_FEATURE_LEVEL_12_1, buffer_count);
+			backend->initialize(swapchain, queue.Get());
+			return backend;
+		});
 	}
-} // namespace fgui
+
+	bool initialize(UINT buffer_count) {
+		return initialize_renderer<c_dx12_backend>(true, nullptr, [&] {
+			auto backend = std::make_unique<c_dx12_backend>(D3D_FEATURE_LEVEL_12_1, buffer_count);
+			backend->initialize();
+			return backend;
+		});
+	}
+
+	bool initialize(HWND hwnd, UINT buffer_count, bool per_pixel_alpha) {
+		if (!validate_window(hwnd))
+			return false;
+
+		return initialize_renderer<c_dx12_backend>(false, hwnd, [&] {
+			auto backend = std::make_unique<c_dx12_backend>(D3D_FEATURE_LEVEL_12_1, buffer_count, s_backend_desc{ hwnd, per_pixel_alpha });
+			backend->initialize();
+			return backend;
+		});
+	}
+
+	static bool initialize_dx11_renderer(bool create_window, HWND hwnd, UINT buffer_count, bool per_pixel_alpha, IDXGISwapChain* swapchain = nullptr) {
+		return initialize_renderer<c_dx11_backend>(create_window, hwnd, [&] {
+			auto backend = std::make_unique<c_dx11_backend>();
+			backend->initialize(window->handle, buffer_count, per_pixel_alpha, swapchain);
+			return backend;
+		});
+	}
+
+	bool initialize_dx11(UINT buffer_count) {
+		return initialize_dx11_renderer(true, nullptr, buffer_count, false);
+	}
+
+	bool initialize_dx11(HWND hwnd, UINT buffer_count, bool per_pixel_alpha) {
+		if (!validate_window(hwnd))
+			return false;
+
+		return initialize_dx11_renderer(false, hwnd, buffer_count, per_pixel_alpha);
+	}
+
+	bool initialize_dx11(UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd) {
+		if (!swapchain) {
+			std::cerr << "[flashgui] External initialization needs a swapchain" << std::endl;
+			return false;
+		}
+
+		if (!hwnd) {
+			DXGI_SWAP_CHAIN_DESC desc{};
+			if (SUCCEEDED(swapchain->GetDesc(&desc)))
+				hwnd = desc.OutputWindow;
+		}
+
+		if (!validate_window(hwnd))
+			return false;
+
+		return initialize_dx11_renderer(false, hwnd, buffer_count, false, swapchain);
+	}
+
+	void release_swapchain_buffers() {
+		if (c_backend* backend = s_backend_access::get())
+			backend->release_resources();
+	}
+
+	bool recreate_swapchain_buffers() {
+		c_backend* backend = s_backend_access::get();
+		if (!backend)
+			return false;
+
+		// the size comes from the swapchain description, the host may have passed 0x0 to ResizeBuffers
+		backend->resize(0, 0);
+
+		const bool ready = !backend->is_device_lost() && backend->get_width() != 0 && backend->get_height() != 0;
+
+		if (ready && window)
+			window->set_size(backend->get_width(), backend->get_height());
+
+		return ready;
+	}
+
+	bool is_window_alive() {
+		return render && window && IsWindow(window->handle);
+	}
+
+	bool is_device_lost() {
+		c_backend* backend = s_backend_access::get();
+		return backend && backend->is_device_lost();
+	}
+
+	void set_vsync(bool enabled) {
+		if (c_backend* backend = s_backend_access::get())
+			backend->set_vsync(enabled);
+	}
+}

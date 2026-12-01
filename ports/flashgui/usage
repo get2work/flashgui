@@ -1,0 +1,7 @@
+flashgui provides CMake targets:
+
+  find_package(flashgui CONFIG REQUIRED)
+  target_link_libraries(main PRIVATE flashgui::flashgui)
+
+Use <flashgui.h> and fgui::initialize for D3D12 (the default),
+or <flashgui_dx11.h> and fgui::initialize_dx11 for D3D11.

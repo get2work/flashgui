@@ -20,6 +20,9 @@
     <Filter Include="src\shaders">
       <UniqueIdentifier>{fe8e7e8e-a0ba-4f31-aa94-b33eaa191a22}</UniqueIdentifier>
     </Filter>
+    <Filter Include="include">
+      <UniqueIdentifier>{5c0b9f3e-8d0e-4a8f-9a57-2f3c1d7b6e41}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h">
@@ -28,33 +31,62 @@
     <ClInclude Include="framework.h">
       <Filter>pch</Filter>
     </ClInclude>
-    <ClInclude Include="procmanager.h">
+    <ClInclude Include="include\flashgui\window.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\renderer.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\draw_list.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\handles.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="backend.h">
       <Filter>src</Filter>
     </ClInclude>
-    <ClInclude Include="renderer.h">
+    <ClInclude Include="dx11_backend.h">
       <Filter>src</Filter>
     </ClInclude>
-    <ClInclude Include="dxgicontext.h">
+    <ClInclude Include="dx12_backend.h">
       <Filter>src</Filter>
     </ClInclude>
-    <ClInclude Include="root_sig_builder.hpp">
+    <ClInclude Include="dx12_root_sig_builder.h">
       <Filter>src\helpers</Filter>
     </ClInclude>
-    <ClInclude Include="pso_builder.hpp">
+    <ClInclude Include="dx12_pso_builder.h">
       <Filter>src\helpers</Filter>
     </ClInclude>
-    <ClInclude Include="frame_resource.hpp">
+    <ClInclude Include="dx12_frame_resource.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="fonts.h">
       <Filter>src\font</Filter>
     </ClInclude>
-    <ClInclude Include="shader_loader.hpp">
+    <ClInclude Include="dx12_shader_loader.h">
       <Filter>src\shaders</Filter>
     </ClInclude>
-    <ClInclude Include="include\flashgui.h" />
-    <ClInclude Include="vec2.h">
-      <Filter>src</Filter>
+    <ClInclude Include="include\flashgui.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui_dx11.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui_dx12.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\vec2.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\input.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\win32_input.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\dx11_shaders.h">
+      <Filter>src\shaders</Filter>
     </ClInclude>
     <ClInclude Include="shaders\quad_ps.h">
       <Filter>src\shaders</Filter>
@@ -70,10 +102,13 @@
     <ClCompile Include="flashgui.cpp">
       <Filter>src</Filter>
     </ClCompile>
-    <ClCompile Include="procmanager.cpp">
+    <ClCompile Include="window.cpp">
       <Filter>src</Filter>
     </ClCompile>
-    <ClCompile Include="dxgicontext.cpp">
+    <ClCompile Include="dx11_backend.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="dx12_backend.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="fonts.cpp">
@@ -88,6 +123,12 @@
     <ClCompile Include="renderer.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="input.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="win32_input.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\vcpkg.json">
@@ -95,6 +136,9 @@
     </None>
     <None Include="..\vcpkg-configuration.json">
       <Filter>vcpkg</Filter>
+    </None>
+    <None Include="shaders\dx11_compile.ps1">
+      <Filter>src\shaders</Filter>
     </None>
     <None Include="cpp.hint">
       <Filter>src\helpers</Filter>

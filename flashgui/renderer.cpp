@@ -1,6 +1,7 @@
 #include "pch.h"
-#include "renderer.h"
 #include "include/flashgui.h"
+#include "backend.h"
+#include "fonts.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "images/stb_image.h"
@@ -8,43 +9,119 @@
 using namespace fgui;
 
 LRESULT CALLBACK hk::window_procedure(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-	if (process) {
-		if (process->window_proc(hwnd, msg, wparam, lparam))
+	if (window) {
+		if (window->window_proc(hwnd, msg, wparam, lparam))
 			return true;
 	}
-	return DefWindowProcA(hwnd, msg, wparam, lparam);
+	return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-void c_renderer::initialize(IDXGISwapChain3* swapchain, ID3D12CommandQueue* cmd_queue, UINT sync_interval, UINT flags) {
-	m_mode = render_mode::internal;
+namespace {
+	void log_error(const std::string& what) {
+		const std::string msg = "[flashgui] " + what + "\n";
+		OutputDebugStringA(msg.c_str());
+		std::cerr << msg;
+	}
 
-	try {
-		m_dx->initialize(swapchain, cmd_queue, sync_interval, flags);
-
-		m_dx->fonts = std::make_unique<c_fonts>();
-
-		m_dx->fonts->initialize(m_dx->device);
-
-		// Ensure bucket 0 exists for non-textured shapes (quads, circles, lines, triangles)
-		if (im_instances.empty()) {
-			im_instances.resize(1);
+	// the sdf shapes measure inside a positive box, a negative size spans pos + size..pos instead
+	void normalise_box(vec2i& pos, vec2i& size) {
+		if (size.x < 0) {
+			pos.x += size.x;
+			size.x = -size.x;
+		}
+		if (size.y < 0) {
+			pos.y += size.y;
+			size.y = -size.y;
 		}
 	}
-	catch (const std::exception& e) {
-		std::cerr << "Exception thrown during renderer initialization!\n" << e.what() << std::endl;
+
+	const char* image_error() {
+		const char* reason = stbi_failure_reason();
+		return reason ? reason : "unknown reason";
 	}
+
+	// malformed sequences come back as U+FFFD, which draws as the fallback glyph
+	uint32_t decode_utf8(std::string_view text, size_t& i) {
+		const uint8_t lead = static_cast<uint8_t>(text[i++]);
+		if (lead < 0x80)
+			return lead;
+
+		const int extra = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
+		if (extra == 0 || lead >= 0xF8)
+			return 0xFFFD;
+
+		uint32_t cp = lead & (0x3F >> extra);
+		for (int k = 0; k < extra; ++k) {
+			if (i >= text.size() || (static_cast<uint8_t>(text[i]) & 0xC0) != 0x80)
+				return 0xFFFD;
+			cp = (cp << 6) | (static_cast<uint8_t>(text[i++]) & 0x3F);
+		}
+		return cp;
+	}
+
+	// the one layout pass behind draw_text and measure_text. emit(glyph, pen_x, line_top) per drawn codepoint, relative to the text's pos
+	template <typename fn>
+	vec2f layout_text(const s_font_atlas& atlas, std::string_view text, fn&& emit) {
+		const float tab = 4.f * atlas.glyph(' ').advance;
+
+		float pen_x = 0.f;
+		float width = 0.f;
+		int line_top = 0;
+
+		for (size_t i = 0; i < text.size();) {
+			const uint32_t cp = decode_utf8(text, i);
+
+			if (cp == '\n') {
+				width = (std::max)(width, pen_x);
+				pen_x = 0.f;
+				line_top += atlas.line_height;
+			}
+			else if (cp == '\t') {
+				if (tab > 0.f)
+					pen_x = (std::floor(pen_x / tab) + 1.f) * tab;
+			}
+			else if (cp != '\r') {
+				const s_font_glyph_info& glyph = atlas.glyph(cp);
+				emit(glyph, pen_x, line_top);
+				pen_x += glyph.advance;
+			}
+		}
+
+		return { (std::max)(width, pen_x), static_cast<float>(line_top + atlas.line_height) };
+	}
+}
+
+c_renderer::c_renderer(std::unique_ptr<c_backend> backend) : m_backend(std::move(backend)) {}
+
+c_renderer::~c_renderer() {
+	if (m_backend)
+		m_backend->shutdown();
+}
+
+// throws, fgui::initialize reports it
+void c_renderer::initialize() {
+	m_fonts = std::make_unique<c_fonts>();
+	m_fonts->initialize(m_backend.get());
+
+	update_target_rect();
+}
+
+void c_renderer::update_target_rect() {
+	const auto width = m_backend->get_width();
+	const auto height = m_backend->get_height();
+	m_target_rect = { 0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height) };
+
+	// attached windows don't receive WM_SIZE here
+	if (window && !window->m_owns_window && width && height && (window->width != width || window->height != height))
+		window->set_size(width, height);
 }
 
 void c_renderer::release_resources() {
-	m_dx->release_resources();
+	m_backend->release_resources();
 }
 
-void c_renderer::create_resources(bool create_heap_and_buffers) {
-
-	if (create_heap_and_buffers)
-		m_dx->create_backbuffers();
-
-	m_dx->create_resources();
+void c_renderer::create_resources() {
+	m_backend->resize(window->width, window->height);
 }
 
 int c_renderer::get_fps() const {
@@ -52,12 +129,19 @@ int c_renderer::get_fps() const {
 }
 
 void c_renderer::wait_for_gpu() {
-	m_dx->wait_for_gpu();
+	m_backend->wait_for_gpu();
 }
 
 void c_renderer::begin_frame() {
-	// Reset per-frame input flags before processing
-	//process->begin_input_frame();
+	// the last frame never reached end_frame (an exception in between): nothing of it is drawn, the backend closes its list
+	if (m_frame_open) {
+		m_draw_list.clear();
+		destroy_released_textures();
+		input.end_frame(); // its edges must not last into this frame too
+	}
+
+	// this frame's input, whatever the sources pushed since the last frame
+	input.begin_frame();
 
 	auto now = std::chrono::steady_clock::now();
 
@@ -69,238 +153,265 @@ void c_renderer::begin_frame() {
 		m_last_fps_update = now;
 	}
 
-	m_dx->begin_frame();
+	// latch WM_SIZE before begin_frame so a later message cannot change which frame is skipped
+	m_skip_frame = window->needs_resize();
+
+	m_backend->begin_frame();
+
+	// a size change after this point is handled next frame
+	if (m_skip_frame) {
+		m_backend->abandon_frame();
+		window->resize_complete();
+	}
+
+	update_target_rect();
+	m_clip_stack.clear();
+	m_frame_open = true;
 }
 
 //TODO: optimize by multithreading upload and draw calls, optimize draws as well
 void c_renderer::end_frame() {
-	if (process->needs_resize()) {
-		// Reset the resize flag
-		process->resize_complete();
-		return;
+	if (!m_skip_frame) {
+		m_backend->submit(m_draw_list);
+		m_backend->end_frame();
 	}
 
-	m_dx->end_frame(im_instances);
-	process->end_input_frame();
+	m_draw_list.clear();
+	m_frame_open = false;
+	destroy_released_textures();
+
+	input.end_frame();
+}
+
+void c_renderer::abandon_frame() {
+	if (!m_frame_open)
+		return;
+
+	m_backend->abandon_frame();
+	m_draw_list.clear();
+	m_frame_open = false;
+	destroy_released_textures();
+
+	input.end_frame();
+}
+
+void c_renderer::release_texture(texture_handle texture) {
+	if (!texture)
+		return;
+
+	// this frame's draw list may still reference it, and a mid-frame load must not get its slot
+	if (m_frame_open)
+		m_released_textures.push_back(texture);
+	else
+		m_backend->destroy_texture(texture);
+}
+
+void c_renderer::destroy_released_textures() {
+	for (texture_handle texture : m_released_textures)
+		m_backend->destroy_texture(texture);
+
+	m_released_textures.clear();
 }
 
 void c_renderer::post_present() {
-	// update the frame index after presenting, so we know which backbuffer to render to for the next frame
-	m_dx->frame_index = m_dx->swapchain->GetCurrentBackBufferIndex();
+	m_backend->post_present();
 }
 
-font_handle c_renderer::get_font(const std::wstring& family, int size_px, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) {
-	bool exists = false;
-	
-	auto handle =
-		m_dx->fonts->get_or_create_font(family, weight, style, size_px, &exists,
-			m_dx->device, m_dx->cmd_queue, m_dx->get_current_frame_resource());
+void c_renderer::push_instance(const s_shape_instance& instance, texture_handle texture) {
+	const s_rect& scissor = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
 
-	if (!exists) {
-		// if the font was newly created, we need to add a new vector for its instances
-		if (handle >= im_instances.size()) {
-			im_instances.resize(size_t(handle) + 1ull);
-		}
-	}
+	// fully clipped, it would only add a draw with an empty scissor
+	if (scissor.empty())
+		return;
 
-	return handle;
+	m_draw_list.push(instance, texture, scissor);
+}
+
+font_handle c_renderer::get_font(std::wstring_view family, int size_px, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) {
+	return m_fonts->get_or_create_font(family, weight, style, size_px);
+}
+
+void c_renderer::unload_font(font_handle font) {
+	release_texture(m_fonts->unload_font(font));
 }
 
 void c_renderer::push_clip_rect(vec2i pos, vec2i size) {
-	// Flush current instances before changing scissor
-	m_dx->end_frame(im_instances);
+	const s_rect rect{ pos.x, pos.y, pos.x + size.x, pos.y + size.y };
+	const s_rect& parent = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
 
-	D3D12_RECT rect{};
-	rect.left = static_cast<long>(pos.x);
-	rect.top = static_cast<long>(pos.y);
-	rect.right = static_cast<long>(pos.x + size.x);
-	rect.bottom = static_cast<long>(pos.y + size.y);
-
-	m_clip_stack.push_back(rect);
-
-	auto& cmd = m_dx->get_current_frame_resource().command_list;
-	cmd->RSSetScissorRects(1, &rect);
+	m_clip_stack.push_back(rect.intersect(parent));
 }
 
 void c_renderer::pop_clip_rect() {
 	if (!m_clip_stack.empty())
 		m_clip_stack.pop_back();
-
-	// Flush before restoring
-	m_dx->end_frame(im_instances);
-
-	auto& cmd = m_dx->get_current_frame_resource().command_list;
-	if (m_clip_stack.empty()) {
-		cmd->RSSetScissorRects(1, &m_dx->scissor_rect);
-	}
-	else {
-		cmd->RSSetScissorRects(1, &m_clip_stack.back());
-	}
 }
 
 std::vector<std::wstring> c_renderer::get_font_families() const {
-	return m_dx->fonts->enumerate_families();
+	return m_fonts->enumerate_families();
 }
 
-void c_renderer::draw_quad(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float outline_width, float rotation) {
-	if (process->needs_resize())
+void c_renderer::draw_quad(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float rotation) {
+	if (m_skip_frame)
 		return;
-	im_instances.at(0).push_back(shape_instance(pos, size, clr, rotation, outline_width, shape_type::quad));
+	normalise_box(pos, size);
+	push_instance(s_shape_instance(pos, size, clr, rotation, 0.f, shape_type::quad));
 }
 
 void c_renderer::draw_line(vec2i start, vec2i end, DirectX::XMFLOAT4 clr, float width) {
-	if (process->needs_resize())
+	if (m_skip_frame || width <= 0.f)
 		return;
-	im_instances.at(0).push_back(shape_instance(start, end, clr, 0.f, width, shape_type::line));
+
+	const float centre = (std::lround(width) & 1) ? 0.5f : 0.f;
+	const DirectX::XMFLOAT4 endpoints(start.x + centre, start.y + centre, end.x + centre, end.y + centre);
+
+	// the segment's box grown by the cap radius and a pixel for anti-aliasing, the pixel shader measures against the endpoints
+	const float reach = 0.5f * (std::max)(width, 1.f) + 1.f;
+	const vec2i min_corner(static_cast<int>(std::floor((std::min)(endpoints.x, endpoints.z) - reach)),
+		static_cast<int>(std::floor((std::min)(endpoints.y, endpoints.w) - reach)));
+	const vec2i max_corner(static_cast<int>(std::ceil((std::max)(endpoints.x, endpoints.z) + reach)),
+		static_cast<int>(std::ceil((std::max)(endpoints.y, endpoints.w) + reach)));
+
+	push_instance(s_shape_instance(min_corner, max_corner - min_corner, clr, 0.f, width, shape_type::line, { 0.f, 0.f, 1.f, 1.f }, endpoints));
 }
 
 void c_renderer::draw_quad_outline(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float width, float rotation) {
-	if (process->needs_resize())
+	if (m_skip_frame || width <= 0.f)
 		return;
-	im_instances.at(0).push_back(shape_instance(pos, size, clr, rotation, width, shape_type::quad_outline));
+	normalise_box(pos, size);
+	push_instance(s_shape_instance(pos, size, clr, rotation, width, shape_type::quad_outline));
 }
 
-void c_renderer::draw_circle(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float angle, float outline_width) {
-	if (process->needs_resize())
+void c_renderer::draw_circle(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float angle) {
+	if (m_skip_frame)
 		return;
-	im_instances.at(0).push_back(shape_instance(pos, size, clr, angle, outline_width, shape_type::circle));
-}
-void c_renderer::draw_circle_outline(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float angle, float outline_width) {
-	if (process->needs_resize())
-		return;
-	im_instances.at(0).push_back(shape_instance(pos, size, clr, angle, outline_width, shape_type::circle_outline));
+	normalise_box(pos, size);
+	push_instance(s_shape_instance(pos, size, clr, angle, 0.f, shape_type::circle));
 }
 
-void c_renderer::draw_text(const std::string& text, vec2i pos, const wchar_t* font_family, int px_size, DirectX::XMFLOAT4 clr, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) {
-	if (process->needs_resize())
+void c_renderer::draw_circle_outline(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float angle, float width) {
+	if (m_skip_frame || width <= 0.f)
 		return;
-	font_handle font = get_font(font_family, px_size, weight, style);
-	draw_text(text, pos, font, clr);
+	normalise_box(pos, size);
+	push_instance(s_shape_instance(pos, size, clr, angle, width, shape_type::circle_outline));
 }
 
-void c_renderer::draw_text(const std::string& text, vec2i pos, font_handle font, DirectX::XMFLOAT4 clr) {
-	if (process->needs_resize())
+void c_renderer::draw_text(std::string_view text, vec2i pos, const wchar_t* font_family, int px_size, DirectX::XMFLOAT4 clr, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) {
+	if (m_skip_frame || !font_family)
+		return;
+	draw_text(text, pos, get_font(font_family, px_size, weight, style), clr);
+}
+
+void c_renderer::draw_text(std::string_view text, vec2i pos, font_handle font, DirectX::XMFLOAT4 clr) {
+	if (m_skip_frame)
 		return;
 
-	// use float cursor for sub-pixel advances
-	vec2f cursor = pos;
+	// unknown or failed font
+	const s_font_atlas* atlas = m_fonts->find_atlas(font);
+	if (!atlas)
+		return;
 
-	// atlas size used to compute glyph pixel extents from UVs.
-	// if we change atlas size generation, consider exposing atlas size via the fonts API.
-	const int atlas_size = 512;
+	const int baseline = pos.y + atlas->ascent;
 
-	for (char c : text) {
-		const font_glyph_info* p_glyph = m_dx->fonts->get_glyph_info(font, c);
-		if (!p_glyph) {
-			continue;
-		}
-		const font_glyph_info& glyph = *p_glyph;
+	layout_text(*atlas, text, [&](const s_font_glyph_info& glyph, float pen_x, int line_top) {
+		if (glyph.w == 0)
+			return;
 
-		// Calculate actual glyph dimensions from UV coords (convert to pixels)
-		float uv_w = glyph.u1 - glyph.u0;
-		float uv_h = glyph.v1 - glyph.v0;
-		int glyph_w = static_cast<int>(std::lround(uv_w * atlas_size));
-		int glyph_h = static_cast<int>(std::lround(uv_h * atlas_size));
+		// whole pixels, so the point sampled atlas maps texel to pixel
+		const vec2i ink(pos.x + static_cast<int>(std::lround(pen_x)) + glyph.bearing_x, baseline + line_top + glyph.bearing_y);
 
-		// apply baseline offset for vertical alignment and horizontal offset for bitmap origin
-		vec2f glyph_pos = cursor;
-		glyph_pos.x += static_cast<float>(glyph.offset_x); // use glyph offset_x so bitmap aligns to pen
-		glyph_pos.y += glyph.offset_y;
-
-		im_instances.at(font).push_back(shape_instance(glyph_pos,
-			vec2i(glyph_w, glyph_h),
-			clr,
-			0.f,
-			1.f,
-			shape_type::text_quad,
-			DirectX::XMFLOAT4(glyph.u0, glyph.v0, glyph.u1, glyph.v1)
-		));
-
-		// advance pen by the glyph's float advance (preserves fractional advances and kerning)
-		cursor.x += glyph.advance;
-	}
+		push_instance(s_shape_instance(ink, vec2i(glyph.w, glyph.h), clr, 0.f, 0.f, shape_type::text_quad,
+			DirectX::XMFLOAT4(glyph.u0, glyph.v0, glyph.u1, glyph.v1)), atlas->texture);
+	});
 }
 
 void c_renderer::draw_triangle(vec2i p1, vec2i p2, vec2i p3, DirectX::XMFLOAT4 clr) {
-	if (process->needs_resize())
+	if (m_skip_frame)
 		return;
 
-	// Compute bounding box that encloses all three vertices
-	int min_x = std::min({ p1.x, p2.x, p3.x });
-	int min_y = std::min({ p1.y, p2.y, p3.y });
-	int max_x = std::max({ p1.x, p2.x, p3.x });
-	int max_y = std::max({ p1.y, p2.y, p3.y });
+	// bounding box plus a pixel for anti-aliasing, the pixel shader tests against the vertices
+	const vec2i min_corner(std::min({ p1.x, p2.x, p3.x }) - 1, std::min({ p1.y, p2.y, p3.y }) - 1);
+	const vec2i max_corner(std::max({ p1.x, p2.x, p3.x }) + 1, std::max({ p1.y, p2.y, p3.y }) + 1);
 
-	vec2i bbox_pos(min_x, min_y);
-	vec2i bbox_size(max_x - min_x, max_y - min_y);
-
-	// Pack the three screen-space vertices into uv (xy = p1, zw = p2) and inst_rot/inst_stroke for p3
-	// The pixel shader uses sv_position (screen space) for the barycentric test
-	im_instances.at(0).push_back(shape_instance(
-		bbox_pos, bbox_size, clr,
-		static_cast<float>(p3.x), static_cast<float>(p3.y),
+	push_instance(s_shape_instance(
+		min_corner, max_corner - min_corner, clr,
+		0.f, 0.f,
 		shape_type::triangle,
 		DirectX::XMFLOAT4(
 			static_cast<float>(p1.x), static_cast<float>(p1.y),
 			static_cast<float>(p2.x), static_cast<float>(p2.y)
-		)
+		),
+		DirectX::XMFLOAT4(static_cast<float>(p3.x), static_cast<float>(p3.y), 0.f, 0.f)
 	));
+}
+
+image_handle c_renderer::upload_image(uint8_t* rgba_pixels, uint32_t width, uint32_t height) {
+	// callers and stb hand straight alpha, the blend state is premultiplied (and linear filtering wants it too)
+	const size_t bytes = size_t(width) * size_t(height) * 4ull;
+	for (size_t i = 0; i < bytes; i += 4) {
+		const uint32_t a = rgba_pixels[i + 3];
+		for (size_t c = 0; c < 3; ++c)
+			rgba_pixels[i + c] = static_cast<uint8_t>((rgba_pixels[i + c] * a + 127) / 255);
+	}
+
+	return m_backend->create_texture(width, height, rgba_pixels);
 }
 
 image_handle c_renderer::load_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height) {
-	image_handle h = m_dx->fonts->load_image_rgba(
-		rgba_pixels, width, height,
-		m_dx->device, m_dx->cmd_queue, m_dx->get_current_frame_resource());
+	// the backend reports the bad arguments
+	if (!rgba_pixels || width == 0 || height == 0)
+		return m_backend->create_texture(width, height, rgba_pixels);
 
-	// Ensure the instance bucket exists for this handle
-	if (h >= im_instances.size()) {
-		im_instances.resize(size_t(h) + 1);
-	}
+	std::vector<uint8_t> pixels(rgba_pixels, rgba_pixels + size_t(width) * size_t(height) * 4ull);
+	return upload_image(pixels.data(), width, height);
+}
 
-	return h;
+void c_renderer::unload_image(image_handle img) {
+	release_texture(img);
 }
 
 void c_renderer::draw_image(image_handle img, vec2i pos, vec2i size, DirectX::XMFLOAT4 tint) {
-	if (process->needs_resize())
+	if (m_skip_frame)
 		return;
 
-	if (img >= im_instances.size())
+	// 0 is a failed load, drawing it would bind the white texture
+	if (!img)
 		return;
 
 	// Full UV rect [0,0]->[1,1] covers the entire image texture
-	// Reuse shape_type 5 (text_quad) since the pixel shader already samples t0 with UV
-	im_instances.at(img).push_back(shape_instance(
+	push_instance(s_shape_instance(
 		pos, size, tint,
-		0.f, 1.f,
+		0.f, 0.f,
 		shape_type::image_quad,
 		DirectX::XMFLOAT4(0.f, 0.f, 1.f, 1.f)
-	));
+	), img);
 }
 
-float c_renderer::measure_text_width(const std::string& text, font_handle font) const {
-	float width = 0.f;
-	for (char c : text) {
-		const font_glyph_info* g = m_dx->fonts->get_glyph_info(font, c);
-		if (g) width += g->advance;
-	}
-	return width;
+vec2f c_renderer::measure_text(std::string_view text, font_handle font) const {
+	const s_font_atlas* atlas = m_fonts->find_atlas(font);
+	if (!atlas)
+		return {};
+
+	return layout_text(*atlas, text, [](const s_font_glyph_info&, float, int) {});
 }
 
-float c_renderer::measure_text_width(const std::string& text, const wchar_t* font_family, int px_size, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) const {
-	return measure_text_width(text, m_dx->fonts->get_or_create_font(font_family, weight, style, px_size, nullptr,
-		m_dx->device, m_dx->cmd_queue, m_dx->get_current_frame_resource()));
+vec2f c_renderer::measure_text(std::string_view text, const wchar_t* font_family, int px_size, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) const {
+	if (!font_family)
+		return {};
+	return measure_text(text, m_fonts->get_or_create_font(font_family, weight, style, px_size));
 }
 
-image_handle c_renderer::load_image(const std::string& path, int desired_channels)
+image_handle c_renderer::load_image(const std::string& path)
 {
 	int w, h, ch;
-	uint8_t* data = stbi_load(path.c_str(), &w, &h, &ch, desired_channels);
-	
+	uint8_t* data = stbi_load(path.c_str(), &w, &h, &ch, 4); // always rgba, whatever the file has
+
 	if (!data) {
-		throw std::runtime_error("failed to load image: " + path);
+		log_error("Failed to load image " + path + ": " + image_error());
+		return 0;
 	}
 
-	image_handle handle = load_image(data, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+	image_handle handle = upload_image(data, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
 
 	stbi_image_free(data);
 
@@ -309,16 +420,22 @@ image_handle c_renderer::load_image(const std::string& path, int desired_channel
 
 image_handle c_renderer::load_image_from_memory(const unsigned char* img_data, int img_size)
 {
+	if (!img_data || img_size <= 0) {
+		log_error("load_image_from_memory: no data");
+		return 0;
+	}
+
 	int w, h, ch;
 	uint8_t* data = stbi_load_from_memory(
 		img_data, img_size,
 		&w, &h, &ch, 4); // force RGBA
 
 	if (!data) {
-		throw std::runtime_error("failed to decode embedded PNG logo");
+		log_error(std::string("Failed to decode an image from memory: ") + image_error());
+		return 0;
 	}
 
-	image_handle handle = load_image(data, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+	image_handle handle = upload_image(data, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
 	stbi_image_free(data);
 
 	return handle;
