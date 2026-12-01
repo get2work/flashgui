@@ -1,4 +1,6 @@
 #include "pch.h"
+#include <flashgui_dx11.h>
+#include <string_view>
 #include "images/logo.h"
 
 static void init_console() {
@@ -30,10 +32,51 @@ static void init_console() {
 	std::cout << "[console] Initialized" << std::endl;
 }
 
-int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
+// text next to the box measure_text reports for it, the outline sits just outside the box
+static void draw_measured_text(std::string_view text, fgui::vec2i pos, fgui::font_handle font, DirectX::XMFLOAT4 clr) {
+	const fgui::vec2f measured = fgui::render->measure_text(text, font);
+	const fgui::vec2i size(static_cast<int>(std::ceil(measured.x)), static_cast<int>(std::ceil(measured.y)));
+	fgui::render->draw_quad_outline(pos - 1, size + 2, { 1.f, 0.3f, 0.3f, 0.8f });
+	fgui::render->draw_text(text, pos, font, clr);
+}
+
+// the polled path, what a kernel key state reader or a game's input manager would push. GetAsyncKeyState stands in for one
+static void poll_input(HWND hwnd) {
+	// it sees the keys of every window
+	if (GetForegroundWindow() != hwnd) {
+		fgui::input.clear();
+		return;
+	}
+
+	// the async key state layout: 2 bits per vk, the low one is down
+	uint8_t bits[64] = {};
+	for (int vk = 1; vk < 256; ++vk) {
+		if (GetAsyncKeyState(vk) & 0x8000)
+			bits[vk / 4] |= static_cast<uint8_t>(1 << (vk % 4 * 2));
+	}
+	fgui::input.set_keys_from_bits(bits);
+
+	// the buttons are in the same block
+	const int buttons[5] = { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
+	for (int i = 0; i < 5; ++i)
+		fgui::input.set_mouse_button(i, (bits[buttons[i] / 4] >> (buttons[i] % 4 * 2)) & 1);
+
+	POINT cursor;
+	if (GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor))
+		fgui::input.set_mouse_position(fgui::vec2i(static_cast<int>(cursor.x), static_cast<int>(cursor.y)));
+}
+
+int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR cmd_line, _In_ int) {
 
 	init_console();
-	fgui::initialize(4);
+	const std::string_view backend = cmd_line;
+	if (!backend.empty() && backend != "--dx11" && backend != "--dx12") {
+		std::cerr << "usage: exe_demo [--dx11|--dx12]" << std::endl;
+		return 1;
+	}
+
+	if (!(backend == "--dx11" ? fgui::initialize_dx11() : fgui::initialize()))
+		return 1;
 
 	// enumerate fonts
 
@@ -45,11 +88,12 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR,
 	}
 
 	// initialize fonts
-	auto verdanab24 = fgui::render->get_font(L"Verdana", 30, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL);
-	printf("VerdanaBold24 font handle: %u\n", verdanab24);
+	auto verdanab20 = fgui::render->get_font(L"Verdana", 20, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL);
+	printf("VerdanaBold20 font handle: %u\n", verdanab20);
 
-	auto impact32 = fgui::render->get_font(L"Impact", 32, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL);
-	printf("Impact font handle: %u\n", impact32);
+	auto verdana15 = fgui::render->get_font(L"Verdana", 15);
+	auto impact28 = fgui::render->get_font(L"Impact", 28, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL);
+	printf("Impact font handle: %u\n", impact28);
 	
 	MSG msg{}; bool running = true;
 
@@ -58,6 +102,15 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR,
 	fgui::image_handle test_img = fgui::render->load_image(test_pixels.data(), 64, 64);
 	fgui::image_handle logo_handle = fgui::render->load_image_from_memory(logo_png, logo_png_size);
 
+	const DirectX::XMFLOAT4 white = { 1.f, 1.f, 1.f, 1.f };
+
+	int wheel_total = 0; // scroll_delta only holds this frame's notches
+	int clicks = 0, long_presses = 0;
+	std::wstring typed;
+
+	// F2 switches between the window's messages and a polled source
+	bool polled = false;
+
 	while (running) {
 		while (PeekMessage(&msg, NULL, NULL, NULL, PM_REMOVE)) {
 			if (msg.message == WM_QUIT) { running = false; break; }
@@ -65,39 +118,106 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR,
 			DispatchMessage(&msg);
 		}
 
-		if (!running) break;
+		if (!running || !fgui::is_window_alive() || fgui::is_device_lost()) break;
+
+		if (polled)
+			poll_input(fgui::window->handle);
+
 		fgui::render->begin_frame();
-		//background
-		fgui::render->draw_quad({ 0, 0 }, fgui::process->window.get_size(), { 0.05f, 0.05f, 0.1f, 1.f });
 
-		fgui::render->draw_text("Press INSERT to draw the image loaded from the file", { 220, 260 }, L"Verdana", 14, {1.f, 1.f, 1.f, 1.f});
+		const fgui::s_input_state& in = fgui::input.state();
+		wheel_total += in.scroll_delta;
+		clicks += in.mouse_clicked[0];
+		long_presses += in.mouse_long_pressed[0];
+		typed += in.text_input; // empty with the polled source, it has no text
+		if (typed.size() > 30)
+			typed.erase(0, typed.size() - 30);
 
-		if (fgui::process->input.key_down[VK_INSERT]) {
-			fgui::render->draw_image(logo_handle, { 300, 300 }, { 256, 256 }); // loaded from file
+		if (in.key_pressed[VK_F2]) {
+			polled = !polled;
+			fgui::window->set_window_input(!polled);
 		}
 
-		fgui::render->draw_image(test_img, { 50, 300 }, { 64, 64 }); // full color
-		fgui::render->draw_image(test_img, { 150, 300 }, { 128, 128 }, { 1.f, 0.5f, 0.5f, 0.8f }); // tinted + scaled
+		//background
+		fgui::render->draw_quad({ 0, 0 }, fgui::window->get_size(), { 0.05f, 0.05f, 0.1f, 1.f });
 
-		// sample immediate mode circle outline, should be drawn on top of the background quad
-		fgui::render->draw_circle_outline({ 140, 30 }, { 50, 50 }, { 1.f, 0.7f, 0.7f, 1.f }, 0.f, 5.f);
-		fgui::render->draw_quad_outline({ 140, 90 }, { 50, 50 }, { 0.7f, 1.f, 0.7f, 1.f }, 3.f);
+		fgui::render->draw_text("flashgui test card   FPS: " + std::to_string(fgui::render->get_fps()), { 10, 8 }, verdanab20, { 0.f, 1.f, 1.f, 1.f });
 
-		// draw some test text with the current FPS in cyan color
-		fgui::render->draw_text("DX12 Test Window FPS: " + std::to_string(fgui::render->get_fps()), { 200, 50 }, verdanab24, { 0.f, 1.f, 1.f, 1.f});
+		// lines in all 8 directions from each centre, 1px and 2px
+		const fgui::vec2i dirs[8] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
+		for (const auto& d : dirs) {
+			fgui::render->draw_line({ 60, 100 }, { 60 + d.x * 40, 100 + d.y * 40 }, white, 1.f);
+			fgui::render->draw_line({ 160, 100 }, { 160 + d.x * 40, 100 + d.y * 40 }, { 1.f, 0.8f, 0.3f, 1.f }, 2.f);
+		}
 
-		// fonts are cached, so this should be fast after the first frame
-		fgui::render->draw_text("mouse pos: " + std::to_string(fgui::process->input.mouse_pos.x) + ", " + std::to_string(fgui::process->input.mouse_pos.y), {200, 80}, L"Comic Sans MS", 24, {1.f, 1.f, 0.f, 1.f});
+		// 1px and 2px quads, then outlines of 1px and 2px that have to stay inside their rect
+		fgui::render->draw_quad({ 220, 60 }, { 60, 1 }, white);
+		fgui::render->draw_quad({ 290, 60 }, { 60, 2 }, white);
+		fgui::render->draw_quad({ 220, 70 }, { 1, 60 }, white);
+		fgui::render->draw_quad({ 230, 70 }, { 50, 50 }, { 0.3f, 0.3f, 0.8f, 1.f });
+		fgui::render->draw_quad_outline({ 230, 70 }, { 50, 50 }, white, 1.f);
+		fgui::render->draw_quad({ 290, 70 }, { 50, 50 }, { 0.3f, 0.3f, 0.8f, 1.f });
+		fgui::render->draw_quad_outline({ 290, 70 }, { 50, 50 }, white, 2.f);
 
-		fgui::render->draw_text("lmb: " + std::to_string(fgui::process->input.mouse_down[0]) +
-		" rmb: " + std::to_string(fgui::process->input.mouse_down[1]) +
-			" mmb: " + std::to_string(fgui::process->input.mouse_down[2]) +
-			" bkmb: " + std::to_string(fgui::process->input.mouse_down[3]) +
-			" fwmb: " + std::to_string(fgui::process->input.mouse_down[4]), {200, 140}, impact32, { 1.f, 1.f, 1.f, 1.f });
+		// rotated quad and outline
+		fgui::render->draw_quad({ 365, 70 }, { 60, 36 }, { 0.3f, 0.9f, 0.5f, 1.f }, 0.4f);
+		fgui::render->draw_quad_outline({ 445, 70 }, { 60, 36 }, { 0.3f, 0.9f, 0.5f, 1.f }, 2.f, -0.4f);
 
-		fgui::render->draw_text("Mouse wheel: " + std::to_string(fgui::process->input.scroll_delta), { 200, 220 }, impact32, { 1.f, 1.f, 1.f, 1.f });
-		fgui::render->draw_triangle({ 140, 150 }, { 190, 150 }, { 165, 198 }, { 0.7f, 0.7f, 1.f, 1.f });
-		
+		// triangles, both windings, they must not be clipped by their box
+		fgui::render->draw_triangle({ 530, 60 }, { 610, 60 }, { 570, 135 }, { 0.7f, 0.7f, 1.f, 1.f });
+		fgui::render->draw_triangle({ 630, 135 }, { 690, 55 }, { 780, 120 }, { 1.f, 0.5f, 0.7f, 1.f });
+
+		// circles: filled, 1px and 4px outlines, rotated ellipse
+		fgui::render->draw_circle({ 20, 160 }, { 60, 60 }, { 1.f, 0.5f, 0.f, 1.f });
+		fgui::render->draw_circle_outline({ 95, 160 }, { 60, 60 }, { 1.f, 0.7f, 0.7f, 1.f }, 0.f, 1.f);
+		fgui::render->draw_circle_outline({ 170, 160 }, { 60, 60 }, { 1.f, 0.7f, 0.7f, 1.f }, 0.f, 4.f);
+		fgui::render->draw_quad_outline({ 170, 160 }, { 60, 60 }, { 1.f, 1.f, 1.f, 0.3f });
+		fgui::render->draw_circle({ 245, 170 }, { 80, 40 }, { 0.5f, 0.8f, 1.f, 1.f }, 0.5f);
+		fgui::render->draw_circle_outline({ 335, 170 }, { 80, 40 }, { 0.5f, 0.8f, 1.f, 1.f }, -0.5f, 2.f);
+
+		// images: the logo scaled down, a tinted white texture
+		fgui::render->draw_image(logo_handle, { 430, 150 }, { 120, 120 });
+		fgui::render->draw_image(test_img, { 560, 150 }, { 64, 64 }, { 1.f, 0.5f, 0.5f, 0.8f });
+
+		// clipped panel: the circle, text and nested green quad stop at the panel edges
+		fgui::render->draw_quad({ 570, 240 }, { 210, 120 }, { 0.2f, 0.2f, 0.3f, 1.f });
+		fgui::render->push_clip_rect({ 570, 240 }, { 210, 120 });
+		fgui::render->draw_circle({ 720, 300 }, { 120, 120 }, { 1.f, 0.5f, 0.f, 1.f });
+		fgui::render->draw_text("clipped to the panel", { 580, 270 }, impact28, white);
+		fgui::render->push_clip_rect({ 600, 320 }, { 300, 300 }); // nested, intersects to 600..780 x 320..360
+		fgui::render->draw_quad({ 590, 310 }, { 300, 300 }, { 0.3f, 0.9f, 0.3f, 0.6f });
+		fgui::render->pop_clip_rect();
+		fgui::render->pop_clip_rect();
+
+		// text inside the box measure_text reports: multi-line, latin-1 as utf-8 escapes (accented words, copyright, plus-minus,
+		// sharp s, one half), a tab, and the euro sign and a cjk character, which are outside the atlas and fall back to '?'
+		draw_measured_text("multi-line text, measured\n"
+			"Latin-1: caf\xC3\xA9 na\xC3\xAFve \xC3\x85ngstr\xC3\xB6m \xC2\xA9 \xC2\xB1 \xC3\x9F \xC2\xBD\n"
+			"\ttab, fallback: \xE2\x82\xAC \xE6\x97\xA5", { 20, 250 }, verdana15, white);
+		draw_measured_text("Impact gyjpq \xC3\x80\xC3\x89", { 20, 330 }, impact28, { 1.f, 1.f, 0.f, 1.f });
+		draw_measured_text("Mouse wheel: " + std::to_string(wheel_total), { 300, 330 }, impact28, white);
+
+		fgui::render->draw_text("mouse pos: " + std::to_string(in.mouse_pos.x) + ", " + std::to_string(in.mouse_pos.y) +
+			"   lmb: " + std::to_string(in.mouse_down[0]) +
+			" rmb: " + std::to_string(in.mouse_down[1]) +
+			" mmb: " + std::to_string(in.mouse_down[2]) +
+			"   clicks: " + std::to_string(clicks) + " long presses: " + std::to_string(long_presses), { 20, 390 }, verdana15, { 1.f, 1.f, 0.f, 1.f });
+
+		// ascii is enough for the demo
+		std::string typed_text;
+		for (wchar_t ch : typed)
+			typed_text += ch < 0x80 ? static_cast<char>(ch) : '?';
+
+		fgui::render->draw_text(polled ? "input: polled GetAsyncKeyState -> set_keys_from_bits (F2: window messages)" : "input: window messages (F2: polled GetAsyncKeyState)",
+			{ 20, 415 }, L"Verdana", 14, white);
+		fgui::render->draw_text("typed: " + typed_text, { 20, 435 }, L"Verdana", 14, white);
+		fgui::render->draw_text("Hold INSERT to draw the logo at full size", { 20, 455 }, L"Verdana", 14, white);
+
+		// top right, clear of the input readout
+		if (in.key_down[VK_INSERT]) {
+			fgui::render->draw_image(logo_handle, { fgui::window->get_size().x - 266, 10 }, { 256, 256 });
+		}
+
 		fgui::render->end_frame();
 	}
 

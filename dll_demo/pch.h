@@ -19,7 +19,8 @@
 #include <fstream>
 #include <chrono>
 #include <thread>
-#include <flashgui.h>
+#include <wrl/client.h>
+#include <flashgui_dx12.h>
 
 #pragma comment(lib, "flashgui.lib")
 #endif //PCH_H

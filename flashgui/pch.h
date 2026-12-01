@@ -18,7 +18,6 @@
 #include <utility>
 #include <memory>
 #include <iostream>
-#include <fstream>
 #include <chrono>
 #include <cstdint>
 #include <unordered_map>
@@ -32,9 +31,7 @@
 #include <d3dcompiler.h>
 #include <directx/d3dx12.h>
 #include <DirectXMath.h>
-#include <Shlwapi.h>
 #include <stdexcept>
-#include <thread>
 
 #include <dwrite.h>
 

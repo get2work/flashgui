@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <DirectXMath.h>
 
 namespace fgui {
@@ -29,8 +31,9 @@ namespace fgui {
 		}
 
 		inline void clamp_to_screen(const vec2i& win_size, const vec2i& size) {
-			x = std::min(std::max(0, x), win_size.x - size.x);
-			y = std::min(std::max(0, y), win_size.y - size.y);
+			// parenthesised so consumers without NOMINMAX still compile
+			x = (std::min)((std::max)(0, x), win_size.x - size.x);
+			y = (std::min)((std::max)(0, y), win_size.y - size.y);
 		}
 
 		vec2i operator+(const vec2i& v) const {
@@ -84,9 +87,9 @@ namespace fgui {
 			return DirectX::XMFLOAT2(x, y);
 		}
 
+		// rounds half up on both sides of zero, so snapped positions keep their spacing across the origin
 		operator vec2i() const {
-			//return rounded
-			return vec2i(static_cast<int>(x + 0.5f), static_cast<int>(y + 0.5f));
+			return vec2i(static_cast<int>(std::floor(x + 0.5f)), static_cast<int>(std::floor(y + 0.5f)));
 		}
 
 		operator DirectX::XMINT2() const {
