@@ -1,10 +1,33 @@
 #pragma once
 #include <cstdint>
 
+#include "frame_stats.h"
 #include "include/flashgui/draw_list.h"
 #include "include/flashgui/handles.h"
 
 namespace fgui {
+
+	enum class render_mode : uint8_t; // flashgui.h
+
+	enum class frame_recording : uint8_t {
+		skipped, recording, closed, discarded, end_failed, abandon_failed, allocator_reset_failed, list_reset_failed
+	};
+	enum class frame_present : uint8_t { not_attempted, external, presented, other_status, failed };
+
+	struct s_frame_result {
+		frame_recording m_recording = frame_recording::skipped;
+		frame_present m_present = frame_present::not_attempted;
+		bool m_issued = false;
+		int32_t m_finish_error = 0;
+		int32_t m_signal_error = 0;
+		int32_t m_present_hr = 0;
+		bool m_quarantined = false;
+		uint64_t m_attempt = 0;
+		uint32_t m_slot = UINT32_MAX;
+		int32_t m_reset_error = 0;
+
+		bool terminal() const noexcept { return m_quarantined; }
+	};
 
 	// what c_renderer needs from a graphics api
 	class c_backend {
@@ -65,6 +88,10 @@ namespace fgui {
 		// waits for all submitted work and frees the textures, the renderer calls it before destroying the backend
 		virtual void shutdown() = 0;
 
+		// true when a dll's statics are destroyed at process exit and the backend may not make a native call. nothing else may
+		// be called on it then, its owner gives it up without destroying it
+		virtual bool process_exiting() const noexcept { return false; }
+
 		// render target size in pixels
 		virtual uint32_t get_width() const = 0;
 		virtual uint32_t get_height() const = 0;
@@ -74,5 +101,49 @@ namespace fgui {
 
 		// only applies when the backend presents
 		virtual void set_vsync(bool enabled) = 0;
+
+		// render thread only, copy before the next mutation. issue is not gpu completion
+		const s_frame_result& frame_result() const noexcept { return m_frame_result; }
+		const s_frame_result& last_finish_failure() const noexcept { return m_last_finish_failure; }
+
+		// set once by whoever creates the backend
+		render_mode mode() const noexcept { return m_mode; }
+		void set_mode(render_mode mode) noexcept { m_mode = mode; }
+
+		// no frame is drawn any more, only a new context helps
+		bool stopped() const noexcept { return m_stopped || m_frame_result.terminal(); }
+
+		// false once no upload can succeed any more, so nothing has to be prepared for one
+		bool accepts_uploads() const noexcept { return !m_uploads_stopped; }
+
+	protected:
+		s_frame_result m_frame_result{};
+		s_frame_result m_last_finish_failure{};
+
+		// set by contained d3d12 contexts only, every other one keeps going after what does not lose the device
+		bool m_stopped = false;
+		bool m_uploads_stopped = false;
+
+		// borrowed only for the active renderer frame, including deferred texture releases
+		s_frame_stats* frame_stats() noexcept { return m_stats_active ? &m_stats : nullptr; }
+
+	private:
+		friend class c_renderer;
+
+		render_mode m_mode{}; // none
+
+		void begin_stats() noexcept;
+		void begin_record_stats() noexcept;
+		void end_record_stats(const s_draw_list& list) noexcept;
+		void end_submit_stats() noexcept;
+		void end_stats(bool abandoned) noexcept;
+
+		bool m_stats_enabled = false;
+		bool m_stats_active = false;
+		uint64_t m_stats_frame_id = 0;
+		std::chrono::steady_clock::time_point m_stats_start{};
+		std::chrono::steady_clock::time_point m_phase_start{};
+		s_frame_stats m_stats{};
+		s_frame_stats m_last_stats{};
 	};
 }

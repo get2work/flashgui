@@ -2,27 +2,14 @@
 #include "include/flashgui.h"
 #include "backend.h"
 #include "fonts.h"
-
-#define STB_IMAGE_IMPLEMENTATION
-#include "images/stb_image.h"
+#include "image_decoder.h"
+#include "resources.h"
+#include <cmath>
+#include <limits>
 
 using namespace fgui;
 
-LRESULT CALLBACK hk::window_procedure(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-	if (window) {
-		if (window->window_proc(hwnd, msg, wparam, lparam))
-			return true;
-	}
-	return DefWindowProcW(hwnd, msg, wparam, lparam);
-}
-
 namespace {
-	void log_error(const std::string& what) {
-		const std::string msg = "[flashgui] " + what + "\n";
-		OutputDebugStringA(msg.c_str());
-		std::cerr << msg;
-	}
-
 	// the sdf shapes measure inside a positive box, a negative size spans pos + size..pos instead
 	void normalise_box(vec2i& pos, vec2i& size) {
 		if (size.x < 0) {
@@ -35,9 +22,113 @@ namespace {
 		}
 	}
 
-	const char* image_error() {
-		const char* reason = stbi_failure_reason();
-		return reason ? reason : "unknown reason";
+	constexpr double draw_limit = 1048576.;
+	constexpr double min_sdf_span = 1. / 65536.;
+
+	bool valid_scale(float scale) {
+		return scale >= 0.25f && scale <= 8.f;
+	}
+
+	float window_scale(HWND hwnd) {
+		// GetDpiForWindow isn't exported on the first Windows 10 releases
+		using dpi_fn = UINT (WINAPI*)(HWND);
+		static const auto get_dpi = reinterpret_cast<dpi_fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+		const float scale = hwnd && get_dpi ? get_dpi(hwnd) / 96.f : 0.f;
+		return valid_scale(scale) ? scale : 1.f;
+	}
+
+	bool valid_width(double width) {
+		return width > 0. && width <= draw_limit && static_cast<float>(width) > 0.f;
+	}
+
+	bool valid_color(const s_color& color) {
+		const auto channel = [](float v) { return v >= 0.f && v <= 1.f; };
+		return channel(color.m_r) && channel(color.m_g) && channel(color.m_b) && channel(color.m_a);
+	}
+
+	bool set_paint(s_shape_instance& instance, const s_color& color, pixel_snap snap) {
+		if (snap != pixel_snap::none && snap != pixel_snap::nearest)
+			return false;
+
+		if (!valid_color(color))
+			return false;
+
+		instance.clr = { color.m_r, color.m_g, color.m_b, color.m_a };
+		return true;
+	}
+
+	// keep scaled edges wide until after snapping and span checks
+	struct s_device_point {
+		double m_x, m_y;
+
+		s_device_point(s_pointf point, double scale) : m_x(point.m_x * scale), m_y(point.m_y * scale) {}
+
+		bool resolve(pixel_snap snap, bool centres = false) {
+			if (!(std::abs(m_x) <= draw_limit && std::abs(m_y) <= draw_limit))
+				return false;
+
+			if (snap == pixel_snap::nearest) {
+				const auto nearest = [centres](double v) { return centres ? std::floor(v) + 0.5 : std::floor(v + 0.5); };
+				m_x = nearest(m_x);
+				m_y = nearest(m_y);
+			}
+			return true;
+		}
+
+		s_pointf packed() const { return { static_cast<float>(m_x), static_cast<float>(m_y) }; }
+	};
+
+	// the shader reconstructs the opposite edge from the packed origin and signed span
+	bool set_bounds(s_shape_instance& instance, double left, double top, double right, double bottom, double minimum = 0.) {
+		if (!(std::abs(left) <= draw_limit && std::abs(top) <= draw_limit &&
+			std::abs(right) <= draw_limit && std::abs(bottom) <= draw_limit))
+			return false;
+
+		const double width = right - left, height = bottom - top;
+		if (width == 0. || height == 0. || std::abs(width) < minimum || std::abs(height) < minimum)
+			return false;
+
+		instance.pos = { static_cast<float>(left), static_cast<float>(top) };
+		instance.size = { static_cast<float>(width), static_cast<float>(height) };
+		if (instance.pos.x == static_cast<float>(right) || instance.pos.y == static_cast<float>(bottom))
+			return false;
+
+		const float x = instance.pos.x + instance.size.x;
+		const float y = instance.pos.y + instance.size.y;
+		return x != instance.pos.x && y != instance.pos.y && std::abs(x) <= draw_limit && std::abs(y) <= draw_limit;
+	}
+
+	template <typename t_point>
+	bool valid_edge(t_point a, t_point b) {
+		const double x = static_cast<double>(b.m_x) - a.m_x;
+		const double y = static_cast<double>(b.m_y) - a.m_y;
+		return x * x + y * y >= min_sdf_span * min_sdf_span;
+	}
+
+	template <typename t_point>
+	bool valid_triangle(t_point a, t_point b, t_point c) {
+		if (!valid_edge(a, b) || !valid_edge(b, c) || !valid_edge(c, a))
+			return false;
+
+		return (b.m_x - a.m_x) * (c.m_y - a.m_y) != (b.m_y - a.m_y) * (c.m_x - a.m_x);
+	}
+
+	int32_t clip_edge(double edge, double scale, int32_t limit) {
+		return static_cast<int32_t>(std::ceil(std::clamp(edge * scale, 0., static_cast<double>(limit)) - 0.5));
+	}
+
+	const s_font_atlas* text_atlas(c_fonts& fonts, const s_text_desc& desc, double scale, s_pointf& pos) {
+		if (!desc.m_family || !*desc.m_family || !valid_color(desc.m_color))
+			return nullptr;
+
+		const double pixels = std::floor(desc.m_size * scale + 0.5);
+		s_device_point origin(desc.m_pos, scale);
+		if (!(pixels >= 1. && pixels <= 512.) || !origin.resolve(pixel_snap::nearest))
+			return nullptr;
+
+		pos = origin.packed();
+		const auto font = fonts.get_or_create_font(desc.m_family, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, static_cast<int>(pixels));
+		return fonts.find_atlas(font);
 	}
 
 	// malformed sequences come back as U+FFFD, which draws as the fallback glyph
@@ -46,27 +137,36 @@ namespace {
 		if (lead < 0x80)
 			return lead;
 
-		const int extra = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
-		if (extra == 0 || lead >= 0xF8)
+		if (lead < 0xC2 || lead > 0xF4)
 			return 0xFFFD;
 
+		// limit the second byte before consuming it so only the maximal valid prefix is replaced
+		uint8_t low = lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80;
+		uint8_t high = lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF;
+		const int extra = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : 1;
 		uint32_t cp = lead & (0x3F >> extra);
 		for (int k = 0; k < extra; ++k) {
-			if (i >= text.size() || (static_cast<uint8_t>(text[i]) & 0xC0) != 0x80)
+			if (i >= text.size())
 				return 0xFFFD;
-			cp = (cp << 6) | (static_cast<uint8_t>(text[i++]) & 0x3F);
+			const uint8_t next = static_cast<uint8_t>(text[i]);
+			if (next < low || next > high)
+				return 0xFFFD;
+			++i;
+			cp = (cp << 6) | (next & 0x3F);
+			low = 0x80;
+			high = 0xBF;
 		}
 		return cp;
 	}
 
 	// the one layout pass behind draw_text and measure_text. emit(glyph, pen_x, line_top) per drawn codepoint, relative to the text's pos
-	template <typename fn>
+	template <typename t_offset = int, typename fn>
 	vec2f layout_text(const s_font_atlas& atlas, std::string_view text, fn&& emit) {
 		const float tab = 4.f * atlas.glyph(' ').advance;
 
 		float pen_x = 0.f;
 		float width = 0.f;
-		int line_top = 0;
+		t_offset line_top = 0;
 
 		for (size_t i = 0; i < text.size();) {
 			const uint32_t cp = decode_utf8(text, i);
@@ -91,17 +191,61 @@ namespace {
 	}
 }
 
-c_renderer::c_renderer(std::unique_ptr<c_backend> backend) : m_backend(std::move(backend)) {}
+s_rectf s_rectf::from_extent(s_pointf origin, s_pointf extent) noexcept {
+	if (!std::isfinite(origin.m_x) || !std::isfinite(origin.m_y) || !std::isfinite(extent.m_x) || !std::isfinite(extent.m_y))
+		return {};
+
+	const double right = static_cast<double>(origin.m_x) + extent.m_x;
+	const double bottom = static_cast<double>(origin.m_y) + extent.m_y;
+	constexpr double limit = (std::numeric_limits<float>::max)();
+	if (!(std::abs(right) <= limit && std::abs(bottom) <= limit))
+		return {};
+
+	return from_edges(origin.m_x, origin.m_y, static_cast<float>(right), static_cast<float>(bottom));
+}
+
+bool s_rectf::empty() const noexcept {
+	return !(m_left < m_right && m_top < m_bottom && std::isfinite(m_left) && std::isfinite(m_top) &&
+		std::isfinite(m_right) && std::isfinite(m_bottom));
+}
+
+c_renderer::c_renderer(std::unique_ptr<c_backend> backend)
+	: c_renderer(std::move(backend), window.get(), input, {}) {}
+
+c_renderer::c_renderer(std::unique_ptr<c_backend> backend, c_window& target, c_input& source, s_context_config config)
+	: c_renderer(std::move(backend), &target, source, config) {}
+
+c_renderer::c_renderer(std::unique_ptr<c_backend> backend, c_window* target, c_input& source, s_context_config config)
+	: m_window(target), m_input(source), m_backend(std::move(backend)) {
+	if (!m_backend)
+		throw std::invalid_argument("Renderer needs a backend");
+
+	try {
+		m_resources = std::make_unique<c_resources>(config);
+		m_fonts = std::make_unique<c_fonts>();
+		// a frame can queue every native slot even with a smaller logical capacity
+		m_released_textures.reserve(texture_capacity);
+	} catch (...) {
+		m_backend->shutdown();
+		throw;
+	}
+}
 
 c_renderer::~c_renderer() {
+	if (m_backend && m_backend->process_exiting()) {
+		// the loader lock is held and other threads are gone, their native objects are left to the os
+		(void)m_fonts.release();
+		(void)m_backend.release();
+		return;
+	}
+
 	if (m_backend)
 		m_backend->shutdown();
 }
 
 // throws, fgui::initialize reports it
 void c_renderer::initialize() {
-	m_fonts = std::make_unique<c_fonts>();
-	m_fonts->initialize(m_backend.get());
+	m_fonts->initialize(m_backend.get(), *m_resources);
 
 	update_target_rect();
 }
@@ -112,8 +256,8 @@ void c_renderer::update_target_rect() {
 	m_target_rect = { 0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height) };
 
 	// attached windows don't receive WM_SIZE here
-	if (window && !window->m_owns_window && width && height && (window->width != width || window->height != height))
-		window->set_size(width, height);
+	if (m_window && !m_window->m_owns_window && width && height && (m_window->width != width || m_window->height != height))
+		m_window->set_size(width, height);
 }
 
 void c_renderer::release_resources() {
@@ -121,11 +265,128 @@ void c_renderer::release_resources() {
 }
 
 void c_renderer::create_resources() {
-	m_backend->resize(window->width, window->height);
+	m_backend->resize(m_window ? m_window->width : 0, m_window ? m_window->height : 0);
 }
 
 int c_renderer::get_fps() const {
 	return m_fps;
+}
+
+bool c_renderer::is_valid(image_handle img) const noexcept {
+	return m_resources->resolve(img) != 0;
+}
+
+bool c_renderer::is_valid(font_handle font) const noexcept {
+	return m_resources->resolve(font) != 0;
+}
+
+s_resource_stats c_renderer::get_resource_stats() const noexcept {
+	return m_resources->stats(static_cast<uint32_t>(m_released_textures.size()));
+}
+
+bool c_renderer::set_dpi_scale(float scale) noexcept {
+	if (!valid_scale(scale))
+		return false;
+
+	m_requested_scale = scale;
+	return true;
+}
+
+void c_renderer::use_window_dpi() noexcept {
+	m_requested_scale = 0.f;
+}
+
+float c_renderer::dpi_scale() const noexcept {
+	return m_dpi_scale;
+}
+
+s_pointf c_renderer::client_to_logical(s_pointf client) const noexcept {
+	double x = client.m_x, y = client.m_y;
+	// attached windows cache the target dimensions, not necessarily the client size
+	RECT rect{};
+	if (m_window && m_window->handle && !m_target_rect.empty() && GetClientRect(m_window->handle, &rect) && rect.right > 0 && rect.bottom > 0) {
+		x = x * m_target_rect.right / rect.right;
+		y = y * m_target_rect.bottom / rect.bottom;
+	}
+
+	x /= m_dpi_scale;
+	y /= m_dpi_scale;
+	constexpr double limit = (std::numeric_limits<float>::max)();
+	if (!(std::abs(x) <= limit && std::abs(y) <= limit))
+		return {};
+	return { static_cast<float>(x), static_cast<float>(y) };
+}
+
+s_pointf c_renderer::logical_mouse_position() const noexcept {
+	const auto& pos = m_input.state().mouse_pos;
+	return client_to_logical({ static_cast<float>(pos.x), static_cast<float>(pos.y) });
+}
+
+void c_renderer::set_frame_stats(bool enabled) {
+	m_backend->m_stats_enabled = enabled;
+}
+
+bool c_renderer::get_frame_stats(s_frame_stats& out) const {
+	if (!m_backend->m_last_stats.m_frame_id)
+		return false;
+
+	out = m_backend->m_last_stats;
+	return true;
+}
+
+void c_backend::begin_stats() noexcept {
+	++m_stats_frame_id;
+	m_stats_active = m_stats_enabled;
+	if (!m_stats_active) {
+		m_last_stats.m_frame_id = 0;
+		return;
+	}
+
+	m_stats_start = std::chrono::steady_clock::now();
+	m_stats = {};
+	m_stats.m_frame_id = m_stats_frame_id;
+	m_stats.m_gpu_missing = m_last_stats.m_gpu_missing;
+}
+
+void c_backend::begin_record_stats() noexcept {
+	if (m_stats_active)
+		m_phase_start = std::chrono::steady_clock::now();
+}
+
+void c_backend::end_record_stats(const s_draw_list& list) noexcept {
+	if (!m_stats_active)
+		return;
+
+	const auto now = std::chrono::steady_clock::now();
+	m_stats.m_record_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_phase_start).count();
+	m_phase_start = now;
+	m_stats.m_instances = list.instances.size();
+	m_stats.m_commands = list.cmds.size();
+	m_stats.m_draw_list_capacity_bytes = list.instances.capacity() * sizeof(s_shape_instance) + list.cmds.capacity() * sizeof(s_draw_cmd);
+}
+
+void c_backend::end_submit_stats() noexcept {
+	if (!m_stats_active)
+		return;
+
+	const auto now = std::chrono::steady_clock::now();
+	m_stats.m_submit_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_phase_start).count();
+	m_phase_start = now;
+}
+
+void c_backend::end_stats(bool abandoned) noexcept {
+	if (!m_stats_active)
+		return;
+
+	const auto now = std::chrono::steady_clock::now();
+	m_stats.m_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_phase_start).count();
+	m_stats.m_cpu_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_stats_start).count();
+	// an exception after execute can precede the backend's stats update
+	m_stats.m_submitted = m_stats.m_submitted || m_frame_result.m_issued;
+	m_stats.m_abandoned = abandoned;
+	m_stats.m_skipped = !abandoned && !m_stats.m_submitted;
+	m_last_stats = m_stats;
+	m_stats_active = false;
 }
 
 void c_renderer::wait_for_gpu() {
@@ -133,15 +394,21 @@ void c_renderer::wait_for_gpu() {
 }
 
 void c_renderer::begin_frame() {
-	// the last frame never reached end_frame (an exception in between): nothing of it is drawn, the backend closes its list
-	if (m_frame_open) {
-		m_draw_list.clear();
-		destroy_released_textures();
-		input.end_frame(); // its edges must not last into this frame too
-	}
+	// backend begin discards any unfinished recording after the cpu drain
+	if (m_frame_open)
+		finish_frame(drain::forgotten);
 
-	// this frame's input, whatever the sources pushed since the last frame
-	input.begin_frame();
+	m_backend->begin_stats();
+	try {
+		m_dpi_scale = m_requested_scale != 0.f ? m_requested_scale : window_scale(m_window ? m_window->handle : nullptr);
+		m_input.begin_frame();
+	} catch (...) {
+		// backend begin won't get to discard the previous recording
+		const auto& previous = m_backend->frame_result();
+		if (!previous.m_issued && previous.m_recording == frame_recording::recording)
+			m_backend->abandon_frame();
+		throw;
+	}
 
 	auto now = std::chrono::steady_clock::now();
 
@@ -154,45 +421,63 @@ void c_renderer::begin_frame() {
 	}
 
 	// latch WM_SIZE before begin_frame so a later message cannot change which frame is skipped
-	m_skip_frame = window->needs_resize();
+	m_skip_frame = m_window && m_window->needs_resize();
 
 	m_backend->begin_frame();
 
 	// a size change after this point is handled next frame
 	if (m_skip_frame) {
 		m_backend->abandon_frame();
-		window->resize_complete();
+		m_window->resize_complete();
 	}
+	m_skip_frame = m_skip_frame || m_backend->stopped();
 
 	update_target_rect();
 	m_clip_stack.clear();
 	m_frame_open = true;
+	m_backend->begin_record_stats();
 }
 
 //TODO: optimize by multithreading upload and draw calls, optimize draws as well
 void c_renderer::end_frame() {
-	if (!m_skip_frame) {
-		m_backend->submit(m_draw_list);
-		m_backend->end_frame();
-	}
-
-	m_draw_list.clear();
-	m_frame_open = false;
-	destroy_released_textures();
-
-	input.end_frame();
+	finish_frame(drain::ended);
 }
 
 void c_renderer::abandon_frame() {
+	finish_frame(drain::abandoned);
+}
+
+void c_renderer::finish_frame(drain action) {
 	if (!m_frame_open)
 		return;
 
-	m_backend->abandon_frame();
-	m_draw_list.clear();
-	m_frame_open = false;
-	destroy_released_textures();
+	if (m_drain == drain::none) {
+		const auto& result = m_backend->frame_result();
+		if (result.m_issued)
+			action = drain::ended;
+		else {
+			m_backend->end_record_stats(m_draw_list);
+			if (action == drain::abandoned)
+				m_backend->abandon_frame();
+			else if (action == drain::ended && !m_skip_frame && !m_backend->stopped()) {
+				m_backend->submit(m_draw_list);
+				m_backend->end_submit_stats();
+				m_backend->end_frame();
+			}
+		}
+		m_draw_list.clear();
+		m_drain = action;
+	} else if (m_drain == drain::forgotten && action != drain::forgotten) {
+		// the interrupted begin never reached the backend's implicit discard
+		m_backend->abandon_frame();
+		m_drain = drain::abandoned;
+	}
 
-	input.end_frame();
+	destroy_released_textures();
+	m_frame_open = false;
+	m_input.end_frame();
+	m_backend->end_stats(m_drain != drain::ended);
+	m_drain = drain::none;
 }
 
 void c_renderer::release_texture(texture_handle texture) {
@@ -207,9 +492,16 @@ void c_renderer::release_texture(texture_handle texture) {
 }
 
 void c_renderer::destroy_released_textures() {
-	for (texture_handle texture : m_released_textures)
-		m_backend->destroy_texture(texture);
-
+	auto next = m_released_textures.begin();
+	try {
+		for (; next != m_released_textures.end(); ++next)
+			m_backend->destroy_texture(*next);
+	} catch (...) {
+		// completed slots can be reused before the caller retries cleanup
+		m_released_textures.erase(m_released_textures.begin(), next);
+		m_skip_frame = true;
+		throw;
+	}
 	m_released_textures.clear();
 }
 
@@ -221,7 +513,7 @@ void c_renderer::push_instance(const s_shape_instance& instance, texture_handle 
 	const s_rect& scissor = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
 
 	// fully clipped, it would only add a draw with an empty scissor
-	if (scissor.empty())
+	if (!m_frame_open || scissor.empty())
 		return;
 
 	m_draw_list.push(instance, texture, scissor);
@@ -236,14 +528,34 @@ void c_renderer::unload_font(font_handle font) {
 }
 
 void c_renderer::push_clip_rect(vec2i pos, vec2i size) {
+	if (!m_frame_open)
+		return;
+
 	const s_rect rect{ pos.x, pos.y, pos.x + size.x, pos.y + size.y };
 	const s_rect& parent = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
 
 	m_clip_stack.push_back(rect.intersect(parent));
 }
 
+void c_renderer::push_clip_rect_f(s_rectf bounds) {
+	if (!m_frame_open || m_skip_frame || m_target_rect.empty())
+		return;
+
+	const s_rect& parent = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
+	if (parent.empty() || bounds.empty()) {
+		m_clip_stack.push_back({});
+		return;
+	}
+
+	const s_rect rect{
+		clip_edge(bounds.m_left, m_dpi_scale, m_target_rect.right), clip_edge(bounds.m_top, m_dpi_scale, m_target_rect.bottom),
+		clip_edge(bounds.m_right, m_dpi_scale, m_target_rect.right), clip_edge(bounds.m_bottom, m_dpi_scale, m_target_rect.bottom)
+	};
+	m_clip_stack.push_back(rect.intersect(parent));
+}
+
 void c_renderer::pop_clip_rect() {
-	if (!m_clip_stack.empty())
+	if (m_frame_open && !m_clip_stack.empty())
 		m_clip_stack.pop_back();
 }
 
@@ -297,13 +609,13 @@ void c_renderer::draw_circle_outline(vec2i pos, vec2i size, DirectX::XMFLOAT4 cl
 }
 
 void c_renderer::draw_text(std::string_view text, vec2i pos, const wchar_t* font_family, int px_size, DirectX::XMFLOAT4 clr, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) {
-	if (m_skip_frame || !font_family)
+	if (!m_frame_open || m_skip_frame || !font_family)
 		return;
 	draw_text(text, pos, get_font(font_family, px_size, weight, style), clr);
 }
 
 void c_renderer::draw_text(std::string_view text, vec2i pos, font_handle font, DirectX::XMFLOAT4 clr) {
-	if (m_skip_frame)
+	if (!m_frame_open || m_skip_frame)
 		return;
 
 	// unknown or failed font
@@ -345,6 +657,169 @@ void c_renderer::draw_triangle(vec2i p1, vec2i p2, vec2i p3, DirectX::XMFLOAT4 c
 	));
 }
 
+void c_renderer::record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation, texture_handle texture) {
+	if (!m_frame_open || m_skip_frame || !std::isfinite(rotation))
+		return;
+	const double stroke = static_cast<double>(width) * m_dpi_scale;
+	if ((type == quad_outline || type == circle_outline) && !valid_width(stroke))
+		return;
+
+	s_shape_instance instance{};
+	s_device_point start({ bounds.m_left, bounds.m_top }, m_dpi_scale);
+	s_device_point end({ bounds.m_right, bounds.m_bottom }, m_dpi_scale);
+	if (!set_paint(instance, color, snap) || !start.resolve(snap) || !end.resolve(snap))
+		return;
+
+	if (type != image_quad) {
+		if (start.m_x > end.m_x)
+			std::swap(start.m_x, end.m_x);
+		if (start.m_y > end.m_y)
+			std::swap(start.m_y, end.m_y);
+	}
+
+	// sd_ellipse divides by both radii and their squares
+	const double minimum = type == circle || type == circle_outline ? min_sdf_span : 0.;
+	if (!set_bounds(instance, start.m_x, start.m_y, end.m_x, end.m_y, minimum))
+		return;
+
+	constexpr double turn = 6.283185307179586;
+	if (std::abs(rotation) >= turn) {
+		// a rounded divisor loses the phase after many turns
+		const double angle = rotation;
+		rotation = static_cast<float>(std::atan2(std::sin(angle), std::cos(angle)));
+	}
+	instance.rotation = rotation;
+	instance.stroke_width = static_cast<float>(stroke);
+	instance.shape_type = type;
+	push_instance(instance, texture);
+}
+
+void c_renderer::draw_quad_desc(const s_fill_desc& desc) {
+	record_box(quad, desc.m_bounds, desc.m_color, desc.m_snap, 0.f, desc.m_rotation_radians);
+}
+
+void c_renderer::draw_circle_desc(const s_fill_desc& desc) {
+	record_box(circle, desc.m_bounds, desc.m_color, desc.m_snap, 0.f, desc.m_rotation_radians);
+}
+
+void c_renderer::draw_quad_outline_desc(const s_outline_desc& desc) {
+	record_box(quad_outline, desc.m_bounds, desc.m_color, desc.m_snap, desc.m_width, desc.m_rotation_radians);
+}
+
+void c_renderer::draw_circle_outline_desc(const s_outline_desc& desc) {
+	record_box(circle_outline, desc.m_bounds, desc.m_color, desc.m_snap, desc.m_width, desc.m_rotation_radians);
+}
+
+void c_renderer::draw_line_desc(const s_line_desc& desc) {
+	if (!m_frame_open || m_skip_frame)
+		return;
+
+	const double width = static_cast<double>(desc.m_width) * m_dpi_scale;
+	if (!valid_width(width))
+		return;
+
+	s_shape_instance instance{};
+	s_device_point a(desc.m_start, m_dpi_scale), b(desc.m_end, m_dpi_scale);
+	const bool centres = desc.m_snap == pixel_snap::nearest && (static_cast<int>(std::floor(width + 0.5)) & 1);
+	if (!set_paint(instance, desc.m_color, desc.m_snap) || !a.resolve(desc.m_snap, centres) || !b.resolve(desc.m_snap, centres))
+		return;
+
+	const double reach = 0.5 * (std::max)(width, 1.) + 1.;
+	if (!set_bounds(instance,
+		std::floor((std::min)(a.m_x, b.m_x) - reach), std::floor((std::min)(a.m_y, b.m_y) - reach),
+		std::ceil((std::max)(a.m_x, b.m_x) + reach), std::ceil((std::max)(a.m_y, b.m_y) + reach)))
+		return;
+
+	const auto start = a.packed(), end = b.packed();
+	instance.shape_type = line;
+	instance.stroke_width = static_cast<float>(width);
+	instance.params = { start.m_x, start.m_y, end.m_x, end.m_y };
+	push_instance(instance);
+}
+
+void c_renderer::draw_triangle_desc(const s_triangle_desc& desc) {
+	if (!m_frame_open || m_skip_frame)
+		return;
+
+	s_shape_instance instance{};
+	s_device_point a(desc.m_p1, m_dpi_scale), b(desc.m_p2, m_dpi_scale), c(desc.m_p3, m_dpi_scale);
+	if (!set_paint(instance, desc.m_color, desc.m_snap) || !a.resolve(desc.m_snap) ||
+		!b.resolve(desc.m_snap) || !c.resolve(desc.m_snap) || !valid_triangle(a, b, c))
+		return;
+
+	// a scaled triangle can collapse when narrowed to the shader's inputs
+	const auto p1 = a.packed(), p2 = b.packed(), p3 = c.packed();
+	if (!valid_triangle(p1, p2, p3))
+		return;
+
+	if (!set_bounds(instance,
+		std::floor(std::min({ a.m_x, b.m_x, c.m_x }) - 1.), std::floor(std::min({ a.m_y, b.m_y, c.m_y }) - 1.),
+		std::ceil(std::max({ a.m_x, b.m_x, c.m_x }) + 1.), std::ceil(std::max({ a.m_y, b.m_y, c.m_y }) + 1.)))
+		return;
+
+	instance.shape_type = triangle;
+	instance.uv = { p1.m_x, p1.m_y, p2.m_x, p2.m_y };
+	instance.params = { p3.m_x, p3.m_y, 0.f, 0.f };
+	push_instance(instance);
+}
+
+void c_renderer::draw_image_desc(const s_image_desc& desc) {
+	if (!m_frame_open || m_skip_frame)
+		return;
+
+	const auto texture = m_resources->resolve(desc.m_image);
+	if (texture)
+		record_box(image_quad, desc.m_bounds, desc.m_tint, desc.m_snap, 0.f, 0.f, texture);
+}
+
+void c_renderer::draw_text_desc(std::string_view text, const s_text_desc& desc) {
+	if (!m_frame_open || m_skip_frame || text.empty() || m_target_rect.empty() || (!m_clip_stack.empty() && m_clip_stack.back().empty()))
+		return;
+
+	s_pointf pos;
+	const auto* atlas = text_atlas(*m_fonts, desc, m_dpi_scale, pos);
+	if (!atlas)
+		return;
+
+	s_shape_instance instance{};
+	instance.shape_type = text_quad;
+	instance.clr = { desc.m_color.m_r, desc.m_color.m_g, desc.m_color.m_b, desc.m_color.m_a };
+
+	// long lines and runs of newlines can exceed integer pixel offsets
+	layout_text<double>(*atlas, text, [&](const s_font_glyph_info& glyph, float pen_x, double line_top) {
+		if (!glyph.w)
+			return;
+
+		const double x = static_cast<double>(pos.m_x) + std::round(pen_x) + glyph.bearing_x;
+		const double y = line_top + pos.m_y + atlas->ascent + glyph.bearing_y;
+		if (!set_bounds(instance, x, y, x + glyph.w, y + glyph.h))
+			return;
+
+		instance.uv = { glyph.u0, glyph.v0, glyph.u1, glyph.v1 };
+		push_instance(instance, atlas->texture);
+	});
+}
+
+s_pointf c_renderer::measure_text_desc(std::string_view text, const s_text_desc& desc) const {
+	s_pointf pos;
+	const auto* atlas = text_atlas(*m_fonts, desc, m_dpi_scale, pos);
+	if (!atlas)
+		return {};
+
+	const auto extent = layout_text<double>(*atlas, text, [](const s_font_glyph_info&, float, double) {});
+	return { extent.x / m_dpi_scale, extent.y / m_dpi_scale };
+}
+
+image_handle c_renderer::create_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height) {
+	const auto img = m_resources->candidate<image_handle>();
+	if (!img)
+		return 0;
+
+	const auto texture = m_backend->create_texture(width, height, rgba_pixels);
+	m_resources->commit(img, texture);
+	return is_valid(img) ? img : image_handle{};
+}
+
 image_handle c_renderer::upload_image(uint8_t* rgba_pixels, uint32_t width, uint32_t height) {
 	// callers and stb hand straight alpha, the blend state is premultiplied (and linear filtering wants it too)
 	const size_t bytes = size_t(width) * size_t(height) * 4ull;
@@ -354,28 +829,28 @@ image_handle c_renderer::upload_image(uint8_t* rgba_pixels, uint32_t width, uint
 			rgba_pixels[i + c] = static_cast<uint8_t>((rgba_pixels[i + c] * a + 127) / 255);
 	}
 
-	return m_backend->create_texture(width, height, rgba_pixels);
+	return create_image(rgba_pixels, width, height);
 }
 
 image_handle c_renderer::load_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height) {
 	// the backend reports the bad arguments
 	if (!rgba_pixels || width == 0 || height == 0)
-		return m_backend->create_texture(width, height, rgba_pixels);
+		return create_image(rgba_pixels, width, height);
 
 	std::vector<uint8_t> pixels(rgba_pixels, rgba_pixels + size_t(width) * size_t(height) * 4ull);
 	return upload_image(pixels.data(), width, height);
 }
 
 void c_renderer::unload_image(image_handle img) {
-	release_texture(img);
+	release_texture(m_resources->remove(img));
 }
 
 void c_renderer::draw_image(image_handle img, vec2i pos, vec2i size, DirectX::XMFLOAT4 tint) {
-	if (m_skip_frame)
+	if (!m_frame_open || m_skip_frame)
 		return;
 
-	// 0 is a failed load, drawing it would bind the white texture
-	if (!img)
+	const auto texture = m_resources->resolve(img);
+	if (!texture)
 		return;
 
 	// Full UV rect [0,0]->[1,1] covers the entire image texture
@@ -384,7 +859,7 @@ void c_renderer::draw_image(image_handle img, vec2i pos, vec2i size, DirectX::XM
 		0.f, 0.f,
 		shape_type::image_quad,
 		DirectX::XMFLOAT4(0.f, 0.f, 1.f, 1.f)
-	), img);
+	), texture);
 }
 
 vec2f c_renderer::measure_text(std::string_view text, font_handle font) const {
@@ -401,42 +876,16 @@ vec2f c_renderer::measure_text(std::string_view text, const wchar_t* font_family
 	return measure_text(text, m_fonts->get_or_create_font(font_family, weight, style, px_size));
 }
 
-image_handle c_renderer::load_image(const std::string& path)
-{
-	int w, h, ch;
-	uint8_t* data = stbi_load(path.c_str(), &w, &h, &ch, 4); // always rgba, whatever the file has
-
-	if (!data) {
-		log_error("Failed to load image " + path + ": " + image_error());
+image_handle c_renderer::load_image(const std::string& path) {
+	auto image = detail::decode_image_file(path);
+	if (!image.m_pixels)
 		return 0;
-	}
-
-	image_handle handle = upload_image(data, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
-
-	stbi_image_free(data);
-
-	return handle;
+	return upload_image(image.m_pixels.get(), image.m_width, image.m_height);
 }
 
-image_handle c_renderer::load_image_from_memory(const unsigned char* img_data, int img_size)
-{
-	if (!img_data || img_size <= 0) {
-		log_error("load_image_from_memory: no data");
+image_handle c_renderer::load_image_from_memory(const unsigned char* img_data, int img_size) {
+	auto image = detail::decode_image_memory(img_data, img_size);
+	if (!image.m_pixels)
 		return 0;
-	}
-
-	int w, h, ch;
-	uint8_t* data = stbi_load_from_memory(
-		img_data, img_size,
-		&w, &h, &ch, 4); // force RGBA
-
-	if (!data) {
-		log_error(std::string("Failed to decode an image from memory: ") + image_error());
-		return 0;
-	}
-
-	image_handle handle = upload_image(data, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
-	stbi_image_free(data);
-
-	return handle;
+	return upload_image(image.m_pixels.get(), image.m_width, image.m_height);
 }

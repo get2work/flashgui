@@ -7,6 +7,7 @@ endif()
 
 option(FLASHGUI_BUILD_EXAMPLES "Build exe_demo and hosted_demo" OFF)
 option(FLASHGUI_STATIC_RUNTIME "Use the static crt (/MT, /MTd) when CMAKE_MSVC_RUNTIME_LIBRARY is not set" OFF)
+option(FLASHGUI_INSTALL_FLAT_ARCHIVES "Install all archives directly in lib (requires separate prefixes per configuration)" OFF)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -22,9 +23,16 @@ find_package(directx-headers CONFIG REQUIRED)
 
 add_library(flashgui STATIC
     flashgui/dx11_backend.cpp
+    flashgui/dx11_hosted_backend.cpp
+    flashgui/dx11_pipeline.cpp
     flashgui/dx12_backend.cpp
+    flashgui/dx12_custody.cpp
+    flashgui/dx12_hosted_backend.cpp
+    flashgui/dx12_pipeline.cpp
     flashgui/flashgui.cpp
     flashgui/fonts.cpp
+    flashgui/hosted.cpp
+    flashgui/image_decoder.cpp
     flashgui/input.cpp
     flashgui/pch.cpp
     flashgui/renderer.cpp
@@ -99,9 +107,15 @@ if(FLASHGUI_BUILD_EXAMPLES)
     target_link_libraries(hosted_demo PRIVATE flashgui)
 endif()
 
+# keep the release path; vcpkg port builds already install debug under a separate prefix
+set(flashgui_archive_dir "${CMAKE_INSTALL_LIBDIR}")
+if(NOT FLASHGUI_INSTALL_FLAT_ARCHIVES)
+    string(APPEND flashgui_archive_dir "$<$<NOT:$<CONFIG:Release>>:/$<CONFIG>>")
+endif()
+
 install(TARGETS flashgui
     EXPORT flashgui-targets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    ARCHIVE DESTINATION "${flashgui_archive_dir}"
 )
 
 install(DIRECTORY flashgui/include/

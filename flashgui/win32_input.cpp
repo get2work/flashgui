@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "include/flashgui/win32_input.h"
+#include "ansi_input.h"
 
 using namespace fgui;
 
@@ -213,47 +214,50 @@ void c_win32_input::block_input(bool mouse, bool keyboard) {
 
 // windows converts an ansi window's WM_CHAR with the code page of its thread's keyboard layout, not CP_ACP. a layout
 // without one (hindi, ...) leaves it at CP_ACP
-static UINT ansi_code_page(HWND hwnd) {
+static std::optional<UINT> ansi_code_page(HWND hwnd) {
 	const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(hwnd, nullptr));
 	UINT code_page = CP_ACP;
 
 	if (!GetLocaleInfoW(MAKELCID(LOWORD(reinterpret_cast<UINT_PTR>(layout)), SORT_DEFAULT), LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
 		reinterpret_cast<LPWSTR>(&code_page), sizeof(code_page) / sizeof(wchar_t)))
-		return CP_ACP;
+		return std::nullopt;
 
 	return code_page;
 }
 
 // a multibyte character comes packed in one wparam, low byte first (Send/PostMessageW), or a dbcs one as lead then trail
 // byte (WM_IME_CHAR through DefWindowProcA). a utf-8 one split over several WM_CHARs is not reassembled
-void c_win32_input::add_ansi_char(WPARAM wparam) {
-	const UINT code_page = ansi_code_page(m_hwnd);
+fgui::detail::s_ansi_char fgui::detail::decode_ansi_char(WPARAM wparam, char lead_byte, std::optional<UINT> layout_cp, UINT acp) {
+	s_ansi_char result;
+	const UINT code_page = layout_cp && *layout_cp ? *layout_cp : acp;
 	const char byte = static_cast<char>(wparam & 0xFF);
 	char bytes[4] = { byte };
 	int count = 1;
 
 	if (wparam > 0xFF) {
-		m_lead_byte = 0;
 		for (count = 0; wparam && count < 4; wparam >>= 8)
 			bytes[count++] = static_cast<char>(wparam & 0xFF);
 	}
-	else if (m_lead_byte) {
-		bytes[0] = m_lead_byte;
+	else if (lead_byte) {
+		bytes[0] = lead_byte;
 		bytes[1] = byte;
 		count = 2;
-		m_lead_byte = 0;
 	}
 	else if (IsDBCSLeadByteEx(code_page, static_cast<BYTE>(byte))) {
-		m_lead_byte = byte;
-		return;
+		result.m_lead_byte = byte;
+		return result;
 	}
 
-	wchar_t wide[2] = {};
-	const int length = MultiByteToWideChar(code_page, 0, bytes, count, wide, 2);
+	result.m_length = MultiByteToWideChar(code_page, 0, bytes, count, result.m_text, 2);
+	return result;
+}
 
-	for (int i = 0; i < length; ++i) {
-		if (wide[i] >= 32) // printable
-			m_input.add_text(wide[i]);
+void c_win32_input::add_ansi_char(WPARAM wparam) {
+	const auto decoded = detail::decode_ansi_char(wparam, m_lead_byte, ansi_code_page(m_hwnd), CP_ACP);
+	m_lead_byte = decoded.m_lead_byte;
+	for (int i = 0; i < decoded.m_length; ++i) {
+		if (decoded.m_text[i] >= 32) // printable
+			m_input.add_text(decoded.m_text[i]);
 	}
 }
 

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "fonts.h"
+#include "resources.h"
 
 using namespace fgui;
 using Microsoft::WRL::ComPtr;
@@ -11,16 +12,22 @@ static void log_font_failure(const s_font_key& key, const wchar_t* why) {
 	std::wcerr << msg;
 }
 
-void c_fonts::initialize(c_backend* backend) {
-	m_backend = backend;
+void c_fonts::initialize(c_backend* backend, c_resources& resources) {
+	if (m_resources)
+		throw std::logic_error("Font cache already initialized");
 
-	// create a direct write factory and get the system font collection
-	DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory2), &m_dwrite_factory);
-
-	if (!m_dwrite_factory)
+	ComPtr<IDWriteFactory2> factory;
+	if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory2), &factory)) || !factory)
 		throw std::runtime_error("Failed to create DirectWrite factory");
 
-	m_dwrite_factory->GetSystemFontCollection(&m_system_fonts, FALSE);
+	ComPtr<IDWriteFontCollection> system_fonts;
+	if (FAILED(factory->GetSystemFontCollection(&system_fonts, FALSE)) || !system_fonts)
+		throw std::runtime_error("Failed to get DirectWrite system font collection");
+
+	m_dwrite_factory = std::move(factory);
+	m_system_fonts = std::move(system_fonts);
+	m_backend = backend;
+	m_resources = &resources;
 }
 
 std::vector<std::wstring> c_fonts::enumerate_families() const {
@@ -61,25 +68,22 @@ std::vector<std::wstring> c_fonts::enumerate_families() const {
 	return out;
 }
 
-font_handle c_fonts::allocate_handle() const {
-	// unloaded fonts leave gaps, 0 is the failure value
-	for (font_handle h = 1; h <= m_max_fonts; ++h) {
-		if (!m_atlases.contains(h))
-			return h;
-	}
-
-	return 0;
-}
-
 font_handle c_fonts::get_or_create_font(std::wstring_view family,
 	DWRITE_FONT_WEIGHT weight,
 	DWRITE_FONT_STYLE style,
 	int size_px) {
+	if (!m_backend || !m_dwrite_factory || !m_system_fonts || !m_resources)
+		return 0;
+
 	const s_font_key_view view{ family, weight, style, size_px };
 
 	auto it = m_key_to_handle.find(view);
 	if (it != m_key_to_handle.end())
-		return it->second;
+		return m_resources->resolve(it->second) ? it->second : font_handle{};
+
+	// before rasterizing, and not remembered as a failure of this font
+	if (!m_backend->accepts_uploads())
+		return 0;
 
 	// a freed texture may be the slot those fonts were missing. unload_font and unload_image free theirs only after the
 	// open frame, so a font asked for in that frame is retried from the next one
@@ -93,12 +97,12 @@ font_handle c_fonts::get_or_create_font(std::wstring_view family,
 		return 0;
 
 	// not cached as a failure, a slot may free up any time
-	const font_handle fh = allocate_handle();
+	const font_handle fh = m_resources->candidate<font_handle>();
 	if (!fh) {
 		if (!m_capacity_logged) {
 			m_capacity_logged = true;
-			std::wstring msg = L"[flashgui] All " + std::to_wstring(m_max_fonts) + L" font slots are in use, new fonts are 0 until one is unloaded (logged once)\n";
-			OutputDebugStringW(msg.c_str());
+			const wchar_t* msg = L"[flashgui] No free image or font slots (logged once)\n";
+			OutputDebugStringW(msg);
 			std::wcerr << msg;
 		}
 		return 0;
@@ -117,17 +121,39 @@ font_handle c_fonts::get_or_create_font(std::wstring_view family,
 		return 0;
 	}
 
-	atlas.texture = m_backend->create_texture(static_cast<uint32_t>(atlas.atlas_w), static_cast<uint32_t>(atlas.atlas_h), atlas_data.data());
-
-	if (!atlas.texture) {
-		log_font_failure(atlas.key, L"no texture, retried once a texture is freed");
-		m_texture_failures.insert(std::move(atlas.key));
+	// stage both allocating inserts before creating a texture; only a committed handle can resolve
+	const auto index = m_resources->index(fh);
+	const auto [key, added] = m_key_to_handle.emplace(atlas.key, fh);
+	if (!added)
 		return 0;
-	}
 
-	m_key_to_handle.emplace(atlas.key, fh);
-	m_atlases.emplace(fh, std::move(atlas));
-	return fh;
+	const auto rollback = [&] {
+		m_atlases.erase(index);
+		m_key_to_handle.erase(key);
+	};
+	try {
+		auto [entry, inserted] = m_atlases.try_emplace(index, std::move(atlas));
+		if (!inserted) {
+			m_key_to_handle.erase(key);
+			return 0;
+		}
+
+		auto& staged = entry->second;
+		staged.texture = m_backend->create_texture(static_cast<uint32_t>(staged.atlas_w), static_cast<uint32_t>(staged.atlas_h), atlas_data.data());
+		m_resources->commit(fh, staged.texture);
+		if (m_resources->resolve(fh))
+			return fh;
+
+		if (m_backend->accepts_uploads()) {
+			log_font_failure(staged.key, L"no texture, retried once a texture is freed");
+			m_texture_failures.insert(std::move(staged.key));
+		}
+	} catch (...) {
+		rollback();
+		throw;
+	}
+	rollback();
+	return 0;
 }
 
 const wchar_t* c_fonts::rasterize_atlas(s_font_atlas& atlas, std::vector<uint8_t>& atlas_data) const {
@@ -307,23 +333,27 @@ const wchar_t* c_fonts::rasterize_atlas(s_font_atlas& atlas, std::vector<uint8_t
 }
 
 const s_font_atlas* c_fonts::find_atlas(font_handle fh) const {
-	auto it = m_atlases.find(fh);
+	if (!m_resources || !m_resources->resolve(fh))
+		return nullptr;
+
+	auto it = m_atlases.find(m_resources->index(fh));
 	if (it == m_atlases.end() || !it->second.texture)
 		return nullptr;
 	return &it->second;
 }
 
 texture_handle c_fonts::unload_font(font_handle fh) {
-	auto it = m_atlases.find(fh);
+	if (!m_resources || !m_resources->resolve(fh))
+		return 0;
+
+	auto it = m_atlases.find(m_resources->index(fh));
 	if (it == m_atlases.end())
 		return 0;
 
-	const texture_handle texture = it->second.texture;
+	const texture_handle texture = m_resources->remove(fh);
 
 	m_key_to_handle.erase(it->second.key);
 	m_atlases.erase(it);
-
-	// fonts that got no texture are retried once the backend has destroyed this one
 	m_capacity_logged = false;
 
 	return texture;

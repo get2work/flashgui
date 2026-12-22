@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <directx/d3dx12.h>
 
+#include "dx12_shader_loader.h"
+
 using Microsoft::WRL::ComPtr;
 
 namespace fgui {
@@ -83,7 +85,7 @@ namespace fgui {
 				if (error) {
 					OutputDebugStringA((char*)error->GetBufferPointer());
 				}
-				throw std::runtime_error("D3D12SerializeRootSignature(build_safe) failed");
+				throw s_dx12_failure(hr, "D3D12SerializeRootSignature(build_safe) failed");
 			}
 
 			ComPtr<ID3D12RootSignature> root_signature;
@@ -96,7 +98,7 @@ namespace fgui {
 			if (FAILED(hr)) {
 				std::string msg = "[flashgui] CreateRootSignature(build_safe) failed, HRESULT: " + std::to_string(hr) + "\n";
 				OutputDebugStringA(msg.c_str());
-				throw std::runtime_error("CreateRootSignature(build_safe) failed");
+				throw s_dx12_failure(hr, "CreateRootSignature(build_safe) failed");
 			}
 
 			return root_signature;

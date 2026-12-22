@@ -10,19 +10,33 @@
 #include <vector>
 
 #include "draw_list.h"
+#include "drawing.h"
+#include "frame_stats.h"
 #include "handles.h"
 #include "vec2.h"
 
 namespace fgui {
 	class c_backend;
 	class c_fonts;
+	class c_input;
+	class c_resources;
+	class c_window;
 
 	class c_renderer {
 	public:
 		/*
 		* @param backend - an initialized backend, owned by the renderer from here on.
+		* @brief Borrows the default input and the default window, if present, at construction.
 		*/
 		explicit c_renderer(std::unique_ptr<c_backend> backend);
+
+		/*
+		* @param backend - an initialized backend, transferred to the renderer.
+		* @param target - window to track, must outlive the renderer.
+		* @param source - input to publish each frame, must outlive the renderer.
+		* @param config - shared image and font capacity, throws if outside 1..254.
+		*/
+		c_renderer(std::unique_ptr<c_backend> backend, c_window& target, c_input& source, s_context_config config = {});
 
 		~c_renderer();
 
@@ -43,7 +57,37 @@ namespace fgui {
 		void release_resources();
 		void create_resources();
 
-		// draw functions, none of them throws. colours are straight alpha, filled shapes cover their pixels exactly at integer
+		/*
+		* @param scale - target pixels per logical unit, 0.25 through 8 inclusive.
+		* @brief Render thread only. Apply at the next begin_frame to descriptors and float clips only.
+		* @return false for an invalid scale, leaving the previous request intact.
+		*/
+		bool set_dpi_scale(float scale) noexcept;
+
+		/*
+		* @brief Read the bound window's DPI at each begin_frame, falling back to 1 if unavailable.
+		* Does not change DPI awareness. A valid set_dpi_scale returns to fixed scaling.
+		*/
+		void use_window_dpi() noexcept;
+
+		/*
+		* @return Scale frozen at the last begin_frame, initially 1.
+		*/
+		float dpi_scale() const noexcept;
+
+		/*
+		* @param client - raw client pixels, without a pixel-centre offset.
+		* @brief Map the current client area to the frame target, then undo dpi_scale().
+		* Assume a 1:1 client/target ratio if unavailable. Invalid points return zero.
+		*/
+		s_pointf client_to_logical(s_pointf client) const noexcept;
+
+		/*
+		* @brief Convert this renderer's published mouse position without changing the input state.
+		*/
+		s_pointf logical_mouse_position() const noexcept;
+
+		// draws outside a frame are ignored. colours are straight alpha, filled shapes cover their pixels exactly at integer
 		// positions. a negative size spans pos + size..pos (an image is mirrored along that axis), a stroke width <= 0 draws nothing
 		void draw_quad(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float rotation = 0.f);
 		// the stroke lies inside pos..pos+size
@@ -64,12 +108,67 @@ namespace fgui {
 		void draw_triangle(vec2i p1, vec2i p2, vec2i p3, DirectX::XMFLOAT4 clr);
 		void draw_image(image_handle img, vec2i pos, vec2i size, DirectX::XMFLOAT4 tint = { 1.f, 1.f, 1.f, 1.f });
 
+		/*
+		* @param desc - logical units, straight RGBA, clockwise rotation about the snapped centre.
+		* @brief Record during an open frame. Invalid draws are ignored. Coordinates and positive stroke
+		* widths are limited to 2^20 pixels in magnitude. Boxes and ellipses normalize reversed axes.
+		*/
+		void draw_quad_desc(const s_fill_desc& desc);
+		void draw_circle_desc(const s_fill_desc& desc);
+
+		/*
+		* @param desc - an inward stroke, one logical unit wide by default.
+		* @brief Outline the box or its inscribed ellipse.
+		*/
+		void draw_quad_outline_desc(const s_outline_desc& desc);
+		void draw_circle_outline_desc(const s_outline_desc& desc);
+
+		/*
+		* @param desc - endpoints and width in logical units, unsnapped by default.
+		* @brief Round caps. Coincident endpoints draw a dot.
+		*/
+		void draw_line_desc(const s_line_desc& desc);
+
+		/*
+		* @param desc - three vertices in either winding.
+		* @brief Fill a nondegenerate triangle.
+		*/
+		void draw_triangle_desc(const s_triangle_desc& desc);
+
+		/*
+		* @param desc - a live image from this renderer, directed bounds and straight tint.
+		* @brief Draw the whole image, mirrored on each reversed axis.
+		*/
+		void draw_image_desc(const s_image_desc& desc);
+
+		/*
+		* @param text - utf-8, with the same layout and fallback as draw_text.
+		* @param desc - family, logical em size, logical top-left and straight RGBA.
+		* @brief Snap the origin to whole target pixels. Both calls use the frozen scale and require
+		* pixels = floor(double(size) * double(scale) + 0.5) in [1,512]. Size 15.f at 1.3f gives 19, not 20.
+		* Measurement can also create an atlas. Cached sizes survive scale changes; use the original
+		* pixel count with get_font(family, pixels) to retrieve the normal face for unload_font.
+		*/
+		void draw_text_desc(std::string_view text, const s_text_desc& desc);
+
+		/*
+		* @return Logical line box extent, or zero for an invalid descriptor or unavailable font.
+		*/
+		s_pointf measure_text_desc(std::string_view text, const s_text_desc& desc) const;
+
 		// size of the box draw_text fills from pos: widest line's pen advance by line count * line height
 		vec2f measure_text(std::string_view text, font_handle font) const;
 		vec2f measure_text(std::string_view text, const wchar_t* font_family, int px_size, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL) const;
 		
 		// Clip rect stack for scrollable panels, nested clips intersect with their parent
 		void push_clip_rect(vec2i pos, vec2i size);
+
+		/*
+		* @param bounds - half-open logical edges, independent of draw snapping.
+		* @brief Keep pixel centres inside both bounds and parent. Invalid or reversed bounds
+		* push an empty clip. Pair with pop_clip_rect in the same frame.
+		*/
+		void push_clip_rect_f(s_rectf bounds);
 		void pop_clip_rect();
 
 		// Load a straight alpha RGBA image (4 bytes per pixel) and return a handle for drawing, 0 on failure
@@ -81,25 +180,54 @@ namespace fgui {
 		// an encoded image (png, jpg, ...) in memory, 0 (logged) when it cannot be decoded
 		image_handle load_image_from_memory(const unsigned char* img_data, int img_size);
 
-		// between begin_frame and end_frame the image still draws this frame and is freed after its submit, otherwise it is
-		// freed once the gpu stops reading it; the handle may be handed out again
+		/*
+		* @param img - a live image from this renderer, otherwise ignored.
+		* @brief Invalidates all copies immediately. Earlier draws keep the texture until submit or discard.
+		* Outside a frame, texture destruction is requested immediately and may block.
+		*/
 		void unload_image(image_handle img);
 		
-		// 0 when the family is missing, size_px <= 0, the glyphs do not fit a 4096x4096 atlas, or no texture is free (fonts
-		// and images share fgui::texture_capacity, 254). a font that cannot be built is remembered and not retried; one that
-		// found no free texture is retried once an image or font is unloaded (from the frame after the unload)
+		// 0 for a missing family, size_px <= 0, glyphs not fitting a 4096x4096 atlas, or no free identity or texture.
+		// build failures are remembered; texture failures retry after a backend free, not a queued unload
 		font_handle get_font(std::wstring_view family,
 			int size_px,
 			DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL,
 			DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL);
 
-		// frees the atlas like unload_image, text drawn with it earlier in the same frame still shows. fonts that
-		// found no free texture build again from the next frame
+		/*
+		* @param font - a live font from this renderer, otherwise ignored.
+		* @brief Invalidates all copies immediately. Recorded glyphs retain the atlas texture like unload_image.
+		*/
 		void unload_font(font_handle font);
+
+		/*
+		* @brief Render thread only. True only for a live resource of this renderer and kind.
+		*/
+		bool is_valid(image_handle img) const noexcept;
+		bool is_valid(font_handle font) const noexcept;
+
+		/*
+		* @brief Render thread only. Counts logical resources and queued releases, not GPU residency.
+		*/
+		s_resource_stats get_resource_stats() const noexcept;
 
 		std::vector<std::wstring> get_font_families() const;
 
 		int get_fps() const;
+
+		/*
+		* @param enabled - collect frame statistics, off by default.
+		* @brief Render thread only. Takes effect at the next begin_frame, never mid-frame.
+		* Pending GPU samples may arrive after re-enabling, identified by their original frame IDs.
+		*/
+		void set_frame_stats(bool enabled);
+
+		/*
+		* @param out - receives the latest finished profiled frame, unchanged on failure.
+		* @brief Render thread only. Never waits for GPU results. A disabled begin clears the snapshot.
+		* @return false until a profiled frame ends or is abandoned.
+		*/
+		bool get_frame_stats(s_frame_stats& out) const;
 	private:
 
 		enum shape_type : int {
@@ -113,12 +241,19 @@ namespace fgui {
 			image_quad			= 7
 		};
 
+		c_renderer(std::unique_ptr<c_backend> backend, c_window* target, c_input& source, s_context_config config);
 		void update_target_rect();
 		void push_instance(const s_shape_instance& instance, texture_handle texture = 0);
+		void record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation, texture_handle texture = 0);
+
+		enum class drain : uint8_t { none, forgotten, ended, abandoned };
+		void finish_frame(drain action);
 
 		// destroys the texture now, or after this frame's submit while a frame is open
 		void release_texture(texture_handle texture);
 		void destroy_released_textures();
+
+		image_handle create_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height);
 
 		// premultiplies in place, then uploads
 		image_handle upload_image(uint8_t* rgba_pixels, uint32_t width, uint32_t height);
@@ -126,11 +261,15 @@ namespace fgui {
 		// immediate mode, rebuilt every frame and handed to the backend in end_frame
 		s_draw_list m_draw_list;
 
-		// skips drawing and submission on a standalone resize frame
+		// skips drawing and submission during resize, quarantine or interrupted cleanup
 		bool m_skip_frame = false;
 
-		bool m_frame_open = false; // between begin_frame and end_frame
+		bool m_frame_open = false; // until cpu cleanup completes
+		drain m_drain = drain::none;
 		std::vector<texture_handle> m_released_textures; // unloaded while a frame was open, destroyed after its submit
+
+		float m_requested_scale = 1.f; // zero selects the window's dpi
+		float m_dpi_scale = 1.f;
 
 		s_rect m_target_rect; // whole render target, the scissor while no clip is pushed
 		std::vector<s_rect> m_clip_stack; // each entry is already intersected with the one below it
@@ -140,7 +279,10 @@ namespace fgui {
 		std::chrono::steady_clock::time_point m_last_fps_update; // Last time FPS was updated
 
 		friend struct s_backend_access;
+		c_window* const m_window;
+		c_input& m_input;
 		std::unique_ptr<c_backend> m_backend;
-		std::unique_ptr<c_fonts> m_fonts; // declared after m_backend so it goes first, it keeps a pointer to the backend
+		std::unique_ptr<c_resources> m_resources;
+		std::unique_ptr<c_fonts> m_fonts; // borrows the backend and the resource table
 	};
 }

@@ -1,6 +1,19 @@
 @PACKAGE_INIT@
 
 # no package dependencies: d3dx12.h is only used inside the library, the system libs are linked by name
-include("${CMAKE_CURRENT_LIST_DIR}/flashgui-targets.cmake")
+if(NOT TARGET flashgui::flashgui)
+    include("${CMAKE_CURRENT_LIST_DIR}/flashgui-targets.cmake")
+
+    # without a match CMake can pick the first export (Debug), which uses a different CRT
+    get_target_property(_flashgui_configs flashgui::flashgui IMPORTED_CONFIGURATIONS)
+    if("RELEASE" IN_LIST _flashgui_configs)
+        foreach(_flashgui_config IN ITEMS RELWITHDEBINFO MINSIZEREL)
+            if(NOT _flashgui_config IN_LIST _flashgui_configs AND NOT DEFINED CMAKE_MAP_IMPORTED_CONFIG_${_flashgui_config})
+                set_property(TARGET flashgui::flashgui PROPERTY MAP_IMPORTED_CONFIG_${_flashgui_config} Release)
+            endif()
+        endforeach()
+    endif()
+    unset(_flashgui_configs)
+endif()
 
 check_required_components(flashgui)

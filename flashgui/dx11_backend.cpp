@@ -1,23 +1,13 @@
 #include "pch.h"
 #include "dx11_backend.h"
-#include "shaders/dx11_shaders.h"
 
 using namespace fgui;
 
-static void throw_on_failure(HRESULT hr, const char* what) {
-	if (FAILED(hr))
-		throw std::runtime_error(std::string("DX11: failed to ") + what + ", HRESULT: " + std::to_string(hr));
+#if defined(FLASHGUI_TEST_OWNED_PIXELS)
+namespace fgui::tests {
+	void read_owned_dx11(IDXGISwapChain* swapchain);
 }
-
-static HRESULT make_buffer(ID3D11Device* device, UINT bind_flags, UINT bytes, const void* data, ID3D11Buffer** buffer) {
-	D3D11_BUFFER_DESC desc{};
-	desc.ByteWidth = bytes;
-	desc.BindFlags = bind_flags;
-	desc.Usage = data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
-	desc.CPUAccessFlags = data ? 0 : D3D11_CPU_ACCESS_WRITE;
-	D3D11_SUBRESOURCE_DATA init{ data, 0, 0 };
-	return device->CreateBuffer(&desc, data ? &init : nullptr, buffer);
-}
+#endif
 
 void c_dx11_backend::initialize(HWND hwnd, UINT buffer_count, bool per_pixel_alpha, IDXGISwapChain* external) {
 	if (m_device)
@@ -114,63 +104,6 @@ void c_dx11_backend::create_owned_swapchain(UINT buffer_count, bool per_pixel_al
 	m_swapchain = m_owned_swapchain.Get();
 }
 
-void c_dx11_backend::create_pipeline() {
-	throw_on_failure(m_device->CreateVertexShader(dx11_quad_vs, sizeof(dx11_quad_vs), nullptr, &m_vertex_shader), "create the vertex shader");
-	throw_on_failure(m_device->CreatePixelShader(dx11_quad_ps, sizeof(dx11_quad_ps), nullptr, &m_pixel_shader), "create the pixel shader");
-
-	const D3D11_INPUT_ELEMENT_DESC layout[] = {
-		{ "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 0,                                             D3D11_INPUT_PER_VERTEX_DATA,   0 },
-		{ "TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT,       1, offsetof(s_shape_instance, pos),               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT,       1, offsetof(s_shape_instance, size),              D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD", 3, DXGI_FORMAT_R32_FLOAT,          1, offsetof(s_shape_instance, rotation),          D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD", 4, DXGI_FORMAT_R32_FLOAT,          1, offsetof(s_shape_instance, stroke_width),      D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD", 5, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, offsetof(s_shape_instance, clr),               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD", 6, DXGI_FORMAT_R32_UINT,           1, offsetof(s_shape_instance, shape_type),        D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD", 7, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, offsetof(s_shape_instance, uv),                D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD", 8, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, offsetof(s_shape_instance, params),            D3D11_INPUT_PER_INSTANCE_DATA, 1 }
-	};
-	static_assert(sizeof(s_shape_instance) == 76, "input layout must match the instance stream");
-	throw_on_failure(m_device->CreateInputLayout(layout, _countof(layout), dx11_quad_vs, sizeof(dx11_quad_vs), &m_input_layout), "create the instance input layout");
-
-	const float vertices[4][2] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
-	const uint16_t indices[6] = { 0, 1, 2, 0, 2, 3 };
-	throw_on_failure(make_buffer(m_device.Get(), D3D11_BIND_VERTEX_BUFFER, sizeof(vertices), vertices, &m_quad_vertices), "create the quad vertex buffer");
-	throw_on_failure(make_buffer(m_device.Get(), D3D11_BIND_INDEX_BUFFER, sizeof(indices), indices, &m_quad_indices), "create the quad index buffer");
-	throw_on_failure(make_buffer(m_device.Get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(DirectX::XMFLOAT4X4), nullptr, &m_projection), "create the projection buffer");
-
-	D3D11_BLEND_DESC blend{};
-	auto& rt = blend.RenderTarget[0];
-	rt.BlendEnable = TRUE;
-	rt.SrcBlend = rt.SrcBlendAlpha = D3D11_BLEND_ONE;
-	rt.DestBlend = rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-	rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-	rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-	throw_on_failure(m_device->CreateBlendState(&blend, &m_blend), "create the premultiplied blend state");
-
-	D3D11_RASTERIZER_DESC rasterizer{};
-	rasterizer.FillMode = D3D11_FILL_SOLID;
-	rasterizer.CullMode = D3D11_CULL_NONE; // mirrored images flip the winding
-	rasterizer.DepthClipEnable = TRUE;
-	rasterizer.ScissorEnable = TRUE;
-	rasterizer.MultisampleEnable = TRUE;
-	throw_on_failure(m_device->CreateRasterizerState(&rasterizer, &m_rasterizer), "create the rasterizer state");
-
-	D3D11_DEPTH_STENCIL_DESC depth_stencil{};
-	depth_stencil.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-	depth_stencil.DepthFunc = D3D11_COMPARISON_ALWAYS;
-	throw_on_failure(m_device->CreateDepthStencilState(&depth_stencil, &m_depth_stencil), "create the depth stencil state");
-
-	D3D11_SAMPLER_DESC sampler{};
-	sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-	sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
-	sampler.MaxAnisotropy = 1;
-	sampler.MaxLOD = D3D11_FLOAT32_MAX;
-	sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-	throw_on_failure(m_device->CreateSamplerState(&sampler, &m_point_sampler), "create the point sampler");
-	sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-	throw_on_failure(m_device->CreateSamplerState(&sampler, &m_linear_sampler), "create the linear sampler");
-}
-
 HRESULT c_dx11_backend::make_target(ComPtr<ID3D11RenderTargetView>& target, s_target_size& size) const {
 	// d3d11 uses buffer 0 even for flip model; the runtime rotates the buffers on present.
 	ComPtr<ID3D11Texture2D> buffer;
@@ -208,15 +141,84 @@ bool c_dx11_backend::frame_failed(HRESULT hr, const char* what) {
 	if (!m_device_lost && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
 		(m_device && FAILED(m_device->GetDeviceRemovedReason())))) {
 		m_device_lost = true;
+		if (auto stats = frame_stats()) {
+			stats->m_gpu_missing += m_gpu_timing.m_pending;
+			m_gpu_timing.m_pending = 0;
+		}
 		set_target_size({});
 		abandon_frame();
 	}
 	return true;
 }
 
+void c_dx11_backend::poll_gpu_sample(s_frame_stats& stats) {
+	auto& timing = m_gpu_timing;
+	if (m_device_lost) {
+		// loss may have been detected while profiling was off
+		stats.m_gpu_missing += timing.m_pending;
+		timing.m_pending = 0;
+		return;
+	}
+
+	// consume at most one older frame and keep all three queries until the entire sample is ready
+	const auto& sample = timing.m_samples[timing.m_first];
+	D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
+	UINT64 start = 0, end = 0;
+	constexpr UINT flags = D3D11_ASYNC_GETDATA_DONOTFLUSH;
+	HRESULT hr = m_immediate->GetData(sample.m_disjoint.Get(), &clock, sizeof(clock), flags);
+	if (hr == S_OK)
+		hr = m_immediate->GetData(sample.m_start.Get(), &start, sizeof(start), flags);
+	if (hr == S_OK)
+		hr = m_immediate->GetData(sample.m_end.Get(), &end, sizeof(end), flags);
+	if (hr == S_FALSE)
+		return;
+	if (hr != S_OK) {
+		// never reuse a query after an uncertain completion
+		stats.m_gpu_missing += timing.m_pending;
+		timing.m_pending = 0;
+		timing.m_failed = true;
+		frame_failed(hr, "read GPU timestamps");
+		return;
+	}
+
+	resolve_gpu_sample(stats, sample.m_frame_id, start, end, clock.Frequency, clock.Disjoint != FALSE);
+	timing.m_first = (timing.m_first + 1) % timing.m_samples.size();
+	--timing.m_pending;
+}
+
+c_dx11_backend::s_gpu_sample* c_dx11_backend::begin_gpu_sample(s_frame_stats& stats) {
+	auto& timing = m_gpu_timing;
+	// an external immediate context may already have an open disjoint query
+	if (!m_owned_swapchain || timing.m_failed || timing.m_pending == timing.m_samples.size())
+		return nullptr;
+
+	auto& sample = timing.m_samples[(timing.m_first + timing.m_pending) % timing.m_samples.size()];
+	if (!sample.m_disjoint) {
+		const D3D11_QUERY_DESC disjoint{ D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+		const D3D11_QUERY_DESC timestamp{ D3D11_QUERY_TIMESTAMP, 0 };
+		if (frame_failed(m_device->CreateQuery(&disjoint, &sample.m_disjoint), "create a disjoint query") ||
+			frame_failed(m_device->CreateQuery(&timestamp, &sample.m_start), "create a start timestamp") ||
+			frame_failed(m_device->CreateQuery(&timestamp, &sample.m_end), "create an end timestamp")) {
+			sample = {};
+			timing.m_failed = true;
+			return nullptr;
+		}
+	}
+
+	sample.m_frame_id = stats.m_frame_id;
+	m_immediate->Begin(sample.m_disjoint.Get());
+	m_immediate->End(sample.m_start.Get());
+	return &sample;
+}
+
 void c_dx11_backend::begin_frame() {
 	abandon_frame();
+	const auto attempt = m_frame_result.m_attempt + 1;
+	m_frame_result = {};
+	m_frame_result.m_attempt = attempt;
 	set_target_size({});
+	if (auto stats = frame_stats(); stats && m_gpu_timing.m_pending)
+		poll_gpu_sample(*stats);
 	if (!m_swapchain || m_targets_released || m_device_lost || frame_failed(m_device->GetDeviceRemovedReason(), "check the device"))
 		return;
 
@@ -244,102 +246,45 @@ void c_dx11_backend::begin_frame() {
 	if (frame_failed(make_target(target, size), "create the frame's back buffer view"))
 		return;
 
-	const float width = static_cast<float>(size.width);
-	const float height = static_cast<float>(size.height);
-	DirectX::XMFLOAT4X4 projection;
-	DirectX::XMStoreFloat4x4(&projection, DirectX::XMMatrixOrthographicOffCenterLH(0.f, width, height, 0.f, 0.f, 1.f));
-	if (frame_failed(upload_buffer(m_projection.Get(), &projection, sizeof(projection)), "upload the projection")) {
+	if (frame_failed(upload_projection(m_deferred.Get(), size.width, size.height), "upload the projection")) {
 		m_deferred.Reset();
 		return;
 	}
-
-	const D3D11_VIEWPORT viewport{ 0.f, 0.f, width, height, 0.f, 1.f };
-	ID3D11RenderTargetView* rtv = target.Get();
-	ID3D11Buffer* cb = m_projection.Get();
-	ID3D11SamplerState* samplers[] = { m_point_sampler.Get(), m_linear_sampler.Get() };
-	m_deferred->OMSetRenderTargets(1, &rtv, nullptr);
-	m_deferred->OMSetBlendState(m_blend.Get(), nullptr, UINT_MAX);
-	m_deferred->OMSetDepthStencilState(m_depth_stencil.Get(), 0);
-	m_deferred->RSSetState(m_rasterizer.Get());
-	m_deferred->RSSetViewports(1, &viewport);
-	m_deferred->IASetInputLayout(m_input_layout.Get());
-	m_deferred->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	m_deferred->IASetIndexBuffer(m_quad_indices.Get(), DXGI_FORMAT_R16_UINT, 0);
-	m_deferred->VSSetShader(m_vertex_shader.Get(), nullptr, 0);
-	m_deferred->VSSetConstantBuffers(0, 1, &cb);
-	m_deferred->PSSetShader(m_pixel_shader.Get(), nullptr, 0);
-	m_deferred->PSSetSamplers(0, _countof(samplers), samplers);
+	bind(m_deferred.Get(), target.Get(), size.width, size.height, frame_stats());
 
 	if (m_owned_swapchain) {
 		const float transparent[4] = {};
-		m_deferred->ClearRenderTargetView(rtv, transparent);
+		m_deferred->ClearRenderTargetView(target.Get(), transparent);
 	}
 
 	set_target_size(size);
 	m_recording = true;
-}
-
-HRESULT c_dx11_backend::upload_buffer(ID3D11Buffer* buffer, const void* data, size_t bytes) {
-	D3D11_MAPPED_SUBRESOURCE mapped{};
-	HRESULT hr = m_deferred->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
-	if (SUCCEEDED(hr)) {
-		memcpy(mapped.pData, data, bytes);
-		m_deferred->Unmap(buffer, 0);
-	}
-	return hr;
+	m_frame_result.m_recording = frame_recording::recording;
 }
 
 bool c_dx11_backend::prepare_instances(size_t bytes) {
-	if (bytes <= m_instance_bytes)
-		return true;
-
-	const size_t grown = (std::max)(size_t(64 * 1024), size_t(m_instance_bytes) * 2);
-	const UINT capacity = static_cast<UINT>((std::max)(bytes, (std::min)(grown, size_t(UINT_MAX))));
-	ComPtr<ID3D11Buffer> buffer;
-	if (frame_failed(make_buffer(m_device.Get(), D3D11_BIND_VERTEX_BUFFER, capacity, nullptr, &buffer), "grow the instance buffer"))
-		return false;
-
-	m_instances = std::move(buffer);
-	m_instance_bytes = capacity;
-	return true;
+	return !frame_failed(reserve_instances(bytes, frame_stats()), "grow the instance buffer");
 }
 
 void c_dx11_backend::submit(const s_draw_list& list) {
 	const size_t count = list.instances.size();
+	auto stats = frame_stats();
+	if (stats)
+		stats->m_dropped_instances += count;
 	if (!m_recording || count == 0 || count > (UINT_MAX / sizeof(s_shape_instance)))
 		return;
 
 	const size_t bytes = count * sizeof(s_shape_instance);
-	if (!prepare_instances(bytes) || frame_failed(upload_buffer(m_instances.Get(), list.instances.data(), bytes), "upload the instances"))
+	if (!prepare_instances(bytes) || frame_failed(upload_buffer(m_deferred.Get(), m_instances.Get(), list.instances.data(), bytes), "upload the instances"))
 		return;
 
-	ID3D11Buffer* buffers[] = { m_quad_vertices.Get(), m_instances.Get() };
-	const UINT strides[] = { 2 * sizeof(float), sizeof(s_shape_instance) };
-	const UINT offsets[] = { 0, 0 };
-	m_deferred->IASetVertexBuffers(0, _countof(buffers), buffers, strides, offsets);
+	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
+	if (stats)
+		stats->m_upload_bytes += bytes;
 
-	ID3D11ShaderResourceView* bound_texture = nullptr;
-	s_rect bound_scissor{};
-	const s_rect full{ 0, 0, static_cast<int32_t>(m_width), static_cast<int32_t>(m_height) };
-	for (const auto& draw : list.cmds) {
-		const s_rect scissor = draw.scissor.intersect(full);
-		if (draw.instance_count == 0 || draw.first_instance >= count || scissor.empty())
-			continue;
-
-		const bool dead = draw.texture >= m_textures.size() || !m_textures[draw.texture];
-		ID3D11ShaderResourceView* texture = m_textures[dead ? transparent_texture : draw.texture].Get();
-		if (texture != bound_texture) {
-			m_deferred->PSSetShaderResources(0, 1, &texture);
-			bound_texture = texture;
-		}
-		if (scissor != bound_scissor) {
-			const D3D11_RECT rect{ scissor.left, scissor.top, scissor.right, scissor.bottom };
-			m_deferred->RSSetScissorRects(1, &rect);
-			bound_scissor = scissor;
-		}
-		const UINT draw_count = static_cast<UINT>((std::min)(size_t(draw.instance_count), count - draw.first_instance));
-		m_deferred->DrawIndexedInstanced(6, draw_count, 0, 0, draw.first_instance);
-	}
+	replay(m_deferred.Get(), list, m_width, m_height, stats);
+	if (stats)
+		stats->m_dropped_instances -= (std::min)(uint64_t(count), stats->m_drawn_instances - drawn_before);
 }
 
 void c_dx11_backend::end_frame() {
@@ -353,17 +298,40 @@ void c_dx11_backend::end_frame() {
 
 	m_recording = false;
 	ComPtr<ID3D11CommandList> commands;
-	if (frame_failed(m_deferred->FinishCommandList(FALSE, &commands), "finish the command list")) {
+	const HRESULT finish_hr = m_deferred->FinishCommandList(FALSE, &commands);
+	if (FAILED(finish_hr)) {
+		m_frame_result.m_recording = frame_recording::end_failed;
+		m_frame_result.m_finish_error = static_cast<int32_t>(finish_hr);
+		m_last_finish_failure = m_frame_result;
 		set_target_size({});
+		commands.Reset();
 		m_deferred.Reset();
+		frame_failed(finish_hr, "finish the command list");
 		return;
 	}
+	m_frame_result.m_recording = frame_recording::closed;
+
+	auto stats = frame_stats();
+	auto sample = stats ? begin_gpu_sample(*stats) : nullptr;
+	if (m_device_lost)
+		return;
 
 	// restore the whole context, including bindings the rtv may have displaced through hazards.
 	m_immediate->ExecuteCommandList(commands.Get(), m_owned_swapchain ? FALSE : TRUE);
+	m_frame_result.m_issued = true;
+	if (sample) {
+		m_immediate->End(sample->m_end.Get());
+		m_immediate->End(sample->m_disjoint.Get());
+		++m_gpu_timing.m_pending;
+	} else if (stats) {
+		++stats->m_gpu_missing;
+	}
+	if (stats)
+		stats->m_submitted = true;
 	commands.Reset();
 	m_submitted = true;
 	if (!m_owned_swapchain) {
+		m_frame_result.m_present = frame_present::external;
 		frame_failed(m_device->GetDeviceRemovedReason(), "execute the command list");
 		return;
 	}
@@ -374,7 +342,20 @@ void c_dx11_backend::end_frame() {
 		if (SUCCEEDED(m_swapchain->GetFullscreenState(&fullscreen, nullptr)) && !fullscreen)
 			flags = DXGI_PRESENT_ALLOW_TEARING;
 	}
-	if (frame_failed(m_swapchain->Present(m_sync_interval, flags), "present the swapchain"))
+#if defined(FLASHGUI_TEST_OWNED_PIXELS)
+	tests::read_owned_dx11(m_swapchain);
+#endif
+	HRESULT hr;
+	{
+		c_stats_timer timer(stats ? &stats->m_present_ns : nullptr);
+		hr = m_swapchain->Present(m_sync_interval, flags);
+	}
+	m_frame_result.m_present_hr = static_cast<int32_t>(hr);
+	m_frame_result.m_present = FAILED(hr) ? frame_present::failed :
+		hr == S_OK ? frame_present::presented : frame_present::other_status;
+	if (stats)
+		stats->m_presented = hr == S_OK;
+	if (frame_failed(hr, "present the swapchain"))
 		set_target_size({});
 }
 
@@ -384,8 +365,18 @@ void c_dx11_backend::abandon_frame() {
 
 	m_recording = false;
 	ComPtr<ID3D11CommandList> discarded;
-	if (frame_failed(m_deferred->FinishCommandList(FALSE, &discarded), "discard the command list"))
+	const HRESULT hr = m_deferred->FinishCommandList(FALSE, &discarded);
+	if (FAILED(hr)) {
+		m_frame_result.m_recording = frame_recording::abandon_failed;
+		m_frame_result.m_finish_error = static_cast<int32_t>(hr);
+		m_last_finish_failure = m_frame_result;
+		set_target_size({});
+		discarded.Reset();
 		m_deferred.Reset();
+		frame_failed(hr, "discard the command list");
+		return;
+	}
+	m_frame_result.m_recording = frame_recording::discarded;
 }
 
 void c_dx11_backend::post_present() {
@@ -393,24 +384,6 @@ void c_dx11_backend::post_present() {
 		frame_failed(m_device->GetDeviceRemovedReason(), "check the device after present");
 	if (get_client_size().empty())
 		set_target_size({});
-}
-
-HRESULT c_dx11_backend::upload_texture(texture_handle slot, UINT width, UINT height, const uint8_t* rgba_pixels) {
-	D3D11_TEXTURE2D_DESC desc{};
-	desc.Width = width;
-	desc.Height = height;
-	desc.MipLevels = 1;
-	desc.ArraySize = 1;
-	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-	desc.SampleDesc.Count = 1;
-	desc.Usage = D3D11_USAGE_IMMUTABLE;
-	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-	const D3D11_SUBRESOURCE_DATA init{ rgba_pixels, width * 4, 0 };
-	ComPtr<ID3D11Texture2D> texture;
-	HRESULT hr = m_device->CreateTexture2D(&desc, &init, &texture);
-	if (FAILED(hr))
-		return hr;
-	return m_device->CreateShaderResourceView(texture.Get(), nullptr, &m_textures[slot]);
 }
 
 texture_handle c_dx11_backend::create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) {
@@ -492,13 +465,16 @@ bool c_dx11_backend::flush_queue() {
 	if (frame_failed(m_device->GetDeviceRemovedReason(), "check the device before waiting"))
 		return m_device_lost;
 
+	auto stats = frame_stats();
+	c_stats_timer timer(stats ? &stats->m_gpu_wait_ns : nullptr);
 	m_immediate->End(m_completion_query.Get());
 	m_immediate->Flush();
 
 	for (;;) {
 		if (frame_failed(m_device->GetDeviceRemovedReason(), "check the device while waiting"))
 			return m_device_lost;
-		const HRESULT hr = m_immediate->GetData(m_completion_query.Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+		// allow progress on an idle context even after the explicit flush.
+		const HRESULT hr = m_immediate->GetData(m_completion_query.Get(), nullptr, 0, 0);
 		if (hr == S_OK) {
 			m_submitted = false;
 			return true;
@@ -530,21 +506,8 @@ void c_dx11_backend::shutdown() {
 	m_buffer_size = {};
 	m_failed_size = {};
 
-	for (auto& texture : m_textures)
-		texture.Reset();
-	m_instances.Reset();
-	m_instance_bytes = 0;
-	m_projection.Reset();
-	m_quad_indices.Reset();
-	m_quad_vertices.Reset();
-	m_linear_sampler.Reset();
-	m_point_sampler.Reset();
-	m_depth_stencil.Reset();
-	m_rasterizer.Reset();
-	m_blend.Reset();
-	m_input_layout.Reset();
-	m_pixel_shader.Reset();
-	m_vertex_shader.Reset();
+	release_pipeline();
+	m_gpu_timing = {};
 	m_completion_query.Reset();
 	m_deferred.Reset();
 	m_immediate.Reset();

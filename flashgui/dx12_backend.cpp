@@ -1,8 +1,14 @@
 #include "pch.h"
 #include "dx12_backend.h"
-#include "include/flashgui.h"
+#include "include/flashgui/window.h"
 
 using namespace fgui;
+
+#if defined(FLASHGUI_TEST_OWNED_PIXELS)
+namespace fgui::tests {
+	void read_owned_dx12(IDXGISwapChain* swapchain, ID3D12Device* device, ID3D12CommandQueue* queue);
+}
+#endif
 
 static void throw_on_failure(HRESULT hr, const char* what) {
 	if (FAILED(hr)) {
@@ -17,24 +23,39 @@ static bool failed(HRESULT hr, const char* what) {
 	if (SUCCEEDED(hr))
 		return false;
 
-	std::string msg = std::string("[flashgui] Failed to ") + what + ", HRESULT: " + std::to_string(hr) + "\n";
-	OutputDebugStringA(msg.c_str());
-	std::cerr << msg;
+	// no allocation, memory can be what failed
+	char message[256];
+	_snprintf_s(message, _TRUNCATE, "[flashgui] Failed to %s, HRESULT: %ld\n", what, hr);
+	OutputDebugStringA(message);
+	std::cerr << message;
 	return true;
 }
 
-static void log_error(const std::string& what) {
-	const std::string msg = "[flashgui] " + what + "\n";
-	OutputDebugStringA(msg.c_str());
-	std::cerr << msg;
+static void log_error(const char* what) {
+	char message[256];
+	_snprintf_s(message, _TRUNCATE, "[flashgui] %s\n", what);
+	OutputDebugStringA(message);
+	std::cerr << message;
+}
+
+// for paths that own work the gpu may still use, nothing there may throw
+static void report_failure(HRESULT hr, const char* what) noexcept {
+	char message[128];
+	sprintf_s(message, "[flashgui] DX12: failed to %s, HRESULT: 0x%08X\n", what, static_cast<unsigned>(hr));
+	OutputDebugStringA(message);
 }
 
 void c_dx12_backend::initialize(IDXGISwapChain3* swapchain, ID3D12CommandQueue* cmd_queue, UINT sync_interval) {
 	hooked = swapchain != nullptr;
 	this->sync_interval = sync_interval;
 
+	m_custody = custody_entry(m_window.m_custody_slot);
+	m_contained = m_custody != nullptr;
+	if (m_contained)
+		m_custody->activate();
+
 	if (hooked) {
-		// fgui::initialize resolves the queue, a swapchain is always created from one
+		// fgui::initialize refuses a missing queue before it gets here
 		if (!cmd_queue)
 			throw std::runtime_error("An external swapchain needs the command queue it was created with");
 
@@ -69,12 +90,8 @@ void c_dx12_backend::create_device_and_swapchain() {
 	UINT factory_flags = 0;
 
 #ifdef _DEBUG
-	// only ever on the library's own device, enabling it in a host process removes the host's device
-	ComPtr<ID3D12Debug> debug;
-	if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
-		debug->EnableDebugLayer();
-		factory_flags |= DXGI_CREATE_FACTORY_DEBUG;
-	}
+	// the application must enable the process-wide D3D12 layer before its first device
+	factory_flags |= DXGI_CREATE_FACTORY_DEBUG;
 #endif
 
 	// create DXGI factory
@@ -124,7 +141,7 @@ void c_dx12_backend::create_device_and_swapchain() {
 		throw std::runtime_error(msg);
 	}
 
-	const HWND hwnd = backend_desc.hwnd ? backend_desc.hwnd : window->handle;
+	const HWND hwnd = backend_desc.hwnd ? backend_desc.hwnd : m_window.handle;
 	const bool composition = backend_desc.per_pixel_alpha;
 
 	// variable refresh displays need both the swapchain flag and the present flag, and only some systems support it.
@@ -135,8 +152,8 @@ void c_dx12_backend::create_device_and_swapchain() {
 
 	DXGI_SWAP_CHAIN_DESC1 swapchain_desc = {};
 	swapchain_desc.BufferCount = buffer_count; // default buffer count
-	swapchain_desc.Width = window->width; // set the width of the swapchain
-	swapchain_desc.Height = window->height; // set the height of the swapchain
+	swapchain_desc.Width = m_window.width; // set the width of the swapchain
+	swapchain_desc.Height = m_window.height; // set the height of the swapchain
 	swapchain_desc.Format = dxgiformat; // set the format of the swapchain
 	swapchain_desc.Stereo = FALSE; // no stereo rendering
 	swapchain_desc.SampleDesc.Count = sample_count; // no multisampling
@@ -148,6 +165,9 @@ void c_dx12_backend::create_device_and_swapchain() {
 	swapchain_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD; // use flip discard for better performance
 
 	ComPtr<IDXGISwapChain1> swapchain1;
+
+	m_target_bytes = swapchain_size(swapchain_desc.Width, swapchain_desc.Height);
+	charge(m_target_bytes);
 
 	if (composition) {
 		hr = dxgi_factory->CreateSwapChainForComposition(cmd_queue.Get(), &swapchain_desc, nullptr, &swapchain1);
@@ -217,6 +237,7 @@ void c_dx12_backend::create_rtv_heap() {
 	rtv_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
 
 	rtv_heap.Reset();
+	charge_descriptors(rtv_heap_desc.Type, rtv_heap_desc.NumDescriptors);
 	HRESULT hr = device->CreateDescriptorHeap(&rtv_heap_desc, IID_PPV_ARGS(&rtv_heap));
 
 	if (FAILED(hr)) {
@@ -234,6 +255,7 @@ void c_dx12_backend::create_texture_heap() {
 	heap_desc.NumDescriptors = max_textures;
 	heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 
+	charge_descriptors(heap_desc.Type, heap_desc.NumDescriptors);
 	throw_on_failure(device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&srv_heap)), "create the SRV heap");
 
 	srv_descriptor_size = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -252,15 +274,15 @@ void c_dx12_backend::create_upload_objects() {
 	throw_on_failure(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&upload_fence)), "create the upload fence");
 	upload_fence_value = 0;
 
-	upload_event = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-	if (!upload_event)
+	upload_event.m_handle = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+	if (!upload_event.m_handle)
 		throw std::runtime_error("Failed to create the upload fence event");
 }
 
 // everything that follows the swapchain description. only with the queue flushed and no back buffer referenced
 void c_dx12_backend::create_targets() {
 	DXGI_SWAP_CHAIN_DESC1 desc{};
-	throw_on_failure(swapchain->GetDesc1(&desc), "get the swapchain description");
+	latch_and_throw(swapchain->GetDesc1(&desc), "get the swapchain description");
 
 	targets_ready = false;
 
@@ -278,8 +300,11 @@ void c_dx12_backend::create_targets() {
 	frame_resources.resize(buffer_count);
 
 	for (s_frame_resource& fr : frame_resources) {
-		if (!fr.command_allocator)
+		if (!fr.command_allocator) {
+			s_byte_charge bytes(*this, resource_size(CD3DX12_RESOURCE_DESC::Buffer(initial_upload_size)));
 			fr.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT, initial_upload_size);
+			bytes.keep();
+		}
 	}
 
 	// the pso bakes in the render target format
@@ -304,6 +329,8 @@ void c_dx12_backend::create_targets() {
 			HRESULT hr = swapchain->GetBuffer(i, IID_PPV_ARGS(&back_buffers[i]));
 			if (FAILED(hr)) {
 				back_buffers.clear();
+				if (m_contained)
+					latch_removal(hr, "get a back buffer");
 				std::string msg = "Failed to get back buffer " + std::to_string(i) + ", HRESULT: " + std::to_string(hr) + "\n";
 				OutputDebugStringA(msg.c_str());
 				throw std::runtime_error(msg);
@@ -359,18 +386,21 @@ void c_dx12_backend::create_quad_geometry() {
 		// Create default heap resource
 		CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
 		auto desc = CD3DX12_RESOURCE_DESC::Buffer(size);
-		throw_on_failure(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc,
+		s_byte_charge bytes(*this, resource_size(desc));
+		latch_and_throw(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc,
 			D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&out_resource)), "create the quad buffer");
+		bytes.keep();
 
 		// Create upload buffer
 		ComPtr<ID3D12Resource> upload;
 		CD3DX12_HEAP_PROPERTIES upload_heap(D3D12_HEAP_TYPE_UPLOAD);
-		throw_on_failure(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &desc,
+		s_byte_charge upload_bytes(*this, resource_size(desc));
+		latch_and_throw(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &desc,
 			D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&upload)), "create the quad upload buffer");
 
 		// Copy data to upload buffer
 		void* mapped = nullptr;
-		throw_on_failure(upload->Map(0, nullptr, &mapped), "map the quad upload buffer");
+		latch_and_throw(upload->Map(0, nullptr, &mapped), "map the quad upload buffer");
 		memcpy(mapped, data, size);
 		upload->Unmap(0, nullptr);
 
@@ -385,8 +415,11 @@ void c_dx12_backend::create_quad_geometry() {
 			D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
 		cmd->ResourceBarrier(1, &barrier);
 
-		if (!end_upload())
+		if (!submit_copy(out_resource, upload)) {
+			if (m_copy.m_issued)
+				upload_bytes.keep();
 			throw std::runtime_error("Failed to upload the quad geometry");
+		}
 	};
 
 	upload_static(quad_vertices, sizeof(quad_vertices), quad_vb);
@@ -406,7 +439,8 @@ void c_dx12_backend::release_resources() {
 	targets_ready = false;
 
 	// ResizeBuffers fails while a back buffer is referenced or still used by queued work
-	flush_queue();
+	if (!flush_queue() && m_contained)
+		return;
 	back_buffers.clear();
 }
 
@@ -415,13 +449,20 @@ void c_dx12_backend::resize(uint32_t new_width, uint32_t new_height) {
 		return;
 
 	release_resources();
+	if (stopped())
+		return;
 
 	// an external swapchain was already resized by its owner
 	if (!hooked) {
+		s_byte_charge bytes(*this, swapchain_size(new_width, new_height));
 		HRESULT hr = swapchain->ResizeBuffers(buffer_count, new_width, new_height, dxgiformat, swapchain_flags);
 
+		// the old buffers are gone, their charge is the one to return
+		if (SUCCEEDED(hr))
+			std::swap(bytes.m_bytes, m_target_bytes);
+
 		// a failed resize leaves the old buffers in place, those are picked up again below
-		if (frame_failed(hr, "resize the swapchain buffers") && device_lost)
+		if (frame_failed(hr, "resize the swapchain buffers") && (device_lost || stopped()))
 			return;
 	}
 
@@ -434,7 +475,9 @@ void c_dx12_backend::resize(uint32_t new_width, uint32_t new_height) {
 		back_buffers.clear();
 		width = 0;
 		height = 0;
-		log_error(std::string("Failed to recreate the render targets: ") + e.what());
+		if (m_contained)
+			latch_removal(S_OK, "recreate the render targets"); // without targets no later frame would ask
+		log_error((std::string("Failed to recreate the render targets: ") + e.what()).c_str());
 	}
 }
 
@@ -463,21 +506,6 @@ void c_dx12_backend::create_pipeline() {
 	if (!root_sig)
 		throw std::runtime_error("Failed to create root signature (unknown reason)");
 
-	std::vector<D3D12_INPUT_ELEMENT_DESC> input_layout = {
-		{ "POSITION",   0, DXGI_FORMAT_R32G32_FLOAT,    0, 0,  D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,   0 },
-		{ "TEXCOORD",   1, DXGI_FORMAT_R32G32_FLOAT,    1, 0,  D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD",   2, DXGI_FORMAT_R32G32_FLOAT,    1, 8,  D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD",   3, DXGI_FORMAT_R32_FLOAT,       1, 16, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD",   4, DXGI_FORMAT_R32_FLOAT,       1, 20, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD",   5, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 24, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD",   6, DXGI_FORMAT_R32_UINT,        1, 40, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD",   7, DXGI_FORMAT_R32G32B32A32_FLOAT,    1, 44, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
-		{ "TEXCOORD",   8, DXGI_FORMAT_R32G32B32A32_FLOAT,    1, 60, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 }
-	};
-
-	static_assert(offsetof(s_shape_instance, uv) == 44 && offsetof(s_shape_instance, params) == 60 && sizeof(s_shape_instance) == 76,
-		"input layout offsets have to follow s_shape_instance");
-
 	// verify backbuffer format is valid before creating PSO
 	if (dxgiformat == DXGI_FORMAT_UNKNOWN) {
 		std::string msg = "Backbuffer format is unknown, cannot create PSO\n";
@@ -486,21 +514,7 @@ void c_dx12_backend::create_pipeline() {
 	}
 
 	try {
-		pso_triangle = c_pso_builder(device)
-			.set_root_signature(root_sig.Get())
-			.set_vertex_shader(shaders->get_vs_blob())
-			.set_pixel_shader(shaders->get_ps_blob())
-			.set_input_layout(input_layout)
-			.set_rtv_format(0, dxgiformat)
-			.disable_depth()
-			.set_cull_none() // a mirrored image (one negative size) flips the winding, c_renderer normalises the sdf shapes' boxes
-			.enable_alpha_blending(true) // <- enable premultiplied blending
-			.set_primitive_topology(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE)
-			.set_dsv_format(DXGI_FORMAT_UNKNOWN)
-			.set_num_render_targets(1)
-			.set_sample_desc({ sample_count, num_quality_levels })
-			.allow_empty_input_layout(true) // tolerate missing input layout in certain environments
-			.build();
+		pso_triangle = create_quad_pipeline(device.Get(), root_sig.Get(), *shaders, dxgiformat, { sample_count, num_quality_levels });
 	}
 	catch (const std::exception& ex) {
 		std::string msg = "Failed to create PSO for triangles: ";
@@ -516,28 +530,336 @@ bool c_dx12_backend::frame_failed(HRESULT hr, const char* what) {
 	if (SUCCEEDED(hr))
 		return false;
 
-	failed(hr, what);
+	if (m_contained) {
+		if (latch_removal(hr, what))
+			return true;
+
+		// a quarantined recording alone stops the frames, everything already queued can still be proven
+		if (m_frame_result.terminal())
+			close_latch({ context_failure::recording_failed, hr, what, 0, 0, m_frame_result.m_slot });
+		else
+			failed(hr, what);
+		return true;
+	}
+
+	// a failed close can come from destructor-driven discard; avoid allocating diagnostics there
+	if (!m_frame_result.terminal())
+		failed(hr, what);
 
 	const HRESULT reason = device ? device->GetDeviceRemovedReason() : S_OK;
 	const bool removed = hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG || FAILED(reason);
 
+	if (m_frame_result.terminal()) {
+		char message[240];
+		sprintf_s(message, "[flashgui] DX12: failed to %s, HRESULT: 0x%08X, GetDeviceRemovedReason: 0x%08X\n",
+			what, static_cast<unsigned>(hr), static_cast<unsigned>(reason));
+		OutputDebugStringA(message);
+	}
+
 	if (removed && !device_lost) {
 		device_lost = true;
-		abandon_frame();
+		if (auto stats = frame_stats())
+			discard_gpu_samples(*stats);
+		if (recording || frame_target)
+			abandon_frame();
 
-		char buf[96];
-		sprintf_s(buf, "Device lost, GetDeviceRemovedReason: 0x%08X", static_cast<unsigned>(reason));
-		log_error(buf);
+		if (!m_frame_result.terminal()) {
+			char buf[96];
+			sprintf_s(buf, "Device lost, GetDeviceRemovedReason: 0x%08X", static_cast<unsigned>(reason));
+			log_error(buf);
+		}
 	}
 
 	return true;
 }
 
+static const char* failure_name(context_failure failure) noexcept {
+	switch (failure) {
+	case context_failure::recording_failed: return "recording_failed";
+	case context_failure::wait_setup_failed: return "wait_setup_failed";
+	case context_failure::completion_unknown: return "completion_unknown";
+	case context_failure::signal_failed: return "signal_failed";
+	case context_failure::counter_exhausted: return "counter_exhausted";
+	case context_failure::event_unknown: return "event_unknown";
+	case context_failure::device_unconfirmed: return "device_unconfirmed";
+	case context_failure::device_lost: return "device_lost";
+	default: return "none";
+	}
+}
+
+void c_dx12_backend::close_latch(s_context_failure failure) noexcept {
+	if (const HRESULT reason = device->GetDeviceRemovedReason(); FAILED(reason)) {
+		failure.m_failure = loss_confirmed(device.Get()) ? context_failure::device_lost : context_failure::device_unconfirmed;
+		failure.m_error = reason;
+	}
+
+	if (failure.m_failure <= m_failure)
+		return report_failure(failure.m_error, failure.m_stage);
+
+	// the state comes first, closing the open list below can fail and get here again
+	const bool was_uncertain = uncertain();
+	m_failure = failure.m_failure;
+	if (m_first_failure.m_failure == context_failure::none)
+		m_first_failure = failure;
+	m_stopped = true;
+	m_uploads_stopped = m_uploads_stopped || uncertain();
+	device_lost = m_failure >= context_failure::device_unconfirmed;
+
+	targets_ready = false;
+	width = 0;
+	height = 0;
+	if (auto stats = frame_stats(); stats && device_lost)
+		discard_gpu_samples(*stats);
+	abandon_frame();
+
+	if (uncertain() && !was_uncertain)
+		m_custody->pin_module();
+
+	char message[320];
+	sprintf_s(message, "[flashgui] DX12: failed to %s, the context stopped (%s, error 0x%08X, slot %d, fence %llu of %llu). Shut it down and initialize again\n",
+		failure.m_stage, failure_name(failure.m_failure), static_cast<unsigned>(failure.m_error), static_cast<int>(failure.m_slot),
+		failure.m_observed, failure.m_target);
+	OutputDebugStringA(message);
+}
+
+bool c_dx12_backend::latch_removal(HRESULT hr, const char* what) noexcept {
+	const bool reported = hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
+		hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+	if (!reported && SUCCEEDED(device->GetDeviceRemovedReason()))
+		return false;
+
+	close_latch({ context_failure::completion_unknown, hr, what });
+	return true;
+}
+
+void c_dx12_backend::latch_and_throw(HRESULT hr, const char* what) {
+	if (m_contained && FAILED(hr))
+		latch_removal(hr, what);
+	throw_on_failure(hr, what);
+}
+
+bool c_dx12_backend::prove(ID3D12Fence* fence, UINT64 value, s_fence_event& event, const char* what, uint32_t slot) noexcept {
+	s_context_failure failure{ context_failure::completion_unknown, S_OK, what, value, 0, slot };
+	if (fence_proven(device.Get(), fence, value, &failure.m_observed))
+		return true;
+
+	// a passed fence without proof, or a removed device: no wake could add anything
+	if (failure.m_observed >= value || FAILED(device->GetDeviceRemovedReason())) {
+		close_latch(failure);
+		return false;
+	}
+
+	failure.m_failure = context_failure::event_unknown;
+	if (event.m_delivery != s_fence_event::delivery::idle) {
+		close_latch(failure);
+		return false;
+	}
+
+	failure.m_error = fence->SetEventOnCompletion(value, event.m_handle);
+	event.registered(failure.m_error);
+	if (failure.m_error != S_OK) {
+		if (failure.m_error == E_OUTOFMEMORY)
+			failure.m_failure = context_failure::wait_setup_failed;
+		close_latch(failure);
+		return false;
+	}
+
+	DWORD result = WAIT_FAILED;
+	{
+		s_frame_stats* stats = frame_stats();
+		c_stats_timer timer(stats ? &stats->m_gpu_wait_ns : nullptr);
+		result = WaitForSingleObject(event.m_handle, INFINITE);
+		if (result == WAIT_FAILED)
+			failure.m_error = HRESULT(GetLastError());
+	}
+
+	const bool proven = result == WAIT_OBJECT_0 && fence_proven(device.Get(), fence, value, &failure.m_observed);
+	event.woken(proven || (result == WAIT_OBJECT_0 && loss_confirmed(device.Get())));
+
+	// a stale or early wake is not answered with another wait
+	if (!proven)
+		close_latch(failure);
+	return proven;
+}
+
+bool c_dx12_backend::prove_slot(s_frame_resource& fr) noexcept {
+	if (!fr.m_fence_reserved)
+		return true;
+
+	// every issue reserves a value, so a newer one than the committed value was issued and never signaled
+	if (fr.m_fence_reserved != fr.fence_value) {
+		close_latch({ context_failure::signal_failed, S_OK, "reuse a frame slot without a fence point", fr.m_fence_reserved, 0, frame_index });
+		return false;
+	}
+	return prove(fr.fence.Get(), fr.fence_value, fr.fence_event, "wait for the frame fence", frame_index);
+}
+
+bool c_dx12_backend::counters_left(UINT64 next_value, const char* what, UINT64 issues) noexcept {
+	// a frame counts an execute and a present
+	if (next_value && next_value < UINT64_MAX && m_last_issue < UINT64_MAX - 1 - issues)
+		return true;
+
+	close_latch({ context_failure::counter_exhausted, S_OK, what, next_value });
+	return false;
+}
+
+HRESULT s_dx12_inventory::s_gpu_sample::initialize(ID3D12Device* device, ID3D12CommandQueue* queue) noexcept {
+	HRESULT hr = queue->GetTimestampFrequency(&m_frequency);
+	if (FAILED(hr) || !m_frequency)
+		return FAILED(hr) ? hr : E_FAIL;
+
+	D3D12_QUERY_HEAP_DESC queries{};
+	queries.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+	queries.Count = 2;
+	ComPtr<ID3D12QueryHeap> heap;
+	hr = device->CreateQueryHeap(&queries, IID_PPV_ARGS(&heap));
+	if (FAILED(hr))
+		return hr;
+
+	const CD3DX12_HEAP_PROPERTIES props(D3D12_HEAP_TYPE_READBACK);
+	const auto desc = CD3DX12_RESOURCE_DESC::Buffer(2 * sizeof(UINT64));
+	ComPtr<ID3D12Resource> readback;
+	hr = device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
+		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback));
+	if (FAILED(hr))
+		return hr;
+
+	// persistently mapped, read only after this pair's draw fence passes
+	void* mapped = nullptr;
+	hr = readback->Map(0, nullptr, &mapped);
+	if (FAILED(hr) || !mapped)
+		return FAILED(hr) ? hr : E_FAIL;
+
+	m_heap = std::move(heap);
+	m_readback = std::move(readback);
+	m_ticks = static_cast<const UINT64*>(mapped);
+	return S_OK;
+}
+
+void c_dx12_backend::begin_gpu_sample(s_frame_resource& fr, s_frame_stats& stats) noexcept {
+	if (frame_index >= m_gpu_samples.size() || !fr.fence)
+		return;
+
+	s_gpu_sample& sample = m_gpu_samples[frame_index];
+	if (sample.m_failed)
+		return;
+
+	// an event wake alone isn't completion, and removal returns UINT64_MAX
+	const UINT64 completed = fr.fence->GetCompletedValue();
+	if (completed == UINT64_MAX)
+		return discard_gpu_samples(stats);
+	if (completed < fr.fence_value)
+		return;
+
+	// begin_frame proved this slot's committed point just now, what the pair needs has to be part of it
+	if (m_contained && sample.m_fence_value && (sample.m_fence.Get() != fr.fence.Get() || sample.m_fence_value > fr.fence_value))
+		return;
+
+	if (sample.m_fence_value) {
+		const UINT64 previous = sample.m_fence.Get() == fr.fence.Get() ? completed : sample.m_fence->GetCompletedValue();
+		if (previous == UINT64_MAX)
+			return discard_gpu_samples(stats);
+
+		if (previous < sample.m_fence_value) {
+			// a failed draw signal leaves the pair quarantined until a later queue marker passes
+			if (sample.m_frame_id)
+				return;
+			const UINT64 uploaded = upload_fence->GetCompletedValue();
+			if (uploaded == UINT64_MAX)
+				return discard_gpu_samples(stats);
+			if (uploaded < sample.m_next_upload)
+				return;
+		}
+
+		if (sample.m_frame_id)
+			resolve_gpu_sample(stats, sample.m_frame_id, sample.m_ticks[0], sample.m_ticks[1], sample.m_frequency);
+		sample.m_fence_value = 0;
+		sample.m_frame_id = 0;
+	}
+
+	if (!sample.m_heap) {
+		s_byte_charge bytes(*this, resource_size(CD3DX12_RESOURCE_DESC::Buffer(2 * sizeof(UINT64))));
+		const HRESULT hr = sample.initialize(device.Get(), cmd_queue.Get());
+		if (FAILED(hr)) {
+			sample.m_failed = true;
+			OutputDebugStringA("[flashgui] DX12 timestamps unavailable for this frame slot\n");
+			if (m_contained)
+				latch_removal(hr, "create a timestamp pair");
+			return;
+		}
+		bytes.keep();
+	}
+
+	if (sample.m_fence.Get() != fr.fence.Get())
+		sample.m_fence = fr.fence;
+	fr.command_list->EndQuery(sample.m_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+	m_recording_sample = &sample;
+}
+
+void c_dx12_backend::discard_gpu_samples(s_frame_stats& stats) noexcept {
+	for (s_gpu_sample& sample : m_gpu_samples) {
+		if (sample.m_frame_id) {
+			++stats.m_gpu_missing;
+			sample.m_frame_id = 0;
+		}
+	}
+}
+
+void c_dx12_backend::release_gpu_samples() noexcept {
+	const auto completed = [](ID3D12Fence* fence, UINT64 value) {
+		const UINT64 done = fence->GetCompletedValue();
+		return done != UINT64_MAX && done >= value;
+	};
+
+	for (s_gpu_sample& sample : m_gpu_samples) {
+		if (sample.m_fence_value && !completed(sample.m_fence.Get(), sample.m_fence_value) &&
+			!completed(upload_fence.Get(), sample.m_next_upload) && SUCCEEDED(device->GetDeviceRemovedReason())) {
+			// neither the draw nor the shutdown flush proved completion on a live device
+			OutputDebugStringA("[flashgui] Unknown DX12 completion at shutdown, retaining timestamp resources until process exit\n");
+			sample.m_heap.Detach();
+			sample.m_readback.Detach();
+			sample.m_fence.Detach();
+		}
+		sample = {};
+	}
+}
+
+// a failed Close poisons the list; also stop on either failed Reset even on a healthy device
+static void quarantine_frame(c_dx12_backend& backend, s_frame_result& result, s_frame_result& last_failure,
+	frame_recording failure, HRESULT hr) noexcept {
+	result.m_recording = failure;
+	result.m_quarantined = true;
+	const char* what;
+	if (failure == frame_recording::end_failed || failure == frame_recording::abandon_failed) {
+		result.m_finish_error = static_cast<int32_t>(hr);
+		last_failure = result;
+		what = failure == frame_recording::end_failed ?
+			"close the frame's command list" : "close an abandoned frame's command list";
+	} else {
+		result.m_reset_error = static_cast<int32_t>(hr);
+		what = failure == frame_recording::allocator_reset_failed ?
+			"reset the frame's command allocator" : "reset the frame's command list";
+	}
+
+	backend.targets_ready = false;
+	backend.width = 0;
+	backend.height = 0;
+	backend.frame_target.Reset();
+	backend.frame_failed(hr, what);
+}
+
 void c_dx12_backend::abandon_frame() {
-	// nothing was submitted, so the back buffer is still in PRESENT. the list only has to be closed for its next reset
+	// nothing was submitted, so the back buffer is still in PRESENT
 	if (recording) {
-		failed(recording->command_list->Close(), "close an abandoned frame's command list");
+		s_frame_resource* saved = recording;
 		recording = nullptr;
+		m_recording_sample = nullptr;
+		const HRESULT hr = saved->command_list->Close();
+		if (FAILED(hr)) {
+			quarantine_frame(*this, m_frame_result, m_last_finish_failure, frame_recording::abandon_failed, hr);
+			return;
+		}
+		m_frame_result.m_recording = frame_recording::discarded;
 	}
 
 	frame_target.Reset();
@@ -556,8 +878,25 @@ bool c_dx12_backend::host_window_alive() {
 void c_dx12_backend::begin_frame() {
 	// a frame begun but never ended, an exception between the two
 	abandon_frame();
+	if (!m_frame_result.terminal()) {
+		const auto attempt = m_frame_result.m_attempt + 1;
+		m_frame_result = {};
+		m_frame_result.m_attempt = attempt;
+	}
 
-	if (shut_down || device_lost)
+	s_frame_stats* stats = frame_stats();
+	if (shut_down || device_lost || stopped()) {
+		// a context that stopped for another reason still notices when its device goes
+		if (m_contained && !shut_down && !device_lost)
+			latch_removal(S_OK, "keep the device");
+
+		// removal may have been detected while profiling was off
+		if (stats && device_lost)
+			discard_gpu_samples(*stats);
+		return;
+	}
+
+	if (window_closed())
 		return;
 
 	if (!hooked && backend_desc.hwnd) {
@@ -584,8 +923,8 @@ void c_dx12_backend::begin_frame() {
 		if ((!targets_ready || client_width != width || client_height != height) && GetTickCount64() >= m_resize_retry_at) {
 			resize(client_width, client_height);
 
-			if (window && targets_ready)
-				window->set_size(width, height);
+			if (targets_ready)
+				m_window.set_size(width, height);
 
 			// keep drawing into the old buffers if available, without flushing the queue every frame
 			if (!targets_ready || client_width != width || client_height != height) {
@@ -595,13 +934,13 @@ void c_dx12_backend::begin_frame() {
 		}
 	}
 	else if (!hooked) {
-		if (window->needs_resize()) {
-			resize(window->width, window->height);
+		if (m_window.needs_resize()) {
+			resize(m_window.width, m_window.height);
 			return;
 		}
 
 		// nothing is presented while minimised, so nothing would throttle the caller's loop either
-		if (IsIconic(window->handle)) {
+		if (IsIconic(m_window.handle)) {
 			Sleep(10);
 			return;
 		}
@@ -616,8 +955,8 @@ void c_dx12_backend::begin_frame() {
 		if (memcmp(&desc, &target_desc, sizeof(desc)) != 0) {
 			resize(0, 0);
 
-			if (window && width != 0 && height != 0)
-				window->set_size(width, height);
+			if (width != 0 && height != 0)
+				m_window.set_size(width, height);
 		}
 	}
 
@@ -645,14 +984,34 @@ void c_dx12_backend::begin_frame() {
 	s_frame_resource& fr = frame_resources[frame_index];
 
 	// the only stall in the ring: the frame resource about to be reused may still be on the gpu
-	if (frame_failed(fr.wait_for_gpu(), "wait for the frame fence") ||
-		frame_failed(fr.reset(pso_triangle.Get()), "reset the frame's command list")) {
+	if (m_contained ? !prove_slot(fr) : frame_failed(fr.wait_for_gpu(stats ? &stats->m_gpu_wait_ns : nullptr), "wait for the frame fence")) {
 		frame_target.Reset();
 		return;
 	}
 
+	m_frame_result.m_slot = frame_index;
+	if (m_contained) {
+		for (const auto& heap : fr.retired_heaps)
+			credit(resource_size(heap->GetDesc()));
+	}
+
+	bool allocator_reset = false;
+	const HRESULT reset_hr = fr.reset(pso_triangle.Get(), allocator_reset);
+	if (FAILED(reset_hr)) {
+		const auto failure = allocator_reset ? frame_recording::list_reset_failed : frame_recording::allocator_reset_failed;
+		quarantine_frame(*this, m_frame_result, m_last_finish_failure, failure, reset_hr);
+		return;
+	}
+
+	m_frame_result.m_recording = frame_recording::recording;
 	recording = &fr;
 	auto& cmd = fr.command_list;
+	if (stats) {
+		++stats->m_pipeline_binds; // initial pso passed to Reset
+		begin_gpu_sample(fr, *stats);
+		if (!recording) // the pair reported removal, the latch closed this list
+			return;
+	}
 
 	// texture srvs, submit picks the table per draw command
 	ID3D12DescriptorHeap* heaps[] = { srv_heap.Get() };
@@ -662,6 +1021,8 @@ void c_dx12_backend::begin_frame() {
 	cmd->SetGraphicsRoot32BitConstants(0, 16, &projection, 0);
 	cmd->RSSetViewports(1, &viewport);
 	cmd->RSSetScissorRects(1, &scissor_rect);
+	if (stats)
+		++stats->m_scissor_sets;
 
 	D3D12_RESOURCE_BARRIER to_rtv = CD3DX12_RESOURCE_BARRIER::Transition(
 		frame_target.Get(),
@@ -674,19 +1035,22 @@ void c_dx12_backend::begin_frame() {
 	auto rtv_handle = get_rtv_handle(frame_index);
 	cmd->OMSetRenderTargets(1, &rtv_handle, FALSE, nullptr);
 
-	// nothing else draws into the user's window, and with per_pixel_alpha what is not drawn shows what lies under it
-	if (backend_desc.hwnd) {
+	// clear owned buffers even for empty frames; external buffers contain the host's work
+	if (!hooked) {
 		const float transparent[4] = { 0.f, 0.f, 0.f, 0.f };
 		cmd->ClearRenderTargetView(rtv_handle, transparent, 0, nullptr);
 	}
 }
 
 void c_dx12_backend::submit(const s_draw_list& list) {
+	s_frame_stats* stats = frame_stats();
+	if (stats)
+		stats->m_dropped_instances += list.instances.size();
+
 	if (!recording || list.instances.empty())
 		return;
 
 	s_frame_resource& fr = *recording;
-	auto& cmd = fr.command_list;
 
 	// one contiguous block for the whole stream, the commands address it through the start instance
 	const size_t stride = sizeof(s_shape_instance);
@@ -695,18 +1059,26 @@ void c_dx12_backend::submit(const s_draw_list& list) {
 
 	if (fr.remaining(alignment) < instance_count * stride) {
 		// the bigger heap is used from the next push on, the old one stays alive until this frame resource is reset
+		s_byte_charge bytes(*this, resource_size(CD3DX12_RESOURCE_DESC::Buffer(fr.grown_size(instance_count * stride + alignment))));
 		HRESULT hr = fr.grow(device.Get(), instance_count * stride + alignment);
+		if (SUCCEEDED(hr))
+			bytes.keep();
 		if (FAILED(hr)) {
-			if (frame_failed(hr, "grow the instance upload heap") && device_lost)
+			if (frame_failed(hr, "grow the instance upload heap") && (device_lost || stopped()))
 				return;
 
 			instance_count = fr.remaining(alignment) / stride;
 
 			if (!upload_overflow_logged) {
 				upload_overflow_logged = true;
-				log_error("The instance upload heap could not grow, drawing " + std::to_string(instance_count) + " of " +
-					std::to_string(list.instances.size()) + " instances (logged once)");
+				char message[160];
+				sprintf_s(message, "The instance upload heap could not grow, drawing %zu of %zu instances (logged once)",
+					instance_count, list.instances.size());
+				log_error(message);
 			}
+		}
+		else if (stats) {
+			++stats->m_buffer_growths;
 		}
 	}
 
@@ -723,58 +1095,37 @@ void c_dx12_backend::submit(const s_draw_list& list) {
 	if (!vbv_inst.BufferLocation)
 		return;
 
-	// Quad geometry is persistent
-	D3D12_VERTEX_BUFFER_VIEW vbvs[2] = { quad_vbv, vbv_inst };
-	cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	cmd->IASetIndexBuffer(&quad_ibv);
-	cmd->IASetVertexBuffers(0, 2, vbvs);
+	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
+	if (stats)
+		stats->m_upload_bytes += total_bytes;
 
-	// commands replay in submission order, the srv table and scissor are only set when they change
-	bool first = true;
-	texture_handle bound_texture = 0;
-	s_rect bound_scissor;
+	// quad geometry is persistent
+	const s_quad_geometry geometry{ { quad_vbv, vbv_inst }, quad_ibv, srv_heap.Get(), srv_descriptor_size };
 
-	for (const s_draw_cmd& draw : list.cmds) {
-		if (draw.instance_count == 0)
-			continue;
+	// a destroyed texture binds the transparent one: its instances vanish, while untextured shapes sharing the
+	// command still draw because they do not sample
+	const auto pick_texture = [this](texture_handle texture) -> UINT {
+		const bool dead = texture >= textures.size() || !textures[texture];
+		return dead ? transparent_texture : texture;
+	};
+	replay_draw_list(fr.command_list.Get(), geometry, list, instance_count, pick_texture, stats);
 
-		// instances dropped because the heap could not grow
-		if (draw.first_instance >= instance_count)
-			continue;
-
-		const UINT draw_count = static_cast<UINT>((std::min)(size_t(draw.instance_count), instance_count - draw.first_instance));
-
-		// a destroyed texture binds the transparent one: its instances vanish, while untextured shapes sharing the
-		// command still draw because they do not sample
-		const bool dead = draw.texture >= textures.size() || !textures[draw.texture];
-		const texture_handle texture = dead ? transparent_texture : draw.texture;
-
-		if (first || texture != bound_texture) {
-			cmd->SetGraphicsRootDescriptorTable(1, get_texture_srv(texture));
-			bound_texture = texture;
-		}
-
-		if (first || draw.scissor != bound_scissor) {
-			const D3D12_RECT rect = { draw.scissor.left, draw.scissor.top, draw.scissor.right, draw.scissor.bottom };
-			cmd->RSSetScissorRects(1, &rect);
-			bound_scissor = draw.scissor;
-		}
-
-		first = false;
-		cmd->DrawIndexedInstanced(6, draw_count, 0, 0, draw.first_instance);
-	}
+	if (stats)
+		stats->m_dropped_instances -= (std::min)(uint64_t(list.instances.size()), stats->m_drawn_instances - drawn_before);
 }
 
 void c_dx12_backend::end_frame() {
 	if (!recording)
 		return;
 
-	if (!host_window_alive()) {
+	if (!host_window_alive() || window_closed()) {
 		abandon_frame();
 		return;
 	}
 
 	s_frame_resource& fr = *recording;
+	if (m_contained && !counters_left(fr.next_fence_value(), "count another frame"))
+		return;
 	recording = nullptr;
 
 	auto& cmd = fr.command_list;
@@ -787,23 +1138,56 @@ void c_dx12_backend::end_frame() {
 	);
 	cmd->ResourceBarrier(1, &to_present);
 
-	if (frame_failed(cmd->Close(), "close the frame's command list")) {
-		frame_target.Reset();
+	s_gpu_sample* sample = m_recording_sample;
+	if (sample) {
+		cmd->EndQuery(sample->m_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+		cmd->ResolveQueryData(sample->m_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, sample->m_readback.Get(), 0);
+		m_recording_sample = nullptr;
+	}
+
+	const HRESULT close_hr = cmd->Close();
+	if (FAILED(close_hr)) {
+		quarantine_frame(*this, m_frame_result, m_last_finish_failure, frame_recording::end_failed, close_hr);
 		return;
 	}
+	m_frame_result.m_recording = frame_recording::closed;
 
 	ID3D12CommandList* cmd_lists[] = { cmd.Get() };
 	cmd_queue->ExecuteCommandLists(1, cmd_lists);
+	count_issue();
+	m_frame_result.m_issued = true;
+	s_frame_stats* stats = frame_stats();
+	if (stats)
+		stats->m_submitted = true;
+	if (sample) {
+		// retain the required values, not the last successful signals before this execution
+		sample->m_fence_value = fr.next_fence_value();
+		sample->m_next_upload = next_upload_value();
+	}
 
 	// the swapchain keeps its buffer alive while the gpu uses it, our reference is not needed past the submit
 	frame_target.Reset();
 
 	// begin_frame waits on this before the frame resource is reused
-	if (frame_failed(fr.signal(cmd_queue.Get()), "signal the frame fence"))
+	const HRESULT signal_hr = fr.signal(cmd_queue.Get(), m_contained);
+	const bool signaled = m_contained ? signal_hr == S_OK : SUCCEEDED(signal_hr);
+	if (!signaled)
+		m_frame_result.m_signal_error = static_cast<int32_t>(signal_hr);
+	if (stats) {
+		if (sample && signaled)
+			sample->m_frame_id = stats->m_frame_id;
+		else
+			++stats->m_gpu_missing;
+	}
+	if (m_contained && !signaled)
+		return close_latch({ context_failure::signal_failed, signal_hr, "signal the frame fence", fr.m_fence_reserved, 0, frame_index });
+	if (frame_failed(signal_hr, "signal the frame fence"))
 		return;
 
-	if (hooked)
+	if (hooked) {
+		m_frame_result.m_present = frame_present::external;
 		return;
+	}
 
 	UINT present_flags = 0;
 	if (tearing_supported && sync_interval == 0) {
@@ -813,13 +1197,28 @@ void c_dx12_backend::end_frame() {
 			present_flags |= DXGI_PRESENT_ALLOW_TEARING;
 	}
 
-	if (host_window_alive())
-		frame_failed(swapchain->Present(sync_interval, present_flags), "present the swapchain");
+	if (host_window_alive()) {
+#if defined(FLASHGUI_TEST_OWNED_PIXELS)
+		tests::read_owned_dx12(swapchain, device.Get(), cmd_queue.Get());
+#endif
+		HRESULT hr;
+		{
+			c_stats_timer timer(stats ? &stats->m_present_ns : nullptr);
+			hr = swapchain->Present(sync_interval, present_flags);
+		}
+		count_issue();
+		m_frame_result.m_present_hr = static_cast<int32_t>(hr);
+		m_frame_result.m_present = FAILED(hr) ? frame_present::failed :
+			hr == S_OK ? frame_present::presented : frame_present::other_status;
+		if (stats)
+			stats->m_presented = hr == S_OK;
+		frame_failed(hr, "present the swapchain");
+	}
 }
 
 void c_dx12_backend::post_present() {
 	// begin_frame reads the index again, this only keeps it current between frames
-	if (swapchain && !device_lost && !shut_down)
+	if (swapchain && !device_lost && !shut_down && !uncertain())
 		frame_index = swapchain->GetCurrentBackBufferIndex();
 }
 
@@ -830,7 +1229,7 @@ texture_handle c_dx12_backend::create_texture(uint32_t width, uint32_t height, c
 		return 0;
 	}
 
-	if (shut_down || device_lost)
+	if (shut_down || device_lost || uncertain())
 		return 0;
 
 	// the white and transparent textures sit below first_texture_slot
@@ -850,13 +1249,41 @@ void c_dx12_backend::destroy_texture(texture_handle texture) {
 	if (texture < first_texture_slot || texture >= textures.size() || !textures[texture])
 		return;
 
+	// without proof the texture stays in its slot, and the renderer has already forgotten it
+	if (m_contained)
+		m_pending_destroy.set(texture);
+
 	// frames in flight may still sample it, and reusing the slot rewrites its descriptor
-	flush_queue();
+	if (!flush_queue() && m_contained)
+		return;
+
+	if (m_contained) {
+		credit(resource_size(textures[texture]->GetDesc()));
+		m_pending_destroy.reset(texture);
+	}
 	textures[texture].Reset();
 	++freed_textures;
 }
 
+// stop only the upload pair; the fence and event still serve queue flushes
+void c_dx12_backend::quarantine_upload(upload_failure failure, HRESULT hr, const char* what) noexcept {
+	if (m_upload_failure != upload_failure::none)
+		return;
+
+	m_upload_failure = failure;
+	m_upload_hr = hr;
+	if (m_contained) {
+		m_uploads_stopped = true;
+		if (latch_removal(hr, what))
+			return;
+	}
+	report_failure(hr, what);
+}
+
 bool c_dx12_backend::upload_texture(texture_handle slot, uint32_t width, uint32_t height, const uint8_t* rgba_pixels) {
+	if (m_upload_failure != upload_failure::none || m_copy.m_issued)
+		return false;
+
 	D3D12_RESOURCE_DESC tex_desc = {};
 	tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
 	tex_desc.Width = width;
@@ -869,15 +1296,17 @@ bool c_dx12_backend::upload_texture(texture_handle slot, uint32_t width, uint32_
 
 	ComPtr<ID3D12Resource> texture;
 	CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
-	if (failed(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &tex_desc,
+	s_byte_charge texture_bytes(*this, resource_size(tex_desc));
+	if (resource_failed(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &tex_desc,
 		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture)), "create a texture"))
 		return false;
 
-	// a local staging buffer is enough, end_upload waits for the copy
+	// a local staging buffer is enough, submit_copy waits for the copy or keeps the pair
 	ComPtr<ID3D12Resource> upload;
 	CD3DX12_HEAP_PROPERTIES upload_heap(D3D12_HEAP_TYPE_UPLOAD);
 	auto upload_desc = CD3DX12_RESOURCE_DESC::Buffer(GetRequiredIntermediateSize(texture.Get(), 0, 1));
-	if (failed(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &upload_desc,
+	s_byte_charge upload_bytes(*this, resource_size(upload_desc));
+	if (resource_failed(device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &upload_desc,
 		D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&upload)), "create a texture upload buffer"))
 		return false;
 
@@ -891,8 +1320,12 @@ bool c_dx12_backend::upload_texture(texture_handle slot, uint32_t width, uint32_
 	sub.SlicePitch = sub.RowPitch * size_t(height);
 
 	if (!UpdateSubresources(cmd, texture.Get(), upload.Get(), 0, 0, 1, &sub)) {
-		failed(E_FAIL, "record a texture upload");
-		upload_list->Close();
+		const HRESULT cleanup_hr = upload_list->Close();
+		if (FAILED(cleanup_hr))
+			quarantine_upload(upload_failure::cleanup_close, cleanup_hr, "close the upload list during cleanup");
+
+		const char message[] = "[flashgui] DX12: texture update returned zero\n";
+		OutputDebugStringA(message);
 		return false;
 	}
 
@@ -900,8 +1333,13 @@ bool c_dx12_backend::upload_texture(texture_handle slot, uint32_t width, uint32_
 		D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 	cmd->ResourceBarrier(1, &barrier);
 
-	if (!end_upload())
+	if (!submit_copy(texture, upload)) {
+		if (m_copy.m_issued) {
+			texture_bytes.keep();
+			upload_bytes.keep();
+		}
 		return false;
+	}
 
 	D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
 	srv_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -914,71 +1352,181 @@ bool c_dx12_backend::upload_texture(texture_handle slot, uint32_t width, uint32_
 	device->CreateShaderResourceView(texture.Get(), &srv_desc, cpu);
 
 	textures[slot] = texture;
+	texture_bytes.keep();
 	return true;
 }
 
-D3D12_GPU_DESCRIPTOR_HANDLE c_dx12_backend::get_texture_srv(texture_handle texture) const {
-	D3D12_GPU_DESCRIPTOR_HANDLE gpu = srv_heap->GetGPUDescriptorHandleForHeapStart();
-	gpu.ptr += UINT64(texture) * srv_descriptor_size;
-	return gpu;
-}
-
 ID3D12GraphicsCommandList* c_dx12_backend::begin_upload() {
-	// end_upload waited for the previous copy, so the allocator is free again
-	if (failed(upload_allocator->Reset(), "reset the upload allocator") ||
-		failed(upload_list->Reset(upload_allocator.Get(), nullptr), "reset the upload list"))
+	if (m_upload_failure != upload_failure::none || m_copy.m_issued || uncertain())
 		return nullptr;
+
+	if (m_contained && !counters_left(next_upload_value(), "count another upload", 1))
+		return nullptr;
+
+	const HRESULT allocator_hr = upload_allocator->Reset();
+	if (FAILED(allocator_hr)) {
+		quarantine_upload(upload_failure::allocator_reset, allocator_hr, "reset the upload allocator");
+		return nullptr;
+	}
+
+	const HRESULT list_hr = upload_list->Reset(upload_allocator.Get(), nullptr);
+	if (FAILED(list_hr)) {
+		quarantine_upload(upload_failure::list_reset, list_hr, "reset the upload list");
+		return nullptr;
+	}
 
 	return upload_list.Get();
 }
 
 bool c_dx12_backend::end_upload() {
-	if (failed(upload_list->Close(), "close the upload list"))
+	if (m_upload_failure != upload_failure::none)
 		return false;
+
+	const HRESULT close_hr = upload_list->Close();
+	if (FAILED(close_hr)) {
+		quarantine_upload(upload_failure::normal_close, close_hr, "close the upload list");
+		return false;
+	}
 
 	ID3D12CommandList* lists[] = { upload_list.Get() };
 	cmd_queue->ExecuteCommandLists(1, lists);
+	count_issue();
+	m_copy.m_issued = m_contained;
 
-	// only count the value once it is signalled, wait_for_upload would block forever on one that never was
-	if (failed(cmd_queue->Signal(upload_fence.Get(), upload_fence_value + 1), "signal the upload fence"))
+	return signal_upload("signal the upload fence") && wait_for_upload();
+}
+
+bool c_dx12_backend::submit_copy(const ComPtr<ID3D12Resource>& destination, const ComPtr<ID3D12Resource>& staging) {
+	if (m_contained)
+		m_copy = { destination, staging };
+
+	const bool copied = end_upload();
+	if (copied || !m_copy.m_issued)
+		m_copy = {};
+	return copied;
+}
+
+void c_dx12_backend::count_issue() noexcept {
+	if (++m_last_issue == 1 && m_contained)
+		m_custody->m_record.m_issued = true;
+}
+
+bool c_dx12_backend::resource_failed(HRESULT hr, const char* what) {
+	if (SUCCEEDED(hr))
 		return false;
 
-	++upload_fence_value;
-	return wait_for_upload();
+	return (m_contained && latch_removal(hr, what)) || failed(hr, what);
+}
+
+// only count the value once it is signalled, wait_for_upload would block forever on one that never was.
+// a failed signal may still arrive, so a contained context never offers its value again
+bool c_dx12_backend::signal_upload(const char* what) {
+	const UINT64 value = next_upload_value();
+	if (m_contained) {
+		if (!counters_left(value, what))
+			return false;
+		m_upload_reserved = value;
+	}
+
+	const HRESULT hr = cmd_queue->Signal(upload_fence.Get(), value);
+	if (m_contained) {
+		if (hr != S_OK) {
+			close_latch({ context_failure::signal_failed, hr, what, value });
+			return false;
+		}
+		m_committed_value = value;
+		m_committed_issue = m_last_issue;
+	}
+	else if (failed(hr, what))
+		return false;
+
+	upload_fence_value = value;
+	return true;
 }
 
 bool c_dx12_backend::wait_for_upload() {
+	if (m_contained)
+		return prove(upload_fence.Get(), upload_fence_value, upload_event, "wait for the upload fence");
+
 	if (!upload_fence || upload_fence->GetCompletedValue() >= upload_fence_value)
 		return true;
 
-	if (failed(upload_fence->SetEventOnCompletion(upload_fence_value, upload_event), "wait for the upload fence"))
+	const HRESULT hr = upload_fence->SetEventOnCompletion(upload_fence_value, upload_event.m_handle);
+	if (failed(hr, "wait for the upload fence"))
 		return false;
 
-	WaitForSingleObject(upload_event, INFINITE);
+	s_frame_stats* stats = frame_stats();
+	c_stats_timer timer(stats ? &stats->m_gpu_wait_ns : nullptr);
+	WaitForSingleObject(upload_event.m_handle, INFINITE);
 	return true;
 }
 
 bool c_dx12_backend::flush_queue() {
-	if (!cmd_queue || !upload_fence || !upload_event)
+	if (uncertain() || !cmd_queue || !upload_fence || !upload_event.m_handle)
 		return false;
 
 	// the queue runs in order, so this value passing means every frame fence and the last Present passed too
-	if (failed(cmd_queue->Signal(upload_fence.Get(), upload_fence_value + 1), "signal the flush fence"))
-		return false;
+	return signal_upload("signal the flush fence") && wait_for_upload();
+}
 
-	++upload_fence_value;
-	return wait_for_upload();
+UINT64 c_dx12_backend::resource_size(const D3D12_RESOURCE_DESC& desc) const {
+	if (!m_contained)
+		return 0;
+
+	// UINT64_MAX for a description that cannot be created either
+	const UINT64 size = device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+	return size == UINT64_MAX ? 0 : size;
+}
+
+UINT64 c_dx12_backend::swapchain_size(UINT buffer_width, UINT buffer_height) const {
+	// 0 = the window's client size
+	return buffer_count * resource_size(CD3DX12_RESOURCE_DESC::Tex2D(dxgiformat, buffer_width ? buffer_width : m_window.width,
+		buffer_height ? buffer_height : m_window.height, 1, 1, sample_count, num_quality_levels, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET));
+}
+
+void c_dx12_backend::charge_descriptors(D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) noexcept {
+	if (!m_contained)
+		return;
+
+	const UINT64 bytes = UINT64(count) * device->GetDescriptorHandleIncrementSize(type);
+	m_descriptor_bytes += bytes;
+	charge(bytes);
+}
+
+void c_dx12_backend::shutdown_contained() noexcept {
+	abandon_frame();
+
+	// nothing may be released while queued work still references it or a fence may still signal one of our events.
+	// any thread may drain and release, only the window belongs to its owner thread. after a known failure flush_queue does
+	// nothing, so everything is handed over as it is
+	const bool proven = !m_last_issue || (flush_queue() && settle_events());
+
+	// holding a lost device would block the next one on that adapter
+	const bool transfer = !proven && !loss_confirmed(device.Get());
+	if (!transfer)
+		release_gpu_samples();
+
+	targets_ready = false;
+	shut_down = true;
+	recording = nullptr;
+	m_recording_sample = nullptr;
+	swapchain = nullptr;
+	std::exchange(m_custody, nullptr)->detach_backend(*this, transfer);
 }
 
 void c_dx12_backend::shutdown() {
 	if (shut_down)
 		return;
 
+	if (m_contained)
+		return shutdown_contained();
+
 	abandon_frame();
 	targets_ready = false;
 
 	// nothing may be released while queued work still references it
 	flush_queue();
+	release_gpu_samples();
 	shut_down = true;
 
 	textures.clear();
@@ -987,10 +1535,7 @@ void c_dx12_backend::shutdown() {
 	for (s_frame_resource& fr : frame_resources)
 		fr.release();
 
-	if (upload_event) {
-		CloseHandle(upload_event);
-		upload_event = nullptr;
-	}
+	upload_event.close();
 
 	// the window loses our visual, the window itself is the user's
 	dcomp_target.Reset();

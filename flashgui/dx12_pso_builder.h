@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <directx/d3dx12.h>
 
+#include "dx12_shader_loader.h"
+
 using Microsoft::WRL::ComPtr;
 
 namespace fgui {
@@ -54,18 +56,6 @@ namespace fgui {
 			m_input_layout.NumElements = static_cast<UINT>(m_input_elements.size());
 			return *this;
 		}
-		c_pso_builder& set_rasterizer_state(const D3D12_RASTERIZER_DESC& rasterizer_desc) {
-			m_rasterizer_desc = rasterizer_desc;
-			return *this;
-		}
-		c_pso_builder& set_blend_state(const D3D12_BLEND_DESC& blend_desc) {
-			m_blend_desc = blend_desc;
-			return *this;
-		}
-		c_pso_builder& set_depth_stencil_state(const D3D12_DEPTH_STENCIL_DESC& depth_stencil_desc) {
-			m_depth_stencil_desc = depth_stencil_desc;
-			return *this;
-		}
 		c_pso_builder& set_primitive_topology(D3D12_PRIMITIVE_TOPOLOGY_TYPE topology_type) {
 			m_primitive_topology = topology_type;
 			return *this;
@@ -73,11 +63,6 @@ namespace fgui {
 
 		c_pso_builder& set_sample_desc(const DXGI_SAMPLE_DESC& sample_desc) {
 			m_sample_desc = sample_desc;
-			return *this;
-		}
-
-		c_pso_builder& set_sample_mask(UINT sample_mask) {
-			m_sample_mask = sample_mask;
 			return *this;
 		}
 
@@ -129,44 +114,12 @@ namespace fgui {
 			return *this;
 		}
 
-		c_pso_builder& set_rtv_formats(const std::vector<DXGI_FORMAT>& formats) {
-			m_num_render_targets = static_cast<UINT>(formats.size());
-			for (UINT i = 0; i < m_num_render_targets && i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
-				m_rtv_formats[i] = formats[i];
-			}
-			return *this;
-		}
-
-		c_pso_builder& set_debug_name(const std::string& name) {
-			m_debug_name = name; return *this;
-		}
-
 		c_pso_builder& allow_empty_input_layout(bool v = true) {
 			m_allow_empty_input_layout = v; return *this;
 		}
 
 		c_pso_builder& set_cull_none() {
 			m_rasterizer_desc.CullMode = D3D12_CULL_MODE_NONE; return *this;
-		}
-
-		c_pso_builder& set_wireframe(bool on = true) {
-			m_rasterizer_desc.FillMode = on ? D3D12_FILL_MODE_WIREFRAME : D3D12_FILL_MODE_SOLID; return *this;
-		}
-
-		c_pso_builder& set_node_mask(UINT mask) {
-			m_node_mask = mask; return *this;
-		}
-		c_pso_builder& set_flags(D3D12_PIPELINE_STATE_FLAGS flags) {
-			m_flags = flags; return *this;
-		}
-
-		c_pso_builder& set_srgb(bool enable) {
-			for (UINT i = 0; i < m_num_render_targets; ++i) {
-				if (m_rtv_formats[i] == DXGI_FORMAT_R8G8B8A8_UNORM || m_rtv_formats[i] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) {
-					m_rtv_formats[i] = enable ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
-				}
-			}
-			return *this;
 		}
 
 		ComPtr<ID3D12PipelineState> build() {
@@ -227,8 +180,6 @@ namespace fgui {
 				pso_desc.RTVFormats[i] = m_rtv_formats[i];
 			}
 			pso_desc.DSVFormat = m_dsv_format;
-			pso_desc.NodeMask = m_node_mask;
-			pso_desc.Flags = m_flags;
 
 			ComPtr<ID3D12PipelineState> pipeline_state;
 			HRESULT hr = m_device->CreateGraphicsPipelineState(&pso_desc, IID_PPV_ARGS(&pipeline_state));
@@ -236,11 +187,7 @@ namespace fgui {
 				std::string msg = "CreateGraphicsPipelineState failed, HRESULT: " + std::to_string(hr) + "\n";
 				OutputDebugStringA(msg.c_str());
 				std::cerr << msg;
-				throw std::runtime_error("Failed to create graphics pipeline state");
-			}
-
-			if (!m_debug_name.empty()) {
-				pipeline_state->SetName(std::wstring(m_debug_name.begin(), m_debug_name.end()).c_str());
+				throw s_dx12_failure(hr, "Failed to create graphics pipeline state");
 			}
 
 			return pipeline_state;
@@ -263,9 +210,6 @@ namespace fgui {
 		DXGI_FORMAT m_dsv_format;
 
 		std::vector<D3D12_INPUT_ELEMENT_DESC> m_input_elements;
-		std::string m_debug_name;
 		bool m_allow_empty_input_layout = false;
-		UINT m_node_mask = 0;
-		D3D12_PIPELINE_STATE_FLAGS m_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
 	};
 }

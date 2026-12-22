@@ -1,9 +1,10 @@
 # FlashGUI
 
-Small Direct3D 11 and 12 overlay renderer + tiny GUI primitives.
+Small Direct3D 11 and 12 UI renderer + tiny GUI primitives, for overlays, tools and for drawing inside your own renderer.
 
 Includes:
 - renderer core (Direct3D 12 by default, Direct3D 11 by opt-in): one instanced quad pass, SDF shapes, images, text rendering via DirectWrite glyph atlases
+- [hosted rendering](#hosted-rendering) into your own D3D11 context or D3D12 command list
 - standalone demo (`exe_demo`) and injector demo (`dll_demo` + `injector_demo`)
 - precompiled shaders embedded as byte arrays (SM5 for D3D11, SM6 for D3D12) = no runtime shader compiler required
 - font system powered by DirectWrite: system fonts are enumerated automatically and glyph atlases are built on demand
@@ -12,16 +13,16 @@ Prerequisites
 - Windows 10/11 with a Windows 10/11 SDK (D3D11/D3D12/DXGI/DirectWrite headers & libs)
 - Visual Studio 2026 (v145 toolset, x64 workload)
 - vcpkg (manifest mode via `vcpkg.json`, the only dependency is `directx-headers` for `d3dx12.h`)
-- A GPU with D3D12 feature level 12_1 support for the default backend, or D3D11 feature level 11_0 for the opt-in backend (library-owned D3D11 devices fall back to WARP)
+- A GPU with D3D12 feature level 11_0 or higher for the default backend, or D3D11 feature level 11_0 for the opt-in backend (library-owned D3D11 devices fall back to WARP)
 
 Build with Visual Studio / MSBuild
 1. Run `vcpkg integrate install` once, open `flashgui.sln`, set the platform to `x64` and build. vcpkg's MSBuild integration installs `directx-headers` into `vcpkg_installed\`, adds its include dir and links its libs (`DirectX-Guids` provides `IID_ID3D12Device` for `d3dx12.h`).
 2. From a command line:
    - `MSBuild flashgui.sln /t:Build /p:Configuration=Debug /p:Platform=x64`
-   - outputs land in `x64\Debug` (`flashgui.lib`, `exe_demo.exe`, `dll_demo.dll`, `injector_demo.exe`)
+   - outputs land in `x64\Debug` (`flashgui.lib`, `exe_demo.exe`, `hosted_demo.exe`, `dll_demo.dll`, `injector_demo.exe`)
 3. Run:
    - Standalone demo: run `exe_demo` for D3D12, or `exe_demo --dx11` for D3D11. F2 switches its input between the window's messages and a polled `GetAsyncKeyState` source pushed through `set_keys_from_bits`.
-   - Injector demo: `dll_demo` is a DLL for manual injection into a D3D12 process, `injector_demo` injects it (use with caution).
+   - Injector demo: `dll_demo` is a DLL for manual injection into a D3D11 or D3D12 process, `injector_demo` injects it (use with caution).
 
 Build with CMake
 - CMake builds the static library (same sources, defines, language standard and system libs as `flashgui.vcxproj`) and installs it with a config package. `exe_demo` and `hosted_demo` are available behind `-DFLASHGUI_BUILD_EXAMPLES=ON`.
@@ -66,7 +67,7 @@ Usage
 - The library only renders and never looks for a swapchain to hook. `fgui::initialize` selects D3D12:
   - `fgui::initialize(UINT buffer_count = 4)` (`<flashgui.h>`, no D3D types) - standalone: creates the window, device and swapchain itself.
   - `fgui::initialize(HWND hwnd, UINT buffer_count = 4, bool per_pixel_alpha = false)` (`<flashgui.h>`) - your window: creates the device and swapchain for a window you own, see below.
-  - `fgui::initialize(buffer_count, swapchain, cmd_queue = nullptr, hwnd = nullptr)` (`<flashgui_dx12.h>`) - external: renders into an `IDXGISwapChain3` the caller owns. No window is created; the hwnd is taken from the swapchain when it is not passed in. Pass the command queue the swapchain was created with: without it the library asks the swapchain (`GetDevice`), which answers `E_NOINTERFACE` on most Windows builds, and initialisation then fails. The caller keeps ownership of both objects: the queue is referenced, the swapchain and its back buffers are not held between frames. The real buffer count, size and format come from the swapchain description.
+  - `fgui::initialize(buffer_count, swapchain, cmd_queue, hwnd = nullptr)` (`<flashgui_dx12.h>`) - external: renders into an `IDXGISwapChain3` the caller owns. No window is created; the hwnd is taken from the swapchain when it is not passed in. The command queue the swapchain was created with is required: `nullptr` returns `false`. It used to be optional; calls that left it out no longer compile. The caller keeps ownership of both objects: the queue is referenced, the swapchain and its back buffers are not held between frames. The real buffer count, size and format come from the swapchain description.
 - To opt into D3D11, include `<flashgui_dx11.h>` and pick one of these calls:
   ```cpp
   fgui::initialize_dx11();                 // standalone, default buffer count: 4
@@ -74,7 +75,7 @@ Usage
   fgui::initialize_dx11(4, swapchain);     // your D3D11 IDXGISwapChain, no command queue
   ```
   For a D3D11 composition swapchain that has no HWND, pass the window as the third argument (`initialize_dx11(4, swapchain, hwnd)`). Keep the external swapchain alive until flashgui shuts down.
-- Both backends fill the globals `fgui::render` (`c_renderer`) and `fgui::window` (`c_window`). Every frame:
+- These calls fill the globals `fgui::render` (`c_renderer`) and `fgui::window` (`c_window`). Each also has an overload with a leading `fgui::c_context&`, which owns its own renderer, window and input, see [explicit contexts](docs/public_api.md#choose-one-initialization-mode). `fgui::get_render_mode()` tells which mode is active. Every frame:
   - `render->begin_frame()`, draw calls, `render->end_frame()`. When flashgui owns the swapchain, `end_frame` presents. For external swapchains, the caller presents and then calls `render->post_present()`.
   - shut down with `render->wait_for_gpu()`, then `render.reset()`, then `window.reset()`.
 - Rendering into your own window: you already have a window (an overlay you made, a layered popup, anything) and want flashgui to draw into it.
@@ -98,8 +99,8 @@ Usage
 - External swapchains:
   - Both backends expose `fgui::release_swapchain_buffers()` in `<flashgui.h>` to drop flashgui's references before `ResizeBuffers`, and `fgui::recreate_swapchain_buffers()` to read the new buffer size and format after it succeeds. Use them as a pair (frames in between are skipped). Both backends also follow a plain resize automatically if you don't need the explicit GPU wait. The caller is still responsible for releasing its own references before resizing.
   - a new swapchain needs a re-initialise: `capture_input(false)` on your `c_win32_input` (if any), `render->wait_for_gpu()`, `render.reset()`, `window.reset()`, then initialize with the new swapchain. Shut flashgui down before destroying the old swapchain. An initialization call for the active backend does not rebind; a call for a different backend returns `false`. Shut down before switching backends.
-- `fgui::is_window_alive()` checks the active HWND even if the device is lost. A minimized window is still alive.
-- `fgui::is_device_lost()` turns true after a device removal (frames are skipped from then on, nothing is recreated), `fgui::set_vsync(bool)` switches the standalone swapchain between sync interval 1 and 0 (tearing when supported).
+- `fgui::is_window_alive()` is false without an initialized renderer and window, or once the window handle is gone; device loss does not change it. A minimized window is still alive. Closing a standalone D3D12 window hides it and makes this false at once, see [standalone DX12 lifetime](docs/public_api.md#standalone-dx12-lifetime).
+- `fgui::is_device_lost()` turns true after a device removal (frames are skipped from then on, nothing is recreated), `fgui::set_vsync(bool)` switches the swapchain FlashGUI owns (own window or your HWND) between sync interval 1 and 0 (tearing when supported).
 - Input (`<flashgui/input.h>`): the library takes mouse/keyboard state from whatever you have, window messages, a polled key state (`GetAsyncKeyState`, a kernel key state reader) or a game's input manager. You push into `fgui::input`, the UI reads `fgui::input.state()`.
   - Push: `set_mouse_position(vec2i)` (a `vec2f` rounds), `add_mouse_delta(vec2i)` (raw movement for a locked cursor, added to `mouse_delta` on top of any position change), `set_mouse_button(0..4, down)`, `add_scroll(notches)` (float, fractions carry over), `set_key(vk, down)`, `set_keys(const bool (&)[256])`, `set_keys_from_bits(const uint8_t* bits)`, `add_text(wchar_t / std::wstring_view)`, `set_long_press_threshold(ms)`, `clear()` on focus loss.
   - `set_keys_from_bits` takes 64 bytes in the windows async key state layout (win32k's `gafAsyncKeyState`): key `vk` in byte `vk / 4`, bit `(vk % 4) * 2` is down, the bit above it (toggled) is ignored. A block read from there goes in as is. The mouse buttons in it (`VK_LBUTTON`, ...) only land in `key_down`, push them to `set_mouse_button` as well.
@@ -110,24 +111,159 @@ Usage
   - The standalone window feeds it on its own. `window->set_window_input(false)` stops that for a source of your own.
   - A host's window: `c_win32_input`, created with the hwnd after initialise. `capture_input(true)` subclasses the window, `capture_input(false)` before the renderer and window are destroyed. That returns false when the subclass could not be released cleanly (a later subclass still forwards through ours, or a call did not return in time), an injected DLL must then stay loaded.
   - `block_input(mouse, keyboard)` on it, called every frame it is wanted, hides those messages from the host window from the call until the end of the frame after the last call. Button and key ups always pass. On an ANSI host window `WM_CHAR` is converted from the code page of the keyboard layout of the window's thread, which is what Windows narrowed it with (`CP_ACP` for a layout without one). Double-byte characters are taken packed in one message or as lead then trail byte, a UTF-8 character split over several messages is not.
-- `render->abandon_frame()` drops a frame that threw between `begin_frame` and `end_frame`, nothing of it is drawn, an external swapchain can be resized right after. It does not wait for the gpu, unless an image or font was unloaded during that frame: with D3D12, freeing its texture waits for the queue to go idle.
+- `render->abandon_frame()` drops a frame that threw between `begin_frame` and `end_frame`, nothing of it is drawn, an external swapchain can be resized right after. It does not wait for the gpu, unless an image or font was unloaded during that frame: with D3D12 (outside hosted mode, which never waits), freeing its texture waits for the queue to go idle.
 - Hooked flow (dll_demo):
-  - Swapchain discovery belongs to the demo, not the library: `dll_demo/discovery.cpp` creates a throwaway device, queue, hidden window and swapchain, reads `Present` (vmt slot 8) and `ResizeBuffers` (vmt slot 13) off the `IDXGISwapChain3` vtable and, as a fallback only, scans the swapchain object for the slot holding its command queue.
-  - `dllmain.cpp` hooks those two addresses with MinHook and owns the originals (`hooks::o_present`, `hooks::o_resize_buffers`).
-  - On the first hooked `Present` the demo asks the swapchain for its command queue (`GetDevice`), falls back to the scanned slot, calls the external `fgui::initialize` and captures the host window with a `c_win32_input`. A `Present` on a different swapchain shuts the renderer down and initialises it again for that one, a frame that throws is abandoned. The `ResizeBuffers` hook wraps the original in the release/recreate pair. END unloads: hooks disabled, in-flight calls drained, input released, renderer and window destroyed. When `capture_input(false)` returned false the DLL stays loaded instead of `FreeLibraryAndExitThread`.
+  - The demo discovers `Present`, `ResizeBuffers` and `ExecuteCommandLists` with throwaway D3D12 objects, then hooks them with MinHook. Discovery needs D3D12 even for a D3D11 host.
+  - `Present` checks the host device. D3D11 needs no queue: don't use `D3D11_CREATE_DEVICE_SINGLETHREADED`, and serialize immediate-context access with the overlay's work inside `Present`.
+  - D3D12 tries `GetDevice`, then the scanned swapchain slot if the pointer's vtable matches the discovery queue's. If neither works, `Present` passes through until it sees a DIRECT queue submit on the swapchain's device. The most recent qualifying submission since the previous `Present` wins; this still can't prove which same-device queue owns the swapchain. Set `FLASHGUI_SKIP_QUEUE_SLOT=1` in the host to test without the slot.
+  - A different swapchain is rebound, a frame that throws is abandoned, and `ResizeBuffers` wraps the original in the release/recreate pair. END stops drawing and gives D3D11 up to one second to release the renderer on `Present`. If no `Present` does so, the unload thread releases it after disabling the hooks and draining calls. This assumes a paused host is not using its immediate context elsewhere. The DLL stays loaded if a callback can't be safely detached.
+  - Unloading a hook DLL from inside the host is best-effort; production code usually keeps the module loaded.
   - Injection into other processes can trigger anti-cheat / security detections, only use on trusted targets.
 
+<a id="hosted-rendering"></a>
+
+Hosted rendering
+FlashGUI can draw inside a frame you record yourself. You own the device, the command list or context, the targets, submission and presentation; `end_frame_hosted` only adds the UI's draws, and FlashGUI never executes, signals, waits or presents. Status: new, and so far **tested only on WARP, Microsoft's software renderer, not on a graphics card**. One hardware check is open: that D3D12 null descriptors sample as transparent. Real GPU removal with D3D11 and performance are untested too.
+
+Which mode to use:
+
+| You want | Use |
+| --- | --- |
+| an overlay or tool that needs nothing from your renderer | own window, or your HWND |
+| the UI in your swapchain, with FlashGUI recording and submitting its own work after yours | your swapchain |
+| the UI inside your own command list, render pass or immediate context, or in a target that is no swapchain | hosted |
+
+(`hosted_demo/` is older than this mode: it shows the "your HWND" and "your swapchain" modes.)
+
+Hosted mode always uses an explicit `fgui::c_context`. Draw through `ui.get_renderer()` between begin and end, push input into `ui.get_input()`, pass the target size with every frame, and serialize every call on one context. Calls return an `s_hosted_result`; it converts to `true` for `hosted_status::ok` and `m_error` holds the `HRESULT`. Targets are `R8G8B8A8_UNORM`, `B8G8R8A8_UNORM` or `R10G10B10A2_UNORM` with 1, 2, 4 or 8 samples (quality 0), as far as the device supports them. **sRGB and float targets are refused** (`unsupported_format`); for an sRGB swapchain, pass a UNORM view of the buffer.
+
+D3D11 example. The state of your immediate context is restored by `end_frame_hosted`, and there is nothing to report:
+```cpp
+#include <d3d11.h>
+#include <flashgui_dx11.h>
+
+bool start_ui(fgui::c_context& ui, ID3D11Device* device, ID3D11DeviceContext* immediate) {
+	fgui::s_hosted_dx11_config config;
+	config.m_device = device;
+	config.m_context = immediate;
+	return static_cast<bool>(fgui::initialize_hosted(ui, config));
+}
+
+// after your scene, before your Present
+bool draw_ui(fgui::c_context& ui, ID3D11RenderTargetView* target, UINT width, UINT height) {
+	fgui::s_hosted_dx11_frame frame;
+	frame.m_target = target;
+	frame.m_width = width;
+	frame.m_height = height;
+	if (!fgui::begin_frame_hosted(ui, frame))
+		return false; // minimized or device lost
+
+	fgui::c_renderer& draw = *ui.get_renderer();
+	draw.draw_quad({ 16, 16 }, { 240, 48 }, { 0.1f, 0.12f, 0.15f, 0.9f });
+	draw.draw_text("Hosted", { 28, 28 }, L"Segoe UI", 16, { 1.f, 1.f, 1.f, 1.f });
+	return static_cast<bool>(fgui::end_frame_hosted(ui));
+}
+
+bool stop_ui(fgui::c_context& ui) {
+	return static_cast<bool>(fgui::shutdown_hosted(ui));
+}
+```
+
+D3D12 example. D3D12 cannot tell FlashGUI when your GPU is done, so every frame has a ticket that you report:
+```cpp
+#include <flashgui_dx12.h>
+
+bool start_ui(fgui::c_context& ui, ID3D12Device* device, DXGI_FORMAT target_format) {
+	fgui::s_hosted_dx12_config config;
+	config.m_device = device;
+	config.m_format = target_format;
+	config.m_frame_count = 3; // 1..16: your frames in flight times your ui passes per frame
+	return static_cast<bool>(fgui::initialize_hosted(ui, config));
+}
+
+// the list is an open DIRECT list, the target is in RENDER_TARGET and already holds your scene
+fgui::c_hosted_ticket record_ui(fgui::c_context& ui, ID3D12GraphicsCommandList* list,
+		D3D12_CPU_DESCRIPTOR_HANDLE target, UINT width, UINT height) {
+	fgui::s_hosted_dx12_frame frame;
+	frame.m_list = list;
+	frame.m_target = target;
+	frame.m_width = width;
+	frame.m_height = height;
+	const auto begun = fgui::begin_frame_hosted(ui, frame);
+	if (!begun)
+		return {}; // minimized, busy, unreported (a report is missing) or device lost: no ui this frame
+
+	fgui::c_renderer& draw = *ui.get_renderer();
+	draw.draw_quad({ 16, 16 }, { 240, 48 }, { 0.1f, 0.12f, 0.15f, 0.9f });
+	draw.draw_text("Hosted", { 28, 28 }, L"Segoe UI", 16, { 1.f, 1.f, 1.f, 1.f });
+	if (!fgui::end_frame_hosted(ui))
+		OutputDebugStringA("the ui was not drawn\n");
+	return begun.m_ticket; // report it either way
+}
+
+// call after record_ui, once you have set your own state again and recorded the rest of the list
+bool submit_ui(fgui::c_context& ui, fgui::c_hosted_ticket ticket, ID3D12CommandQueue* queue,
+		ID3D12GraphicsCommandList* list, ID3D12Fence* fence, UINT64 value) {
+	if (FAILED(list->Close())) {
+		(void)fgui::report_discarded(ui, ticket); // release this list, never close it again
+		return false;
+	}
+	ID3D12CommandList* lists[] = { list };
+	queue->ExecuteCommandLists(1, lists);
+	if (FAILED(queue->Signal(fence, value))) {
+		(void)fgui::report_submitted(ui, ticket, nullptr, 0); // executed, completion unknown
+		return false;
+	}
+	return static_cast<bool>(fgui::report_submitted(ui, ticket, fence, value));
+}
+
+// first wait until your queue has finished these lists, then close or release every one of them.
+// after a device loss, release your swapchains and your command queue instead of waiting
+bool stop_ui(fgui::c_context& ui) {
+	(void)fgui::report_idle(ui); // settles frames whose ticket was lost or completion is unknown
+	return static_cast<bool>(fgui::shutdown_hosted(ui)); // busy or unreported: something is still open
+}
+```
+An empty ticket (a skipped frame) may be reported like any other; it does nothing.
+
+Rules that are easy to get wrong (D3D12):
+- **Report every frame whose begin returned `ok`**, also after a failed end, an abandoned or an empty frame. Use `report_submitted` with your fence, `report_discarded` for lists that never ran and never will, or `report_completed` if you have no fence and know the GPU is done. Unreported frames fill the `m_frame_count` slots, then begin returns `unreported`.
+- **Close or release the frame's lists before you report it completed, discarded or idle.** After a failed `Close`, only release the list: closing it again is an error, and it cannot be reset.
+- **Wait for your fence before `shutdown_hosted`**, otherwise it returns `busy` and releases nothing.
+- **After a device loss, release the last reference to the command queue before you shut FlashGUI down** (`shutdown_hosted`, `context.shutdown()` or the destructor). Swapchains created on that queue hold a reference too. Close or release the unreported lists first.
+- **To recover from a device loss**, shut every context on that device down that way before you create the new device. If a context was destroyed, or `context.shutdown()` called, with work still in flight, what it left behind holds the lost device and creating a new one can fail. Close or release its lists, release the command queue, then call `initialize_hosted` once with the lost device and an empty context: it returns `device_lost` and frees what was left. Then release the lost device and create the new one. (This needs a loss reason that FlashGUI counts as confirmed, see [device loss](docs/hosted_rendering_design.md#103-device-loss).)
+- **Inside a native render pass** set `frame.m_pass = fgui::hosted_pass::native` and call `record_uploads_hosted(ui, list)` after drawing and before `BeginRenderPass`. If you forget, `end_frame_hosted` still returns `ok`; only its `m_missing_draws` shows that new text and images were not drawn.
+- **Set your state again after `end_frame_hosted`:** pipeline, graphics root signature and root arguments, both descriptor heaps (and compute descriptor tables), viewports, scissor rectangles, topology, index buffer, vertex buffers 0 and 1, and, outside a native pass, render targets. Disable predication, variable rate shading, programmable sample positions and view instancing masks before it (predication also before `record_uploads_hosted`); they would affect the UI.
+- Run a frame's lists again only if `m_uploads` from `end_frame_hosted` is 0. If one frame uses several lists, execute all of them in recording order, or none.
+- All frames of a context go to one DIRECT queue. The device needs shader model 6.0.
+- `context.shutdown()` and the destructor do not check: work that cannot be proven finished stays allocated, with a reference to your device. Hosted and standalone D3D12 contexts share a limit of eight per linked copy of FlashGUI (`limit_reached`).
+- With frame statistics on, `m_presented` is always false in hosted mode, and `m_gpu_missing` grows with every recorded frame, on both APIs: there is no GPU timing.
+
+Linking: one static library holds both backends, so **a host that uses only D3D11 still links `d3d12`, `dxgi`, `dwrite`, `d3dcompiler` and `dxguid`**. In your own Visual Studio project add those five; `d3d11`, `dcomp` and `advapi32` come with the MSBuild library. The CMake target brings all of them.
+
+The full contract is in [hosted.h](flashgui/include/flashgui/hosted.h) and the [hosted rendering design](docs/hosted_rendering_design.md#4-public-api).
+
+Standalone D3D12 lifetime
+- This applies when FlashGUI creates the window and uses D3D12, details in [public API](docs/public_api.md#standalone-dx12-lifetime).
+- At most eight such contexts exist per linked copy, including ones whose GPU work is still retained; the next `initialize` returns `false`.
+- `WM_CLOSE` hides the window at once after something was drawn; it is destroyed when the context shuts down and the GPU is done.
+- If FlashGUI cannot prove that the GPU finished, the context stops: frames are skipped and new images and fonts fail until you shut down and initialize again.
+- Shut down on the thread that initialized. A DLL containing FlashGUI can stay loaded after `FreeLibrary`; do not initialize or shut down in `DllMain`.
+
+Known limit: GPU removal
+- If the GPU is removed while work is queued, releasing FlashGUI's memory can crash the process. This was reproduced on WARP, also with standalone D3D12; whether hardware does it is unknown, and the retention policy is not decided yet. Hosted hosts avoid it in most cases by releasing their command queue first; standalone mode owns its queue and has no such workaround.
+
 Draw API (`c_renderer`)
-- Colours are straight alpha `XMFLOAT4`, positions and sizes are integer pixels.
-- No `draw_*`, `measure_text` or `get_font` call throws, a bad argument or failed font draws nothing / returns 0.
+- Colours are straight alpha `XMFLOAT4`, positions and sizes are integer pixels. The `*_desc` calls (`<flashgui/drawing.h>`) take float logical units with a DPI scale, see [descriptors and DPI](docs/public_api.md#descriptors-and-dpi-p04-implemented).
+- Invalid arguments and failed fonts do not throw: the call draws nothing or returns an empty result. Running out of memory can: `draw_*`, `push_clip_rect*`, `get_font` and measuring text by family or descriptor may throw `std::bad_alloc`. If that happens between `begin_frame` and `end_frame`, call `abandon_frame`.
 - `draw_quad`, `draw_quad_outline`, `draw_line`, `draw_circle`, `draw_circle_outline` (ellipse inscribed in pos..pos+size), `draw_triangle`, `draw_image`. A negative size on the quads, circles and their outlines spans `pos + size .. pos`.
 - `draw_text(text, pos, family, px_size, clr, weight, style)` or `draw_text(text, pos, font_handle, clr)`. Text is UTF-8, `pos` is the top-left of the first line's box (the baseline sits the font's ascent below it), `\n` starts a line, `\t` goes to the next stop of four spaces. Codepoints outside U+0020..U+00FF or missing from the font draw as `?`.
 - `measure_text(text, font)` / `measure_text(text, family, px_size, ...)` returns the size of the box `draw_text` fills from `pos`.
 - `push_clip_rect` / `pop_clip_rect`, nested clips intersect with their parent.
-- Images: `load_image(rgba, w, h)`, `load_image(path)`, `load_image_from_memory(data, size)` return an `image_handle` (0 = failure, `load_image(path)` / `load_image_from_memory` log why), `unload_image` frees it.
-- Fonts: `get_font(family, size_px, weight, style)` returns a `font_handle` (0 = failure), `unload_font` frees the atlas, `get_font_families()` lists the installed families.
+- Images: `load_image(rgba, w, h)`, `load_image(path)`, `load_image_from_memory(data, size)` return an `image_handle` (empty = failure, `load_image(path)` / `load_image_from_memory` log why), `unload_image` frees it.
+- Fonts: `get_font(family, size_px, weight, style)` returns a `font_handle` (empty = failure), `unload_font` frees the atlas, `get_font_families()` lists the installed families.
 - `unload_image` / `unload_font` called during a frame take effect after that frame, what was drawn with them still shows.
-- `get_fps()`.
+- `get_fps()`, and opt-in [frame statistics](docs/public_api.md#frame-statistics-flashguiframe_statsh-experimental) (experimental).
 
 Font system
 - Fonts are obtained via DirectWrite (`IDWriteFactory2` + the system font collection), which enumerates all fonts installed on the system.
@@ -144,23 +280,25 @@ Important implementation notes & troubleshooting
   - The pixel shader reconstructs UV like: `uv = lerp(inst_uv.xy, inst_uv.zw, quad_pos)`.
   - Glyphs are sampled with a point sampler (s0) at whole-pixel positions, images with a linear one (s1), so packed glyphs do not bleed.
   - If text does not show, check the console for a failed atlas upload and confirm the family name with `get_font_families()`.
-- D3D12 descriptor heaps & frame resources:
+- D3D12 descriptor heaps & frame resources (standalone, your HWND and your swapchain):
   - One shader-visible SRV heap with a slot per texture handle; slot 0 is a 1x1 white texture bound for untextured draws, slot 1 a transparent one bound for a texture destroyed while still referenced.
   - One frame resource per back buffer, each with its own fence and a growing instance upload heap; only the frame resource about to be reused is waited on.
 
 Debugging tips
 - Enable console output (demo apps already do) and read errors printed to stderr/stdout.
-- Debug builds enable the D3D12 debug layer on devices created by flashgui, not on external devices.
+- flashgui never enables the D3D12 debug layer. To use it, call `ID3D12Debug::EnableDebugLayer` before creating any D3D12 device in the process, as the demos do in `_DEBUG` builds (see [public API](docs/public_api.md#debug-layer)).
 - For device removed / presentation failures, the library logs the HRESULT and `GetDeviceRemovedReason()`.
 
 Project layout (high level)
-- `flashgui/` renderer, window, fonts, D3D11 (`dx11_backend.*`) and D3D12 backend (`dx12_*`: backend, frame resources, pso / root signature builders, shader loader)
+- `flashgui/` renderer, window, fonts, D3D11 (`dx11_backend.*`) and D3D12 backend (`dx12_*`: backend, pipeline, frame resources, pso / root signature builders, shader loader), and hosted rendering (`hosted*`, `dx11_hosted_backend.*`, `dx12_hosted_*`)
 - `flashgui/include/` public headers (`flashgui.h`, `flashgui_dx11.h`, `flashgui_dx12.h`, `flashgui/*.h`)
 - `flashgui/shaders/` HLSL sources, precompiled bytecode and the generated byte arrays
 - `exe_demo/` standalone demo app
 - `hosted_demo/` rendering into a window the demo owns, through your HWND or your own swapchain
 - `dll_demo/` injector-style demo (DLL main + entry thread, swapchain/vtable discovery, MinHook sources)
 - `injector_demo/` injects `dll_demo.dll`
+- `tests/`, `benchmarks/` test runners and workloads
+- `docs/` [documentation index](docs/README.md)
 - `cmake/`, `CMakeLists.txt` CMake build and package config, `ports/flashgui` vcpkg port
 - `vcpkg.json` dependency manifest for vcpkg
 

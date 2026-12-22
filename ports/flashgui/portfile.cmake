@@ -13,6 +13,7 @@ vcpkg_cmake_configure(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS
         -DFLASHGUI_BUILD_EXAMPLES=OFF
+        -DFLASHGUI_INSTALL_FLAT_ARCHIVES=ON
 )
 
 vcpkg_cmake_install()

@@ -1,15 +1,31 @@
 #pragma once
 #include <Windows.h>
 #include <atomic>
+#include <cstdint>
 #include "vec2.h"
 
 namespace fgui {
+	class c_input;
+	class c_dx12_backend;
+	struct s_custody_entry;
+	struct s_window_record;
+
+	namespace hk {
+		LRESULT CALLBACK window_procedure(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+	}
+
 	class c_window {
 	public:
 		c_window(bool create_window = true,
 			DWORD pid = GetCurrentProcessId(),
 			HINSTANCE module_handle = GetModuleHandleA(nullptr),
 			HWND in_hwnd = nullptr);
+
+		/*
+		* @param target - borrowed for the lifetime of this window; the shorter overload uses fgui::input.
+		* @brief Creates a standalone window with its own input destination, or borrows a host HWND without subclassing it.
+		*/
+		c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND in_hwnd, c_input& target);
 		~c_window();
 
 		c_window(const c_window&) = delete;
@@ -34,13 +50,30 @@ namespace fgui {
 			height = new_height;
 		}
 
-		// standalone: whether the window's mouse/keyboard messages reach fgui::input, on by default. off for a source of your own
+		// standalone: whether the window's mouse/keyboard messages reach its input target, on by default. off for a source of your own
 		void set_window_input(bool enabled) { m_window_input = enabled; }
 
 		// the standalone window's procedure, hk::window_procedure forwards to it. nonzero = the message is consumed
 		LRESULT window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 	private:
 		friend class c_renderer;
+		friend class c_dx12_backend;
+		friend struct s_context_binding;
+		friend struct s_window_record;
+		friend LRESULT CALLBACK hk::window_procedure(HWND, UINT, WPARAM, LPARAM);
+
+		// custody accounts for the window and what the gpu may still present to it, nullptr outside the standalone dx12 mode
+		c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND in_hwnd, c_input& target, s_custody_entry* custody);
+
+		void activate(bool legacy) noexcept;
+		void detach() noexcept;
+
+		c_input& m_input;
+		c_window* m_next_binding = nullptr;
+		DWORD m_pump_thread = 0;
+		bool m_legacy = false;
+		bool m_closing = false;
+		uint8_t m_custody_slot = 0; // in padding, so the size stays what consumers were built with. 0 = no custody
 		DWORD m_pid = 0;
 		HINSTANCE m_hinstance = nullptr;
 		bool m_needs_resize = false;

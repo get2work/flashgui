@@ -1,0 +1,451 @@
+RegisterClassEx
+CreateWindowEx window#1
+ShowWindow 5
+CreateDXGIFactory2
+EnumAdapterByGpuPreference shown=WARP
+D3D12CreateDevice device#1
+CreateCommandQueue queue#1
+CreateSwapChainForHwnd chain#1 queue#1 window#1 800x600 count=2
+CreateCommandAllocator allocator#1
+CreateCommandList list#1 allocator#1
+Close list#1
+CreateFence fence#1
+CreateEvent event#1
+CreateDescriptorHeap heap#1 type=0 count=256
+CreateDescriptorHeap heap#2 type=2 count=2
+CreateCommandAllocator allocator#2
+CreateCommandList list#2 allocator#2
+Close list#2
+CreateFence fence#2
+CreateCommittedResource upload#1 1048576x1
+Map upload#1
+CreateEvent event#2
+CreateCommandAllocator allocator#3
+CreateCommandList list#3 allocator#3
+Close list#3
+CreateFence fence#3
+CreateCommittedResource upload#2 1048576x1
+Map upload#2
+CreateEvent event#3
+CreateRootSignature root#1
+CreateGraphicsPipelineState pso#1
+GetBuffer 0 backbuffer#1
+GetBuffer 1 backbuffer#2
+CreateCommittedResource buffer#1 32x1
+CreateCommittedResource upload#3 32x1
+Map upload#3
+Unmap upload#3
+Reset allocator#1
+Reset list#1 allocator#1
+CopyBufferRegion buffer#1 upload#3
+ResourceBarrier buffer#1 0x400-0x1
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=1
+GetCompletedValue fence#1 = 1
+Release upload#3
+CreateCommittedResource buffer#2 12x1
+CreateCommittedResource upload#4 12x1
+Map upload#4
+Unmap upload#4
+Reset allocator#1
+Reset list#1 allocator#1
+CopyBufferRegion buffer#2 upload#4
+ResourceBarrier buffer#2 0x400-0x1
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=2
+GetCompletedValue fence#1 = 2
+Release upload#4
+CreateCommittedResource texture#1 1x1
+CreateCommittedResource upload#5 4x1
+Reset allocator#1
+Reset list#1 allocator#1
+Map upload#5
+Unmap upload#5
+CopyTextureRegion texture#1 upload#5
+ResourceBarrier texture#1 0x400-0x80
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=3
+GetCompletedValue fence#1 = 3
+CreateShaderResourceView heap#1:0 texture#1
+Release upload#5
+CreateCommittedResource texture#2 1x1
+CreateCommittedResource upload#6 4x1
+Reset allocator#1
+Reset list#1 allocator#1
+Map upload#6
+Unmap upload#6
+CopyTextureRegion texture#2 upload#6
+ResourceBarrier texture#2 0x400-0x80
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=4
+GetCompletedValue fence#1 = 4
+CreateShaderResourceView heap#1:1 texture#2
+Release upload#6
+CreateCommittedResource texture#3 1x1
+CreateCommittedResource upload#7 4x1
+Reset allocator#1
+Reset list#1 allocator#1
+Map upload#7
+Unmap upload#7
+CopyTextureRegion texture#3 upload#7
+ResourceBarrier texture#3 0x400-0x80
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=5
+GetCompletedValue fence#1 = 5
+CreateShaderResourceView heap#1:2 texture#3
+Release upload#7
+GetCompletedValue fence#2 = 0
+Reset allocator#2
+Reset list#2 allocator#2
+ResourceBarrier backbuffer#1 0x0-0x4
+SetGraphicsRootDescriptorTable heap#1:2
+DrawIndexedInstanced list#2 instances=2 first=0
+ResourceBarrier backbuffer#1 0x4-0x0
+Close list#2
+ExecuteCommandLists queue#1 list#2
+Signal queue#1 fence#2 value=1
+test: pixels exact queue#1 800x600
+Present chain#1 interval=1 flags=0x0 = 0x087a0001
+GetCompletedValue fence#3 = 0
+Reset allocator#3
+Reset list#3 allocator#3
+ResourceBarrier backbuffer#2 0x0-0x4
+SetGraphicsRootDescriptorTable heap#1:2
+DrawIndexedInstanced list#3 instances=2 first=0
+ResourceBarrier backbuffer#2 0x4-0x0
+Close list#3
+ExecuteCommandLists queue#1 list#3
+Signal queue#1 fence#3 value=1
+test: pixels exact queue#1 800x600
+Present chain#1 interval=1 flags=0x0 = 0x087a0001
+GetCompletedValue fence#2 = 1
+Reset allocator#2
+Reset list#2 allocator#2
+ResourceBarrier backbuffer#1 0x0-0x4
+SetGraphicsRootDescriptorTable heap#1:2
+DrawIndexedInstanced list#2 instances=2 first=0
+ResourceBarrier backbuffer#1 0x4-0x0
+Close list#2
+ExecuteCommandLists queue#1 list#2
+Signal queue#1 fence#2 value=2
+test: pixels exact queue#1 800x600
+Present chain#1 interval=1 flags=0x0 = 0x087a0001
+Signal queue#1 fence#1 value=6
+GetCompletedValue fence#1 = 6
+Release backbuffer#1
+Release backbuffer#2
+ResizeBuffers chain#1 640x480 count=2
+GetBuffer 0 backbuffer#3
+GetBuffer 1 backbuffer#4
+GetCompletedValue fence#2 = 2
+Reset allocator#2
+Reset list#2 allocator#2
+ResourceBarrier backbuffer#3 0x0-0x4
+SetGraphicsRootDescriptorTable heap#1:2
+DrawIndexedInstanced list#2 instances=2 first=0
+ResourceBarrier backbuffer#3 0x4-0x0
+Close list#2
+ExecuteCommandLists queue#1 list#2
+Signal queue#1 fence#2 value=3
+test: pixels exact queue#1 640x480
+Present chain#1 interval=1 flags=0x0 = 0x087a0001
+Signal queue#1 fence#1 value=7
+GetCompletedValue fence#1 = 7
+Release texture#3
+CreateCommittedResource texture#4 1x1
+CreateCommittedResource upload#8 4x1
+Reset allocator#1
+Reset list#1 allocator#1
+Map upload#8
+Unmap upload#8
+CopyTextureRegion texture#4 upload#8
+ResourceBarrier texture#4 0x400-0x80
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=8
+GetCompletedValue fence#1 = 8
+CreateShaderResourceView heap#1:2 texture#4
+Release upload#8
+GetCompletedValue fence#3 = 1
+Reset allocator#3
+Reset list#3 allocator#3
+ResourceBarrier backbuffer#4 0x0-0x4
+SetGraphicsRootDescriptorTable heap#1:2
+DrawIndexedInstanced list#3 instances=2 first=0
+ResourceBarrier backbuffer#4 0x4-0x0
+Close list#3
+ExecuteCommandLists queue#1 list#3
+Signal queue#1 fence#3 value=2
+test: pixels exact queue#1 640x480
+Present chain#1 interval=1 flags=0x0 = 0x087a0001
+Signal queue#1 fence#1 value=9
+GetCompletedValue fence#1 = 9
+PostQuitMessage
+DestroyWindow window#1 = 1
+Signal queue#1 fence#1 value=10
+GetCompletedValue fence#1 = 10
+Release texture#1
+Release texture#2
+Release texture#4
+Release backbuffer#3
+Release backbuffer#4
+Release upload#1
+Release allocator#2
+Release list#2
+Release fence#2
+CloseHandle event#2
+Release upload#2
+Release allocator#3
+Release list#3
+Release fence#3
+CloseHandle event#3
+CloseHandle event#1
+Release dwrite#1
+Release buffer#2
+Release buffer#1
+Release fence#1
+Release list#1
+Release allocator#1
+Release heap#1
+Release heap#2
+Release pso#1
+Release root#1
+Release chain#1
+Release queue#1
+Release device#1
+Release adapter#1
+Release factory#1
+UnregisterClass
+STATE case=healthy at=first kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=1 presents=5 pixels=5 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0
+RegisterClassEx
+CreateWindowEx window#2
+ShowWindow 5
+CreateDXGIFactory2
+EnumAdapterByGpuPreference shown=WARP
+D3D12CreateDevice device#2
+CreateCommandQueue queue#2
+CreateSwapChainForHwnd chain#2 queue#2 window#2 800x600 count=2
+CreateCommandAllocator allocator#4
+CreateCommandList list#4 allocator#4
+Close list#4
+CreateFence fence#4
+CreateEvent event#4
+CreateDescriptorHeap heap#3 type=0 count=256
+CreateDescriptorHeap heap#4 type=2 count=2
+CreateCommandAllocator allocator#5
+CreateCommandList list#5 allocator#5
+Close list#5
+CreateFence fence#5
+CreateCommittedResource upload#9 1048576x1
+Map upload#9
+CreateEvent event#5
+CreateCommandAllocator allocator#6
+CreateCommandList list#6 allocator#6
+Close list#6
+CreateFence fence#6
+CreateCommittedResource upload#10 1048576x1
+Map upload#10
+CreateEvent event#6
+CreateRootSignature root#2
+CreateGraphicsPipelineState pso#2
+GetBuffer 0 backbuffer#5
+GetBuffer 1 backbuffer#6
+CreateCommittedResource buffer#3 32x1
+CreateCommittedResource upload#11 32x1
+Map upload#11
+Unmap upload#11
+Reset allocator#4
+Reset list#4 allocator#4
+CopyBufferRegion buffer#3 upload#11
+ResourceBarrier buffer#3 0x400-0x1
+Close list#4
+ExecuteCommandLists queue#2 list#4
+Signal queue#2 fence#4 value=1
+GetCompletedValue fence#4 = 1
+Release upload#11
+CreateCommittedResource buffer#4 12x1
+CreateCommittedResource upload#12 12x1
+Map upload#12
+Unmap upload#12
+Reset allocator#4
+Reset list#4 allocator#4
+CopyBufferRegion buffer#4 upload#12
+ResourceBarrier buffer#4 0x400-0x1
+Close list#4
+ExecuteCommandLists queue#2 list#4
+Signal queue#2 fence#4 value=2
+GetCompletedValue fence#4 = 2
+Release upload#12
+CreateCommittedResource texture#5 1x1
+CreateCommittedResource upload#13 4x1
+Reset allocator#4
+Reset list#4 allocator#4
+Map upload#13
+Unmap upload#13
+CopyTextureRegion texture#5 upload#13
+ResourceBarrier texture#5 0x400-0x80
+Close list#4
+ExecuteCommandLists queue#2 list#4
+Signal queue#2 fence#4 value=3
+GetCompletedValue fence#4 = 3
+CreateShaderResourceView heap#3:0 texture#5
+Release upload#13
+CreateCommittedResource texture#6 1x1
+CreateCommittedResource upload#14 4x1
+Reset allocator#4
+Reset list#4 allocator#4
+Map upload#14
+Unmap upload#14
+CopyTextureRegion texture#6 upload#14
+ResourceBarrier texture#6 0x400-0x80
+Close list#4
+ExecuteCommandLists queue#2 list#4
+Signal queue#2 fence#4 value=4
+GetCompletedValue fence#4 = 4
+CreateShaderResourceView heap#3:1 texture#6
+Release upload#14
+CreateCommittedResource texture#7 1x1
+CreateCommittedResource upload#15 4x1
+Reset allocator#4
+Reset list#4 allocator#4
+Map upload#15
+Unmap upload#15
+CopyTextureRegion texture#7 upload#15
+ResourceBarrier texture#7 0x400-0x80
+Close list#4
+ExecuteCommandLists queue#2 list#4
+Signal queue#2 fence#4 value=5
+GetCompletedValue fence#4 = 5
+CreateShaderResourceView heap#3:2 texture#7
+Release upload#15
+GetCompletedValue fence#5 = 0
+Reset allocator#5
+Reset list#5 allocator#5
+ResourceBarrier backbuffer#5 0x0-0x4
+SetGraphicsRootDescriptorTable heap#3:2
+DrawIndexedInstanced list#5 instances=2 first=0
+ResourceBarrier backbuffer#5 0x4-0x0
+Close list#5
+ExecuteCommandLists queue#2 list#5
+Signal queue#2 fence#5 value=1
+test: pixels exact queue#2 800x600
+Present chain#2 interval=1 flags=0x0 = 0x087a0001
+GetCompletedValue fence#6 = 0
+Reset allocator#6
+Reset list#6 allocator#6
+ResourceBarrier backbuffer#6 0x0-0x4
+SetGraphicsRootDescriptorTable heap#3:2
+DrawIndexedInstanced list#6 instances=2 first=0
+ResourceBarrier backbuffer#6 0x4-0x0
+Close list#6
+ExecuteCommandLists queue#2 list#6
+Signal queue#2 fence#6 value=1
+test: pixels exact queue#2 800x600
+Present chain#2 interval=1 flags=0x0 = 0x087a0001
+GetCompletedValue fence#5 = 1
+Reset allocator#5
+Reset list#5 allocator#5
+ResourceBarrier backbuffer#5 0x0-0x4
+SetGraphicsRootDescriptorTable heap#3:2
+DrawIndexedInstanced list#5 instances=2 first=0
+ResourceBarrier backbuffer#5 0x4-0x0
+Close list#5
+ExecuteCommandLists queue#2 list#5
+Signal queue#2 fence#5 value=2
+test: pixels exact queue#2 800x600
+Present chain#2 interval=1 flags=0x0 = 0x087a0001
+Signal queue#2 fence#4 value=6
+GetCompletedValue fence#4 = 6
+Release backbuffer#5
+Release backbuffer#6
+ResizeBuffers chain#2 640x480 count=2
+GetBuffer 0 backbuffer#7
+GetBuffer 1 backbuffer#8
+GetCompletedValue fence#5 = 2
+Reset allocator#5
+Reset list#5 allocator#5
+ResourceBarrier backbuffer#7 0x0-0x4
+SetGraphicsRootDescriptorTable heap#3:2
+DrawIndexedInstanced list#5 instances=2 first=0
+ResourceBarrier backbuffer#7 0x4-0x0
+Close list#5
+ExecuteCommandLists queue#2 list#5
+Signal queue#2 fence#5 value=3
+test: pixels exact queue#2 640x480
+Present chain#2 interval=1 flags=0x0 = 0x087a0001
+Signal queue#2 fence#4 value=7
+GetCompletedValue fence#4 = 7
+Release texture#7
+CreateCommittedResource texture#8 1x1
+CreateCommittedResource upload#16 4x1
+Reset allocator#4
+Reset list#4 allocator#4
+Map upload#16
+Unmap upload#16
+CopyTextureRegion texture#8 upload#16
+ResourceBarrier texture#8 0x400-0x80
+Close list#4
+ExecuteCommandLists queue#2 list#4
+Signal queue#2 fence#4 value=8
+GetCompletedValue fence#4 = 8
+CreateShaderResourceView heap#3:2 texture#8
+Release upload#16
+GetCompletedValue fence#6 = 1
+Reset allocator#6
+Reset list#6 allocator#6
+ResourceBarrier backbuffer#8 0x0-0x4
+SetGraphicsRootDescriptorTable heap#3:2
+DrawIndexedInstanced list#6 instances=2 first=0
+ResourceBarrier backbuffer#8 0x4-0x0
+Close list#6
+ExecuteCommandLists queue#2 list#6
+Signal queue#2 fence#6 value=2
+test: pixels exact queue#2 640x480
+Present chain#2 interval=1 flags=0x0 = 0x087a0001
+Signal queue#2 fence#4 value=9
+GetCompletedValue fence#4 = 9
+DestroyWindow window#2 = 1
+Signal queue#2 fence#4 value=10
+GetCompletedValue fence#4 = 10
+Release texture#5
+Release texture#6
+Release texture#8
+Release backbuffer#7
+Release backbuffer#8
+Release upload#9
+Release allocator#5
+Release list#5
+Release fence#5
+CloseHandle event#5
+Release upload#10
+Release allocator#6
+Release list#6
+Release fence#6
+CloseHandle event#6
+CloseHandle event#4
+Release dwrite#2
+Release buffer#4
+Release buffer#3
+Release fence#4
+Release list#4
+Release allocator#4
+Release heap#3
+Release heap#4
+Release pso#2
+Release root#2
+Release chain#2
+Release queue#2
+Release device#2
+Release adapter#2
+Release factory#2
+UnregisterClass
+STATE case=healthy at=second kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=1 presents=10 pixels=10 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0
+STATE case=healthy at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=1 presents=10 pixels=10 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0
+DRAINED queue#1 marker=37 device=S_OK
+DRAINED queue#2 marker=37 device=S_OK
+VERDICT case=healthy result=verified debug=clean

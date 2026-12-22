@@ -190,6 +190,12 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 
+#ifdef _DEBUG
+	ComPtr<ID3D12Debug> debug;
+	if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
+		debug->EnableDebugLayer();
+#endif
+
 	const int result = way == "b" ? run_way_b(hwnd) : run_way_a(hwnd);
 
 	if (IsWindow(hwnd))

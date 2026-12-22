@@ -7,10 +7,11 @@
 #include <wrl/client.h>
 
 #include "backend.h"
+#include "dx11_pipeline.h"
 
 namespace fgui {
 
-	class c_dx11_backend : public c_backend {
+	class c_dx11_backend : public c_backend, private c_dx11_pipeline {
 	public:
 		c_dx11_backend() = default;
 		c_dx11_backend(const c_dx11_backend&) = delete;
@@ -44,9 +45,6 @@ namespace fgui {
 		void set_vsync(bool enabled) override { m_sync_interval = enabled ? 1 : 0; }
 
 	private:
-		template <typename t>
-		using ComPtr = Microsoft::WRL::ComPtr<t>;
-
 		struct s_target_size {
 			UINT width = 0;
 			UINT height = 0;
@@ -55,17 +53,30 @@ namespace fgui {
 			bool operator==(const s_target_size& other) const { return width == other.width && height == other.height; }
 		};
 
+		struct s_gpu_sample {
+			ComPtr<ID3D11Query> m_disjoint;
+			ComPtr<ID3D11Query> m_start;
+			ComPtr<ID3D11Query> m_end;
+			uint64_t m_frame_id = 0;
+		};
+
+		struct s_gpu_timing {
+			std::array<s_gpu_sample, 8> m_samples;
+			size_t m_first = 0;
+			size_t m_pending = 0;
+			bool m_failed = false;
+		};
+
 		void create_owned_swapchain(UINT buffer_count, bool per_pixel_alpha);
-		void create_pipeline();
 		HRESULT make_target(ComPtr<ID3D11RenderTargetView>& target, s_target_size& size) const;
-		HRESULT upload_texture(texture_handle slot, UINT width, UINT height, const uint8_t* rgba_pixels);
-		HRESULT upload_buffer(ID3D11Buffer* buffer, const void* data, size_t bytes);
 		bool prepare_instances(size_t bytes);
 		s_target_size get_client_size() const;
 		bool resize_owned(s_target_size size);
 		void set_target_size(s_target_size size);
 		bool frame_failed(HRESULT hr, const char* what);
 		bool flush_queue();
+		void poll_gpu_sample(s_frame_stats& stats);
+		s_gpu_sample* begin_gpu_sample(s_frame_stats& stats);
 
 		HWND m_hwnd = nullptr;
 		ComPtr<IDXGISwapChain1> m_owned_swapchain;
@@ -85,28 +96,10 @@ namespace fgui {
 		bool m_device_lost = false;
 		bool m_submitted = false;
 
-		ComPtr<ID3D11Device> m_device;
 		ComPtr<ID3D11DeviceContext> m_immediate;
 		ComPtr<ID3D11DeviceContext> m_deferred;
 		ComPtr<ID3D11Query> m_completion_query;
-		ComPtr<ID3D11VertexShader> m_vertex_shader;
-		ComPtr<ID3D11PixelShader> m_pixel_shader;
-		ComPtr<ID3D11InputLayout> m_input_layout;
-		ComPtr<ID3D11BlendState> m_blend;
-		ComPtr<ID3D11RasterizerState> m_rasterizer;
-		ComPtr<ID3D11DepthStencilState> m_depth_stencil;
-		ComPtr<ID3D11SamplerState> m_point_sampler;
-		ComPtr<ID3D11SamplerState> m_linear_sampler;
-		ComPtr<ID3D11Buffer> m_quad_vertices;
-		ComPtr<ID3D11Buffer> m_quad_indices;
-		ComPtr<ID3D11Buffer> m_projection;
-		ComPtr<ID3D11Buffer> m_instances;
-		UINT m_instance_bytes = 0;
-
-		static constexpr texture_handle white_texture = 0;
-		static constexpr texture_handle transparent_texture = 1;
-		static constexpr texture_handle first_texture_slot = 2;
-		std::array<ComPtr<ID3D11ShaderResourceView>, first_texture_slot + texture_capacity> m_textures;
+		s_gpu_timing m_gpu_timing;
 		uint32_t m_freed_textures = 0;
 	};
 }

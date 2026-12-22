@@ -1,5 +1,10 @@
 #include "pch.h"
 #include <flashgui_dx11.h>
+#ifdef _DEBUG
+#include <d3d12.h>
+#include <wrl/client.h>
+#endif
+#include <sstream>
 #include <string_view>
 #include "images/logo.h"
 
@@ -66,17 +71,80 @@ static void poll_input(HWND hwnd) {
 		fgui::input.set_mouse_position(fgui::vec2i(static_cast<int>(cursor.x), static_cast<int>(cursor.y)));
 }
 
+static bool parse_options(const char* cmd_line, std::string& backend, bool& stats_mode) {
+	std::istringstream args(cmd_line);
+	std::string arg;
+	while (args >> arg) {
+		if (arg == "--stats" && !stats_mode)
+			stats_mode = true;
+		else if ((arg == "--dx11" || arg == "--dx12") && backend.empty())
+			backend = arg;
+		else
+			return false;
+	}
+	return !stats_mode || !backend.empty();
+}
+
+static bool fix_card_size(HWND hwnd) {
+	// resizing changes the scissors and can eliminate the clipped runs
+	WINDOWINFO info{};
+	info.cbSize = sizeof(info);
+	if (!GetWindowInfo(hwnd, &info))
+		return false;
+
+	info.dwStyle &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+	RECT rect = { 0, 0, 800, 600 };
+	return AdjustWindowRectEx(&rect, info.dwStyle, FALSE, info.dwExStyle) &&
+		SetWindowLongPtrW(hwnd, GWL_STYLE, info.dwStyle) &&
+		SetWindowPos(hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
+			SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+static void report_stats(bool dx11, const fgui::s_frame_stats& stats) {
+	std::cout << "[stats] " << (dx11 ? "DX11" : "DX12") << " renderer_frame=" << stats.m_frame_id
+		<< " recorded_instances=" << stats.m_instances << " indexed_draws=" << stats.m_draw_calls
+		<< " issued_instances=" << stats.m_drawn_instances << " instance_upload_bytes=" << stats.m_upload_bytes
+		<< " texture_binds=" << stats.m_texture_binds << " scissor_sets=" << stats.m_scissor_sets
+		<< " pipeline_binds=" << stats.m_pipeline_binds << " dropped_instances=" << stats.m_dropped_instances << '\n';
+
+	const std::wstring title = std::wstring(dx11 ? L"FlashGUI DX11" : L"FlashGUI DX12") + L" frame " + std::to_wstring(stats.m_frame_id) +
+		L" rec " + std::to_wstring(stats.m_instances) + L" draws " + std::to_wstring(stats.m_draw_calls) +
+		L" issued " + std::to_wstring(stats.m_drawn_instances) + L" upload " + std::to_wstring(stats.m_upload_bytes) +
+		L" B tex " + std::to_wstring(stats.m_texture_binds) + L" scissor " + std::to_wstring(stats.m_scissor_sets) +
+		L" pipe " + std::to_wstring(stats.m_pipeline_binds) + L" drop " + std::to_wstring(stats.m_dropped_instances);
+	if (!SetWindowTextW(fgui::window->handle, title.c_str())) {
+		const DWORD error = GetLastError();
+		std::cerr << "[stats] Could not set window title: " << error << '\n';
+	}
+}
+
 int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR cmd_line, _In_ int) {
 
 	init_console();
-	const std::string_view backend = cmd_line;
-	if (!backend.empty() && backend != "--dx11" && backend != "--dx12") {
-		std::cerr << "usage: exe_demo [--dx11|--dx12]" << std::endl;
+	std::string backend;
+	bool stats_mode = false;
+	if (!parse_options(cmd_line, backend, stats_mode)) {
+		std::cerr << "usage: exe_demo [(--dx11|--dx12) [--stats]]" << std::endl;
 		return 1;
 	}
 
-	if (!(backend == "--dx11" ? fgui::initialize_dx11() : fgui::initialize()))
+	const bool dx11 = backend == "--dx11";
+#ifdef _DEBUG
+	if (!dx11) {
+		Microsoft::WRL::ComPtr<ID3D12Debug> debug;
+		if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
+			debug->EnableDebugLayer();
+	}
+#endif
+
+	if (!(dx11 ? fgui::initialize_dx11() : fgui::initialize()))
 		return 1;
+
+	if (stats_mode && !fix_card_size(fgui::window->handle)) {
+		const DWORD error = GetLastError();
+		std::cerr << "[stats] Could not fix test card size: " << error << '\n';
+		return 1;
+	}
 
 	// enumerate fonts
 
@@ -89,11 +157,11 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 
 	// initialize fonts
 	auto verdanab20 = fgui::render->get_font(L"Verdana", 20, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL);
-	printf("VerdanaBold20 font handle: %u\n", verdanab20);
+	printf("VerdanaBold20 font: %s\n", verdanab20 ? "loaded" : "failed to load");
 
 	auto verdana15 = fgui::render->get_font(L"Verdana", 15);
 	auto impact28 = fgui::render->get_font(L"Impact", 28, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL);
-	printf("Impact font handle: %u\n", impact28);
+	printf("Impact font: %s\n", impact28 ? "loaded" : "failed to load");
 	
 	MSG msg{}; bool running = true;
 
@@ -111,6 +179,15 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 	// F2 switches between the window's messages and a polled source
 	bool polled = false;
 
+	const fgui::s_input_state fixed_input{ { 400, 300 } };
+	int submissions_left = 0;
+	if (stats_mode) {
+		fgui::render->set_frame_stats(true);
+		submissions_left = 4;
+		std::cout << "[stats] Static 800x600 card: FPS 0000 is a placeholder, pointer 400,300 and input labels are fixed.\n"
+			"[stats] Fourth submitted frame only; binds include initial sets. Not GPU completion or a capture ID.\n";
+	}
+
 	while (running) {
 		while (PeekMessage(&msg, NULL, NULL, NULL, PM_REMOVE)) {
 			if (msg.message == WM_QUIT) { running = false; break; }
@@ -125,7 +202,7 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 
 		fgui::render->begin_frame();
 
-		const fgui::s_input_state& in = fgui::input.state();
+		const fgui::s_input_state& in = stats_mode ? fixed_input : fgui::input.state();
 		wheel_total += in.scroll_delta;
 		clicks += in.mouse_clicked[0];
 		long_presses += in.mouse_long_pressed[0];
@@ -141,7 +218,8 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 		//background
 		fgui::render->draw_quad({ 0, 0 }, fgui::window->get_size(), { 0.05f, 0.05f, 0.1f, 1.f });
 
-		fgui::render->draw_text("flashgui test card   FPS: " + std::to_string(fgui::render->get_fps()), { 10, 8 }, verdanab20, { 0.f, 1.f, 1.f, 1.f });
+		fgui::render->draw_text(stats_mode ? "flashgui test card   FPS: 0000" : "flashgui test card   FPS: " + std::to_string(fgui::render->get_fps()),
+			{ 10, 8 }, verdanab20, { 0.f, 1.f, 1.f, 1.f });
 
 		// lines in all 8 directions from each centre, 1px and 2px
 		const fgui::vec2i dirs[8] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
@@ -208,10 +286,12 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 		for (wchar_t ch : typed)
 			typed_text += ch < 0x80 ? static_cast<char>(ch) : '?';
 
-		fgui::render->draw_text(polled ? "input: polled GetAsyncKeyState -> set_keys_from_bits (F2: window messages)" : "input: window messages (F2: polled GetAsyncKeyState)",
-			{ 20, 415 }, L"Verdana", 14, white);
+		const char* input_label = stats_mode ? "input: fixed for capture (mouse and keyboard disabled)" :
+			polled ? "input: polled GetAsyncKeyState -> set_keys_from_bits (F2: window messages)" : "input: window messages (F2: polled GetAsyncKeyState)";
+		fgui::render->draw_text(input_label, { 20, 415 }, L"Verdana", 14, white);
 		fgui::render->draw_text("typed: " + typed_text, { 20, 435 }, L"Verdana", 14, white);
-		fgui::render->draw_text("Hold INSERT to draw the logo at full size", { 20, 455 }, L"Verdana", 14, white);
+		fgui::render->draw_text(stats_mode ? "FPS: fixed sample value, not a live rate" : "Hold INSERT to draw the logo at full size",
+			{ 20, 455 }, L"Verdana", 14, white);
 
 		// top right, clear of the input readout
 		if (in.key_down[VK_INSERT]) {
@@ -219,6 +299,12 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 		}
 
 		fgui::render->end_frame();
+
+		if (submissions_left) {
+			fgui::s_frame_stats stats{};
+			if (fgui::render->get_frame_stats(stats) && stats.m_submitted && --submissions_left == 0)
+				report_stats(dx11, stats);
+		}
 	}
 
 	return 0;

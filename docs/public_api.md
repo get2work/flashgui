@@ -1,0 +1,649 @@
+# FlashGUI public API
+
+**2026-12-21 · `5886689` plus the pre-existing README and integration-demo edits; updated 2026-12-22 for the merged slice 1a, DX11 hosted and required DX12 queue changes.**
+This is a source reference, not a runtime or compilation report. Signatures below
+are in `fgui` or the indicated class; `text` blocks show declarations, not code
+to redeclare. Only the [last section](#proposals-and-migration) describes future APIs.
+
+## Headers and owners
+
+Use `flashgui/include` as the include root. Target C++17 in consumers, and match
+the library's CRT and build configuration. The implementation uses a newer
+language mode. See [build](build.md) and [architecture](architecture.md).
+
+| Header | Current surface |
+| --- | --- |
+| [flashgui.h](../flashgui/include/flashgui.h) | Default DX12 standalone and host-window creation, shared lifecycle, renderer, window, input and Win32 provider. No native D3D device argument, but Windows, DirectWrite and DirectXMath types are visible. |
+| [flashgui_dx12.h](../flashgui/include/flashgui_dx12.h) | Includes the umbrella and `flashgui/hosted.h`; adds external DX12 initialization and the DX12 hosted calls `initialize_hosted`, `begin_frame_hosted`, `record_uploads_hosted` and `report_submitted`. |
+| [flashgui_dx11.h](../flashgui/include/flashgui_dx11.h) | Includes the umbrella and `flashgui/hosted.h`; adds the three DX11 entry points and the DX11 hosted calls `initialize_hosted` and `begin_frame_hosted`. |
+| [flashgui/renderer.h](../flashgui/include/flashgui/renderer.h), [flashgui/window.h](../flashgui/include/flashgui/window.h) | `c_renderer`, `c_window`. |
+| [flashgui/vec2.h](../flashgui/include/flashgui/vec2.h), [flashgui/handles.h](../flashgui/include/flashgui/handles.h), [flashgui/draw_list.h](../flashgui/include/flashgui/draw_list.h) | Vectors, numeric aliases, rectangle and exposed command data. |
+| [flashgui/drawing.h](../flashgui/include/flashgui/drawing.h) | Float `s_pointf`, `s_rectf`, `s_color`, `pixel_snap` and the `s_*_desc` records; see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented). |
+| [flashgui/input.h](../flashgui/include/flashgui/input.h), [flashgui/win32_input.h](../flashgui/include/flashgui/win32_input.h) | `c_input`, `s_input_state`, `input`, message translation and `c_win32_input`. |
+| [flashgui/frame_stats.h](../flashgui/include/flashgui/frame_stats.h) | Experimental opt-in `s_frame_stats`; see [Frame statistics](#frame-statistics-flashguiframe_statsh-experimental). |
+| [flashgui/hosted.h](../flashgui/include/flashgui/hosted.h) | Hosted rendering calls, results and tickets for DX11 and DX12; see [Hosted rendering](#hosted-rendering). |
+
+These are all 13 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, the private `frame_stats.h`) is private and not installed.
+
+`fgui::render` and `fgui::window` are owning `std::unique_ptr<c_renderer>` and
+`std::unique_ptr<c_window>`. Check initialization before dereferencing. Do not
+move them out, replace them independently or retain pointers through reset.
+`fgui::input` is a separate `c_input` object, not a pointer and not recreated by
+resetting the other two. Serialize rendering, asset access, resize and teardown;
+the ability to push input from multiple threads does not extend to drawing.
+
+## Standalone example (C++17)
+
+This program owns the single FlashGUI lifetime. It draws a background explicitly,
+uses a cached font, reads one input snapshot and exits on Escape or window close.
+Check the installed family on your system. The catch path discards a still-open
+frame, not any already submitted work.
+
+```cpp
+#include <flashgui.h>
+
+int main() {
+	if (!fgui::initialize())
+		return 1;
+
+	int result = 0;
+	try {
+		const auto font = fgui::render->get_font(L"Segoe UI", 16);
+		if (!font)
+			result = 1;
+
+		bool running = font != 0;
+		while (running) {
+			MSG msg{};
+			while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+				if (msg.message == WM_QUIT) {
+					running = false;
+					break;
+				}
+				TranslateMessage(&msg);
+				DispatchMessageW(&msg);
+			}
+			if (!running || !fgui::is_window_alive() || fgui::is_device_lost())
+				break;
+
+			fgui::render->begin_frame();
+			const auto& in = fgui::input.state();
+			running = !in.key_pressed[VK_ESCAPE];
+			fgui::render->draw_quad({ 0, 0 }, fgui::window->get_size(), { 0.08f, 0.09f, 0.1f, 1.f });
+			fgui::render->push_clip_rect({ 16, 16 }, { 240, 40 });
+			fgui::render->draw_text("Press Escape to close", { 24, 24 }, font, { 1.f, 1.f, 1.f, 1.f });
+			fgui::render->pop_clip_rect();
+			fgui::render->end_frame();
+		}
+		if (fgui::is_device_lost())
+			result = 1;
+	} catch (...) {
+		fgui::render->abandon_frame();
+		result = 1;
+	}
+
+	fgui::render->wait_for_gpu();
+	fgui::render.reset();
+	fgui::window.reset();
+	return result;
+}
+```
+
+Reset releases remaining assets. For standalone DX11, include `<flashgui_dx11.h>`
+and use `fgui::initialize_dx11()` instead. See [exe_demo](../exe_demo/winmain.cpp)
+for a larger drawing workload.
+
+## Choose one initialization mode
+
+```text
+bool initialize(UINT buffer_count = 4);
+bool initialize(HWND hwnd, UINT buffer_count = 4, bool per_pixel_alpha = false);
+bool initialize(UINT buffer_count, IDXGISwapChain3* swapchain,
+                ID3D12CommandQueue* cmd_queue, HWND in_hwnd = nullptr);
+
+bool initialize_dx11(UINT buffer_count = 4);
+bool initialize_dx11(HWND hwnd, UINT buffer_count = 4, bool per_pixel_alpha = false);
+bool initialize_dx11(UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd = nullptr);
+```
+
+- **Standalone:** FlashGUI creates the window, device and swapchain. Pump Unicode
+  messages on the window thread. Both backends present. P03-002.b contract: each
+  active frame, even an empty one, starts with a transparent black clear of the
+  owned target before any draw (both backends; standalone DX12 was
+  previously undefined, fixed by accepted P03-002.b). Draw a full background if you need an
+  opaque result.
+- **Your HWND:** pass a valid window you keep alive and pump. FlashGUI creates
+  the graphics objects, polls the client size, skips empty/minimized clients,
+  clears transparent black and presents. It does not own the window, styles or
+  input. Use `fgui::initialize(hwnd, 4, true)` for premultiplied DirectComposition
+  output, e.g. for a layered or `WS_EX_NOREDIRECTIONBITMAP` window. `false` uses a
+  plain HWND chain. The second argument is a **count**, not the alpha flag.
+  Use a valid flip-chain count (2–16; DX11 checks explicitly).
+- **Your swapchain:** the count argument is required but the actual buffers win.
+  Keep the chain, HWND and host graphics objects valid until shutdown. The chain
+  is borrowed, not kept alive by FlashGUI. Neither clear nor present is automatic;
+  the owned-only clear above never applies to a supplied chain.
+  Feed input yourself. The [hosted example](../hosted_demo/winmain.cpp) contrasts
+  a host HWND with a host-owned chain. For the latter, the frame order is
+  host pass → `render->begin_frame()` → draws → `render->end_frame()` → host
+  `Present` → `render->post_present()`.
+  - DX12: `fgui::initialize(4, chain, queue, hwnd)` takes the **DIRECT queue that
+    created this chain**. The queue is required: null returns `false`. The backend
+    retains the queue and device, but does not establish that a supplied queue is
+    the right one. Null HWND tries `GetHwnd`
+    then a process-window search; pass the actual HWND for composition. Order
+    host rendering before FlashGUI, with the buffer in `PRESENT`. FlashGUI
+    transitions to `RENDER_TARGET` and back. Manage external minimization yourself.
+  - DX11: `fgui::initialize_dx11(4, chain, hwnd)` needs no queue. Supply the
+    HWND if `OutputWindow` is absent. Use a device with feature level ≥ 11_0 and
+    deferred-context support, not `D3D11_CREATE_DEVICE_SINGLETHREADED`. Serialize
+    immediate-context use, including waits and teardown. External execution requests
+    state restoration. Empty or iconic clients skip rendering.
+
+[Initialization](../flashgui/flashgui.cpp) reports ordinary validation/setup
+failure as `false`. **True does not mean a new binding was made.** After applicable
+argument checks an active backend of the same type returns success without applying
+new parameters, checking recovery or switching modes. A different backend returns
+`false`, and so does a [stopped](#standalone-dx12-lifetime) standalone DX12 context. In particular, do not destroy the old chain on the strength of another
+successful `initialize` call. Shut down first, then reinitialize and reload assets.
+
+**Explicit contexts (P03, implemented).** Each of the six initializers above (DX12 and DX11 standalone, HWND and
+external chain) has an overload with a leading `c_context&` and otherwise identical arguments; so do
+`release_swapchain_buffers`, `recreate_swapchain_buffers`, `is_window_alive`, `is_device_lost` and `set_vsync`.
+A context owns one input, window and renderer, is neither copyable nor movable, and takes an optional
+`s_context_config`. Status and resize act on that context only. Use `get_input()` (never null), and
+`get_window()` / `get_renderer()` (null before initialization or after `shutdown()`). `shutdown()` releases the
+renderer then the window; stop input sources and check `c_win32_input::capture_input(false)` first, and keep host
+objects alive until it returns. Pending input and frame count survive it. Serialize lifecycle and rendering per
+context and use distinct targets. The library never calls `EnableDebugLayer`; see [Debug layer](#debug-layer). An explicit
+context requires a determinable HWND; failure leaves sibling contexts untouched. Legacy globals keep their
+signatures and `render.reset()` then `window.reset()`. No native fault recovery is claimed. The snippet is illustrative, not compiled here.
+
+```cpp
+fgui::c_context ctx(fgui::s_context_config{ 64 }); // 64 shared images and fonts
+if (fgui::initialize_dx11(ctx, hwnd)) {
+	auto* r = ctx.get_renderer();
+	fgui::image_handle img = r->load_image(rgba, w, h);
+	if (r->is_valid(img)) { /* nonempty is not enough */ }
+	ctx.shutdown();
+}
+```
+
+<a id="render-mode"></a>
+
+### Render mode
+
+`get_render_mode` returns a `fgui::render_mode`, the same for D3D11 and D3D12:
+
+| Value | Meaning |
+| --- | --- |
+| `none` | Not initialized: before initialization, after a failed one, and after shutdown (`shutdown()`, `shutdown_hosted` or `render.reset()`). |
+| `standalone` | FlashGUI's own window, device and swapchain. |
+| `caller_window` | Your window, FlashGUI's device and swapchain. |
+| `external` | Your swapchain; FlashGUI submits its own work. |
+| `hosted` | You own everything, FlashGUI only adds its draws ([Hosted rendering](#hosted-rendering)). |
+
+A refused or repeated `initialize` on an active context does not change the mode. Device loss and a stopped context keep it.
+
+<a id="hosted-rendering"></a>
+
+### Hosted rendering
+
+Implemented, reviewed, accepted on 2026-12-22 for local evidence, WARP only; the null-descriptor check on hardware is
+open. The [README](../README.md#hosted-rendering) has one example per API and the host's rules,
+[hosted.h](../flashgui/include/flashgui/hosted.h) the contract of each call, and
+[design section 4](hosted_rendering_design.md#4-public-api) the statuses and examples. The integration guide
+(P17 slice J) and a demo (slice H) do not exist yet. No overload takes the global `fgui::render`.
+
+<a id="standalone-dx12-lifetime"></a>
+
+### Standalone DX12: close, stop and unload
+
+**Phase 3 slice 1a, accepted on 2026-12-22.** Applies only when FlashGUI creates the window *and* uses D3D12;
+[the design](dx12_completion_design.md) has the reasons. No call was added for it. All evidence is from WARP: no hardware
+adapter, real device removal, visible window or performance was tested.
+
+- **Count.** One linked copy of FlashGUI has at most eight such contexts, including those whose GPU work is still
+  retained after shutdown. The ninth `initialize` returns `false`.
+- **Close.** Once something was submitted, `WM_CLOSE` hides the window at once instead of destroying it:
+  `window->handle` becomes null, `is_window_alive()` returns `false` and an open frame is discarded. The window is
+  destroyed when the context shuts down and its GPU work is finished, so an `HWND` you saved stays valid until then.
+  DX11 windows are still destroyed at once.
+- **Stop.** When FlashGUI can no longer prove that the GPU finished, the context stops for good. Frames are skipped, draws
+  ignored, new images and fonts return empty handles, cached fonts still measure, `wait_for_gpu` returns at once and
+  `recreate_swapchain_buffers` and `initialize` return `false`. `is_device_lost()` is true only if the device itself
+  reports removal. The cause goes to the debugger output only. Shut down and initialize again; what the GPU may still
+  use stays allocated, possibly until the process exits.
+- **Removal (known limit).** A confirmed device loss releases memory although queued work may still run. On WARP that
+  can crash the process, here and in [hosted mode](hosted_rendering_design.md#103-device-loss); whether hardware does is
+  unknown. The owner has not decided the policy ([design section 16](hosted_rendering_design.md#16-open-questions-and-limits), question 4).
+- **Threads.** Run `context.shutdown()`, or `window.reset()` with the globals, on the thread that called `initialize`.
+  Only `render.reset()` may run elsewhere. Otherwise the window stays visible until that thread initializes again.
+- **DLLs.** A DLL that contains FlashGUI stays loaded while it has such a context, even after `FreeLibrary`, and until
+  the process exits once a context has stopped because GPU work could not be proven finished or the device was lost. A
+  context that stopped only because recording a frame failed can still finish its work and does not keep the DLL. Keep
+  your own module reference until the FlashGUI call, and any code of that DLL that made it, has returned: shutdown can
+  release the last other one. Do not initialize or shut down in
+  `DllMain`, under the loader lock or in a `thread_local` destructor, and do not make a context `thread_local`. If the
+  process exits first, cleanup is left to Windows.
+
+### Debug layer
+
+The library never calls `ID3D12Debug::EnableDebugLayer`. In `_DEBUG` builds an owned DX12 device only requests
+`DXGI_CREATE_FACTORY_DEBUG`. The layer is process-wide, so an application that wants it enables it **once,
+before creating any D3D12 device** in the process; enabling it after a device exists can remove that device.
+[exe_demo](../exe_demo/winmain.cpp) (DX12 only) and [hosted_demo](../hosted_demo/winmain.cpp) do this under
+`_DEBUG`, and the test workers call `request_dx12_debug()` ([owned_process.h](../tests/owned_process.h)) before
+their first device. Hosts with external swapchains manage their own devices as before.
+
+## Frame, status and teardown
+
+| Current call | Meaning |
+| --- | --- |
+| `bool fgui::is_window_alive()` | Requires active globals and `IsWindow(window->handle)` (overload takes `const c_context&`). A minimized window may be alive, and a live window does not imply a working device. |
+| `bool fgui::is_device_lost()` | Reports latched backend loss, not a fresh diagnostic. False without a backend. Stop rendering on loss; there is no automatic reconstruction. |
+| `fgui::render_mode fgui::get_render_mode() noexcept` | How the globals were initialized (overload takes `const c_context&`); values [below](#render-mode). |
+| `void fgui::set_vsync(bool enabled)` | Owned chains: interval 1 by default, 0 when disabled. Tearing only when supported and eligible, never with composition. No backend means no change. |
+| `void c_renderer::begin_frame()` | Publishes input, starts backend recording if possible, refreshes the target and resets clips. No readiness result. A skipped frame still needs an end or abandon. |
+| `void c_renderer::end_frame()` | Normally submits in call order and presents only owned chains. Clears the CPU list, processes queued unloads and ends input. Not a GPU completion marker. |
+| `void c_renderer::abandon_frame()` | Cancels an open frame, clears the list and transients and drains queued unloads; no-op if closed. May wait for older GPU use. A new begin also drops a forgotten frame. |
+| `void c_renderer::post_present()` | External only: after your `Present`. Updates DX12 index or checks DX11 device/client status. Inspect your own HRESULT; the call cannot report host presentation failure. |
+| `void c_renderer::wait_for_gpu()` | Attempts a blocking drain, with no returned success status. Not required per frame or a substitute for host synchronization. |
+| `int c_renderer::get_fps() const` | Approximate count of frame starts per update interval, including skipped work, not measured presents or GPU time. See [performance](performance.md). |
+| `void c_renderer::set_frame_stats(bool enabled)` | **Implemented, experimental (P01-005 open).** Render thread only. Off by default; takes effect at the next `begin_frame`, never mid-frame. Pending GPU samples may arrive after re-enabling, under their original frame IDs. |
+| `bool c_renderer::get_frame_stats(s_frame_stats& out) const` | Render thread only; never waits for the GPU. Copies the latest finished profiled frame (ended or abandoned), unchanged on failure. False until one exists; a disabled begin clears the snapshot. |
+
+### Frame statistics (`flashgui/frame_stats.h`, experimental)
+
+`s_frame_stats` is a plain struct. All `m_*_ns` fields are wall-clock nanoseconds on the render thread. `m_gpu_wait_ns` and `m_present_ns` are subsets of the phases that contain them, not extra phases. A submitted frame is not a completed frame.
+
+| Field | Meaning |
+| --- | --- |
+| `m_frame_id` | Counts every begin on this renderer from 1 |
+| `m_cpu_ns` | Begin through end or abandon, including caller work |
+| `m_record_ns` | Begin returning to end or abandon |
+| `m_submit_ns` | Backend submit |
+| `m_end_ns` | Remaining end or abandon work, including deferred releases |
+| `m_gpu_wait_ns`, `m_present_ns` | Blocking waits and `Present`; `m_presented` is true only when a renderer-owned `Present` returned `S_OK` |
+| `m_instances`, `m_commands` | Recorded, after clip rejection |
+| `m_draw_calls`, `m_drawn_instances`, `m_dropped_instances` | Backend draws issued; instances drawn; instances offered to submit but not drawn |
+| `m_texture_binds`, `m_scissor_sets`, `m_pipeline_binds` | Backend state changes, counting the initial bind or set. `m_scissor_sets` includes `begin_frame`'s: the 313-instance test card gives 5 on DX12 and 4 on DX11 |
+| `m_upload_bytes` | Instance stream only; excludes textures and constants |
+| `m_buffer_growths` | Not comparable across backends: DX11 counts the first lazy allocation, DX12 preallocates 1 MiB per frame slot and counts each slot's growth |
+| `m_draw_list_capacity_bytes` | Reserved CPU instance and command storage, excluding allocator overhead |
+| `m_gpu_valid`, `m_gpu_frame_id`, `m_gpu_ns` | Delayed GPU timestamp for an **older** frame; meaningful only when `m_gpu_valid` |
+| `m_gpu_missing` | Cumulative across toggles; not a pending count |
+| `m_submitted`, `m_abandoned`, `m_skipped` | Frame outcome |
+
+Limits observed in review (`_scratch/p01-005-review/findings.md`):
+
+- **DX12 latency:** a sample is resolved when its slot is recorded again with stats on, so latency equals the buffer count. The last `buffer_count` samples before disabling or shutdown are neither reported nor counted missing.
+- **DX11:** at most one sample is consumed per frame; the pending count stays at its high-water mark.
+- **DX11 external swapchain:** no GPU sampling (nothing is issued on the host context), but every submitted frame increments `m_gpu_missing`. Read it as "unsupported in this mode", not lost samples.
+- **DX12 buffer-count shrink:** a pending sample in a dropped slot is neither resolved nor counted missing until the count grows back or shutdown. The `frame_stats_dx12` sequence ([stats tests](../tests/stats_tests.md)) checks shrink and regrow on a WARP external chain; not hardware.
+- Shutdown with unproven pending samples retains the query objects, which keeps the device alive; reported only through `OutputDebugString`.
+
+The statistics path adds no GPU wait; existing blocking sites are only wrapped in timers. Stats-on overhead has only P01 diagnostic observations ([performance](performance.md#p01-benchmark-observations-diagnosis-only)): repeated negative on-minus-off differences on DX11 show the method cannot yet resolve it, so **no overhead figure exists**.
+
+Call drawing and clip methods **only between begin and end**. Outside an open frame,
+instance pushes and clip push/pop are ignored. Unload defers raw texture release while a
+frame is open. A latched standalone resize suppresses drawing for that frame.
+A backend can also skip recording independently. If application work throws between
+begin and end, abandon before resize or reuse. The normal error paths include empty
+results, skipped commands and diagnostics, not a uniform exception or status API.
+Drawing methods are not declared `noexcept` and make no nonthrowing promise: vector
+and cache allocations, for example, can throw. Only `is_valid` and `get_resource_stats`
+are `noexcept`.
+
+**External resize:** see [Resize, loss and shutdown](resource_lifetime.md#resize-loss-and-shutdown)
+for host synchronization, reference release and recovery. End or abandon first:
+**neither release path closes the renderer's CPU frame**, even if the backend
+abandons recording. Automatic size detection does not synchronize host work.
+
+| Current call | Meaning |
+| --- | --- |
+| `void fgui::release_swapchain_buffers()` | Releases backend targets before `ResizeBuffers`, not the chain or all renderer assets. |
+| `bool fgui::recreate_swapchain_buffers()` | Use only after successful `ResizeBuffers`. Requests `resize(0, 0)` to follow the actual chain and refreshes cached window size on success. False includes no backend, device loss or zero target dimensions. Do not resume drawing on failure. |
+| `void c_renderer::release_resources()` / `void c_renderer::create_resources()` | Also delegate to the backend, but creation passes cached window dimensions and returns no readiness result. Prefer the free functions above. |
+
+**Teardown:** there is no public `fgui::shutdown()`. Check provider detachment
+before reset. Reset `render` before `window` and keep borrowed objects alive
+through both resets. The void GPU wait is not proof of completion after loss;
+see [resource lifetime](resource_lifetime.md) for failure-path risks.
+
+## Coordinates, shapes and clipping
+
+These are `c_renderer` members. `pos` and `size` are top-left and **extent** in
+target pixels, +x right, +y down. Colors are straight-alpha RGBA floats in [0, 1].
+Rotations are radians about the box center, positive clockwise on screen.
+
+```text
+void draw_quad(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float rotation = 0.f);
+void draw_quad_outline(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr,
+                       float width = 1.f, float rotation = 0.f);
+void draw_line(vec2i start, vec2i end, DirectX::XMFLOAT4 clr, float width = 1.f);
+void draw_circle(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr, float angle = 0.f);
+void draw_circle_outline(vec2i pos, vec2i size, DirectX::XMFLOAT4 clr,
+                         float angle = 0.f, float width = 1.f);
+void draw_triangle(vec2i p1, vec2i p2, vec2i p3, DirectX::XMFLOAT4 clr);
+void push_clip_rect(vec2i pos, vec2i size);
+void pop_clip_rect();
+```
+
+**Outline order differs.** For a two-pixel inside stroke rotated by 0.3 radians,
+these are the corresponding calls inside a frame:
+
+```cpp
+const DirectX::XMFLOAT4 white{ 1.f, 1.f, 1.f, 1.f };
+fgui::render->draw_quad_outline({ 12, 12 }, { 80, 40 }, white, 2.f, 0.3f);
+fgui::render->draw_circle_outline({ 108, 12 }, { 80, 40 }, white, 0.3f, 2.f);
+```
+
+- Circles are inscribed ellipses. Negative extents on boxes and ellipses span
+  `pos + size` to `pos` on that axis. Avoid collapsed bounds, nonfinite floats
+  and values that overflow integer bounds; they are not uniformly validated.
+  Lines have round caps; nonpositive line/outline widths skip. Triangles are
+  filled and accept either winding.
+- Push intersects `[x, x+w) × [y, y+h)` with the parent or target. Nonpositive
+  clip extents do **not** reverse direction. An empty result suppresses instances.
+  Balance pushes with pops; an extra pop does nothing. Clips are axis-aligned,
+  not transformed with a rotating shape. See [rendering contracts](rendering_contracts.md).
+- `vec2i` and `vec2f` expose `x`, `y`, zero defaults, two-int/two-float and
+  `DirectX::XMINT2`/`XMFLOAT2` constructors and conversions to both DirectX types.
+  `vec2i(float, float)` and construction from `XMFLOAT2` truncate. `vec2f` accepts
+  `vec2i`; conversion **back** uses `floor(v + 0.5)` (`-1.5` becomes `-1`), while
+  conversion to `XMINT2` truncates. A `vec2f` argument today does not preserve
+  fractional draw positions. Avoid mixed scalar types in braced pairs.
+  `vec2i` also has `+`/`-` with a vector or int, `+=` with either, `-=` with a
+  vector and `clamp_to_screen(win_size, size)`; oversized objects can yield a
+  negative clamped origin. The integer calls above do no DPI or client-to-target mapping.
+
+### Descriptors and DPI (P04, implemented)
+
+Float-based entry points in [drawing.h](../flashgui/include/flashgui/drawing.h) and
+`c_renderer`, added beside the legacy calls, which are unchanged. P04 stays open:
+it is verified by CPU-side tests only (below), not by rendered pixels or monitors.
+
+```text
+void draw_quad_desc(const s_fill_desc&);            void draw_circle_desc(const s_fill_desc&);
+void draw_quad_outline_desc(const s_outline_desc&); void draw_circle_outline_desc(const s_outline_desc&);
+void draw_line_desc(const s_line_desc&);            void draw_triangle_desc(const s_triangle_desc&);
+void draw_image_desc(const s_image_desc&);          void draw_text_desc(std::string_view, const s_text_desc&);
+s_pointf measure_text_desc(std::string_view, const s_text_desc&) const;
+void push_clip_rect_f(s_rectf bounds);
+bool set_dpi_scale(float scale);  void use_window_dpi();  float dpi_scale() const;
+s_pointf client_to_logical(s_pointf client) const;  s_pointf logical_mouse_position() const;
+```
+
+```cpp
+// illustrative, not compiled here; s_outline_desc has a constructor, so assign its fields
+fgui::render->set_dpi_scale(1.5f); // applies at the next begin_frame
+// inside a frame:
+const auto box = fgui::s_rectf::from_extent({ 10.25f, 8.5f }, { 120.f, 32.f });
+fgui::render->draw_quad_desc({ box, { 0.1f, 0.12f, 0.15f, 1.f }, 0.f, fgui::pixel_snap::nearest });
+fgui::s_outline_desc rim;
+rim.m_bounds = box;
+rim.m_color = { 1.f, 1.f, 1.f, 1.f };
+rim.m_snap = fgui::pixel_snap::nearest;
+fgui::render->draw_quad_outline_desc(rim);
+const fgui::s_text_desc label{ L"Segoe UI", 14.f, { 16.f, 52.f }, { 1.f, 1.f, 1.f, 1.f } };
+const auto extent = fgui::render->measure_text_desc("Label", label); // logical units
+fgui::render->draw_text_desc("Label", label);
+const bool hot = box.contains(fgui::render->logical_mouse_position());
+```
+
+- **Units and conventions.** Descriptor coordinates, sizes, widths and text sizes are logical units; the
+  frozen scale converts them to target pixels. +x right, +y down, rotation in radians, clockwise on screen
+  about the (snapped) centre. Colors are straight RGBA, each channel in [0, 1], with no transfer conversion.
+  `s_rectf::from_extent` takes origin and signed extent; `from_edges` keeps the two corners as given. Reversed
+  axes normalize on boxes and ellipses and mirror an image on that axis.
+- **Rejection.** An invalid draw is ignored, not reported: outside a frame, nonfinite or out-of-range color,
+  an unknown `pixel_snap`, an empty or collapsed span, a degenerate triangle, a stale image, or device
+  coordinates and positive stroke widths beyond 2^20 pixels. A stroke width of 0 or less draws nothing.
+- **Scale.** Default is the identity: scale 1 and no mapping. `set_dpi_scale` accepts 0.25 through 8 and returns
+  false otherwise, keeping the previous request. `use_window_dpi` reads `GetDpiForWindow` for the bound window at
+  each `begin_frame`, falling back to 1; it does not change process DPI awareness. A valid `set_dpi_scale`
+  reverts to a fixed scale. The scale is **frozen at `begin_frame`**: a change made mid-frame applies to the next
+  frame, and `dpi_scale()` returns the frozen value. It affects descriptors, `push_clip_rect_f`, text descriptors
+  and `client_to_logical` only; legacy integer calls, `push_clip_rect` and `measure_text` are not scaled.
+- **Snap.** `pixel_snap::none` (default) keeps fractional device edges. `nearest` rounds scaled device edges and
+  vertices with `floor(v + 0.5)`, so ties go toward positive infinity, before rotation. Lines with an odd
+  rounded device width (`floor(width + 0.5)`) snap endpoints to pixel centres (`floor(v) + 0.5`); even widths
+  snap to grid lines. Snapping is per descriptor and never changes hit-test bounds.
+- **Clips.** `push_clip_rect_f` takes half-open logical edges, scales them once and keeps pixel centres inside
+  `ceil(edge * scale - 0.5)` after clamping to the target. It intersects with the parent. Reversed or invalid
+  bounds push an empty clip. Pair with `pop_clip_rect` in the same frame. Clip rounding does not follow the draw snap.
+- **Inverse mapping.** `client_to_logical` takes raw client pixels with no pixel-centre offset. It scales by the
+  target-to-`GetClientRect` ratio when a window is attached (1:1 otherwise), then divides by the frozen scale.
+  Nonfinite or overflowing results return `{0, 0}`. `logical_mouse_position` converts the mouse position
+  published at `begin_frame`, without changing input state, so hit tests use the same frozen scale as drawing.
+  `s_rectf::contains` is half-open on the right and bottom.
+- **Text.** The em size becomes `pixels = floor(size * scale + 0.5)`, which must lie in [1, 512]. The origin
+  always snaps to whole target pixels. Family, normal weight and normal style only. The size is rounded in
+  double arithmetic on the binary32 scale: `15.f` at `1.3f` gives 19, not 20. `measure_text_desc` returns the
+  logical line box (physical extent divided by the scale), or zero for an invalid descriptor or unavailable
+  font. Drawing and measurement share the frozen scale and atlas.
+- **Font cache ownership.** Both text descriptor calls, including the const `measure_text_desc`, can create
+  and cache the atlas for the rounded pixel size. Scale changes do not evict it. Each distinct pixel size holds a
+  font slot and a texture until unloaded. To release one, take its handle with
+  `get_font(family, pixels)` using the same rounded pixel count and call `unload_font`; coordinate that with
+  other callers sharing the atlas, as for any family lookup.
+- **Not claimed.** No real-monitor DPI change, mixed-DPI or per-monitor-aware window behavior has been
+  exercised, and host-window or swapchain resize beyond the ratio above is not tracked. Per-context DPI
+  propagation, cache invalidation (P04-003) and a general transform stack (P05) are planned. Tests
+  `dpi_requests`, `dpi_input`, `dpi_geometry`, `dpi_text`, `dpi_text_invalid`, `descriptor_values` and
+  `descriptor_rejection` in [renderer_tests.cpp](../tests/renderer_tests.cpp) check recorded instances through a
+  recording backend, not both GPU backends.
+
+## Images, fonts and numeric handles
+
+```text
+image_handle load_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height);
+image_handle load_image(const std::string& path);
+image_handle load_image_from_memory(const unsigned char* img_data, int img_size);
+void draw_image(image_handle img, vec2i pos, vec2i size,
+                DirectX::XMFLOAT4 tint = { 1.f, 1.f, 1.f, 1.f });
+void unload_image(image_handle img);
+```
+
+Pass tightly packed straight RGBA8 bytes to the raw overload. It copies before
+premultiplying; supply a valid buffer for `width * height * 4` bytes and check
+positive dimensions and arithmetic yourself. Backend limits are checked **after**
+the raw copy for nonempty input. Use the file or encoded-memory overload for
+PNG/JPEG data. `img_size` is a positive byte count fitting `int`. Decode failures
+are logged. Decoding happens in a private translation unit; no decoder type or stb header is public. Source storage is not retained after the call. Drawing samples the
+whole image with linear filtering, tint and optional mirroring via negative size.
+An empty handle (`nullptr`) or a stale one draws nothing. Prefer loading once rather than inside a frame loop.
+
+```text
+std::vector<std::wstring> get_font_families() const;
+font_handle get_font(std::wstring_view family, int size_px,
+                     DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL,
+                     DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL);
+void unload_font(font_handle font);
+void draw_text(std::string_view text, vec2i pos, font_handle font, DirectX::XMFLOAT4 clr);
+void draw_text(std::string_view text, vec2i pos, const wchar_t* font_family, int px_size,
+               DirectX::XMFLOAT4 clr, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL,
+               DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL);
+vec2f measure_text(std::string_view text, font_handle font) const;
+vec2f measure_text(std::string_view text, const wchar_t* font_family, int px_size,
+                   DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL,
+                   DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL) const;
+```
+
+- Enumerate installed family names as wide strings. `get_font` accepts a wide
+  view and positive pixel em size. Family-based draw/measure take a null-terminated
+  wide name; null means no draw or zero size. Use UTF-8 for the **text**. The
+  decoder is strict: each maximal invalid subpart (Unicode maximal-subpart
+  practice) becomes one U+FFFD, which takes the `?` atlas fallback. Overlong
+  forms, surrogates and values above U+10FFFF no longer decode, so malformed
+  input may measure and draw differently than before (for example, an overlong
+  encoding is no longer a control character); valid text is unchanged. Drawing
+  and measurement share the decoder. No public API or ABI change. This is not a
+  shaping API. The DirectWrite atlas covers
+  U+0020 through U+00FF. Missing/out-of-range characters use the `?` entry, not
+  another face. No automatic kerning, ligatures, fallback runs or wrapping.
+- `pos` starts the first line box. The baseline is one ascent below it. LF starts
+  a line, CR is ignored, tab goes to the next four-space stop. `measure_text`
+  returns widest line advance × total line-box height, **not ink bounds**. Empty
+  text with a valid atlas still has one line. Advances accumulate as floats;
+  drawing rounds the horizontal pen for each glyph and adds integer bearings.
+  Unknown fonts draw nothing and measure `{0, 0}`.
+- **Family measurement is not a pure query.** Just like family drawing, even
+  `const measure_text` can build, upload and retain an atlas, consume a texture
+  slot and block. Repeated lookups of the same family, size, weight and style
+  share a handle, not separate ownership. Use the handle overloads in repeated
+  layout/draw loops. Coordinate unloading across callers.
+- A missing family, invalid size or raster/packing failure (maximum atlas edge
+  4096) caches failure for the font cache lifetime. Texture creation failures
+  retry after a backend texture free; exhausting font IDs alone is not permanently
+  cached. Mid-frame unload normally frees the texture only after submit or abandon.
+
+**Typed handles.** `image_handle` and `font_handle` are distinct opaque `c_handle<kind>` types
+([handles.h](../flashgui/include/flashgui/handles.h)); `texture_handle` remains the raw `uint16_t`
+backend slot and is not accepted by the public draw calls. A default or `nullptr` handle is empty and
+load/lookup failure returns it. `explicit operator bool` is true for any nonempty handle, **not** for a
+live one; use `c_renderer::is_valid`. Same-kind `==` and `!=` compare identity; integer and cross-kind
+conversions and arithmetic do not compile. Passing a handle through C varargs is unsupported, not
+diagnosed at compile time. A stale, foreign or wrong-kind handle draws nothing,
+measures zero and is ignored by unload. Handles are valid only for the renderer that returned them and
+must not be persisted as numbers. Images and font atlases share one logical table of
+`s_context_config::m_resource_capacity` entries (1–254, default 254) and the 254 raw slots (2–255;
+0/1 are internal white/transparent). Backend availability can be lower while releases are deferred.
+Unload invalidates every copy immediately, even later in the same frame; instances already recorded keep
+their texture until submission or abandonment. Outside a frame destruction can block immediately. No
+public update/replace API yet. `s_resource_stats c_renderer::get_resource_stats() const noexcept`
+reports capacity, live images and fonts, queued CPU releases and permanently exhausted entries on request
+(render thread; not GPU residency).
+
+## Input and windows
+
+Push into `fgui::input` before renderer begin. Each push locks pending state;
+a batch of separate calls is not atomic. A polled source should refresh its full
+state; message sources can publish changes only. Read the returned reference on
+the render thread between begin and end. Do not publish or end the global input a
+second time yourself.
+
+```text
+void set_mouse_position(vec2i pos);
+void add_mouse_delta(vec2i delta);
+void set_mouse_button(int button, bool down);
+void add_scroll(float notches);
+void set_key(int vk, bool down);
+void set_keys(const bool (&down)[256]);
+void set_keys_from_bits(const uint8_t* bits);
+void add_text(wchar_t ch);
+void add_text(std::wstring_view text);
+void set_long_press_threshold(std::chrono::milliseconds threshold);
+void clear();
+void begin_frame();
+void end_frame();
+const s_input_state& state() const;
+uint64_t get_frame() const;
+```
+
+`c_input::begin_frame` publishes and `end_frame` clears transients and increments
+`get_frame()` (ended frames). A separate `c_input` needs its own lifecycle.
+
+| `s_input_state` fields | Interpretation |
+| --- | --- |
+| `has_mouse`, `has_keyboard` | False until the respective source pushes data; not connection or focus indicators. |
+| `mouse_pos`, `mouse_delta` | Integer client pixels. The first position establishes an origin. Subsequent position differences plus accumulated raw deltas give this frame's movement. Avoid counting the same motion twice. |
+| `mouse_down`, `mouse_down_time`, `mouse_pressed`, `mouse_released` | Five buttons: 0 left, 1 right, 2 middle, 3 back, 4 forward. Press time uses a steady clock. Both edges can be true in one frame; flags do not count events. |
+| `mouse_clicked`, `mouse_long_pressed`, `long_press_threshold` | Release before the threshold (default 500 ms) clicks. At/after the threshold, long press fires once per hold, at latest on release, without a click for that hold. |
+| `scroll_delta` | Whole notches this frame, positive away from user; fractional remainder carries. Nonfinite pushes ignored. |
+| `key_down`, `key_pressed`, `key_released` | 256 virtual keys. Both snapshot setters replace all keys. Packed input requires 64 bytes: down is bit `2 * (vk % 4)` of byte `vk / 4`; toggle ignored. Mouse virtual keys do not replace `set_mouse_button`. Invalid indices are ignored. |
+| `text_input` | `std::wstring` for the frame. Single UTF-16 units are paired across pushes for surrogates; a wide view appends directly. Not the UTF-8 expected by `draw_text`. |
+
+`clear()` releases held keys/buttons for the next snapshot without synthesizing
+clicks. It does not reset position, device presence, pending text, accumulated
+scroll or the frame counter. Use it on focus loss, not as a complete stream reset.
+
+### Win32 provider
+
+- `bool fgui::win32_input_translate(c_input& target, UINT msg, WPARAM wparam, LPARAM lparam)`
+  forwards supported mouse, wheel, key, character and focus-loss messages. True
+  means recognized, not an instruction to swallow the message. Use a Unicode
+  window and `W` message pump for UTF-16 `WM_CHAR`. Standalone does this forwarding
+  by default; `window->set_window_input(false)` disables it for another source.
+- For a host window, forward messages yourself **or** use
+  `explicit c_win32_input(HWND hwnd, c_input& target = input)`. Keep the target
+  alive. `bool capture_input(bool enable)` installs/removes the provider; check
+  both results. Disable explicitly before teardown. False on detach can mean a
+  later subclass still forwards or other calls did not drain within two seconds;
+  keep the code loaded. The destructor attempts removal without waiting. The
+  provider handles ANSI `WM_CHAR` using the window thread's keyboard layout,
+  including split DBCS pairs, not split UTF-8 sequences.
+- `void block_input(bool mouse, bool keyboard)` renews blocking for each true
+  category through the end of the next input frame; false does not cancel an
+  existing interval. Key/button ups pass through. `HWND get_window() const`
+  returns the target. `LRESULT window_proc(HWND, UINT, WPARAM, LPARAM)` is the
+  provider callback; nonzero requests swallowing. The provider is noncopyable.
+
+### Exposed low-level types
+
+These declarations are visible, but are not a second initialization or submission API.
+
+- `c_window(bool create_window = true, DWORD pid = GetCurrentProcessId(), HINSTANCE module_handle = GetModuleHandleA(nullptr), HWND in_hwnd = nullptr)`
+  is noncopyable. `handle`, `width`, `height` expose cached state; `vec2i get_size() const`,
+  `bool minimized() const`, `HINSTANCE get_instance() const` and `DWORD get_pid() const`
+  query it or the window. Last nonzero dimensions can remain while minimized.
+  `void set_size(UINT, UINT)` only changes the cache. `bool needs_resize() const`
+  and `void resize_complete()` serve renderer coordination, not host resize requests.
+  `void set_window_input(bool enabled)` controls standalone forwarding. The standalone
+  `fgui::hk::window_procedure` serves FlashGUI's standalone windows, including messages
+  forwarded by a host that subclasses one, and routes per `HWND` to the owning `c_window`,
+  not through a global. It takes `(HWND, UINT, WPARAM, LPARAM)` and returns `LRESULT`.
+  A standalone DX12 window has its own window class; the public procedure passes its messages
+  on to that class's procedure, so subclassing with `SetWindowLongPtrW(GWLP_WNDPROC)` and
+  forwarding here works for both backends. Replacing the **class** procedure
+  (`SetClassLongPtrW` with `GCLP_WNDPROC`) is not supported: forwarded messages are lost and
+  the context's entry is never freed, so after eight of them `initialize` returns `false`.
+- `explicit c_renderer(std::unique_ptr<c_backend> backend)` assumes an initialized
+  private backend. `void initialize()` sets up renderer resources and can throw.
+  Do not call it again on the published renderer. Use the free initializers.
+- `s_rect` stores signed left/top/right/bottom edges, with `intersect`, `empty`,
+  `==` and `!=`. `s_shape_instance` has a default constructor and a position,
+  size, color constructor with optional rotation, stroke width, type (all zero),
+  UVs (full rectangle) and parameters (zero). `s_draw_cmd` holds texture, scissor,
+  first instance and count. `s_draw_list` exposes `instances`, `cmds`,
+  `void push(const s_shape_instance&, texture_handle, const s_rect&)` and
+  `void clear()`. The renderer owns its own private list; constructing another
+  does not render it. No public custom submission or persistent list API exists.
+
+## Proposals and migration
+
+**Planned, not callable today** except where marked implemented. These sketches
+describe migration, not final signatures. See [decisions](decisions.md) and [roadmap](roadmap.md).
+
+- **Hosted rendering (implemented):** additive ([Hosted rendering](#hosted-rendering)). One static library holds both
+  backends, so a DX11-only host links the DX12 import libraries too.
+- **Standalone DX12 lifetime (Phase 3 slice 1a; accepted on 2026-12-22):** no signature
+  changed, but behavior did ([details](#standalone-dx12-lifetime)). `WM_CLOSE` hides the window instead of destroying
+  it once something was submitted, a ninth context is refused, a stopped context refuses `initialize` and
+  `recreate_swapchain_buffers`, and a DLL can stay loaded after `FreeLibrary`. **Migration:** do not expect a saved
+  `HWND` to be destroyed at close; shut down on the initializing thread, and before initializing again after a stop; do
+  not rely on `FreeLibrary` alone to unload.
+- **Context (P03, implemented):** see Explicit contexts above and
+  [resource lifetime](resource_lifetime.md#p03-lifetime-freeze). The default path
+  and `render.reset()` then `window.reset()` are preserved.
+- **Resources (P03, implemented):** typed generation-checked handles reject stale
+  and wrong-kind use; recorded draws keep their slot. **Migration:** rebuild all
+  consumers. The empty handle replaces integer 0: write `nullptr` or test `!h`,
+  and use `is_valid` for liveness. In C++17 contextual conversion works in
+  conditions, elsewhere use `static_cast<bool>(h)`. Numeric persistence,
+  arithmetic and integer or cross-kind conversion are unsupported. Native GPU
+  retirement (P03-007) remains planned.
+- **External DX12 queue (implemented):** `cmd_queue` has no default any more and null
+  returns `false`; the library no longer asks the swapchain for its queue.
+  **Migration:** calls that left it out stop compiling. Pass the DIRECT queue given to
+  `CreateSwapChainForHwnd` or `CreateSwapChainForComposition`. Parameter types and
+  order, and so the exported symbols, are unchanged; `in_hwnd` keeps its default.
+- **Advanced drawing (P04, partly implemented):** descriptors, snap, float clips and
+  the DPI scale are callable (see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented)).
+  Legacy calls are unchanged and `vec2f` overloads were not added to the existing `{x, y}` calls; the two
+  legacy outlines still order width and rotation differently. Remaining P04 work is in the roadmap.
+- **Later modules:** shaped text, reusable `c_draw_list` recording, optional
+  `c_ui_context`, effects and embedded 3D are not methods on today's renderer.
+  Keep rendering independently usable. See [design system](design_system.md),
+  [coding standards](coding_standards.md) and [testing](testing.md).

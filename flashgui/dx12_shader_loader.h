@@ -13,6 +13,13 @@
 using Microsoft::WRL::ComPtr;
 
 namespace fgui {
+	// a creation of the pipeline failed. its setup throws, the frame path reports HRESULTs
+	struct s_dx12_failure : std::runtime_error {
+		s_dx12_failure(HRESULT hr, const std::string& message) : std::runtime_error(message), m_error(hr) {}
+
+		HRESULT m_error;
+	};
+
 	class c_shader_loader {
 	public:
 		c_shader_loader() = default;
@@ -52,7 +59,7 @@ namespace fgui {
 			if (FAILED(hr)) {
 				char buf[128];
 				sprintf_s(buf, "Failed to create a shader blob, HRESULT: 0x%08X", static_cast<unsigned>(hr));
-				throw std::runtime_error(buf);
+				throw s_dx12_failure(hr, buf);
 			}
 		}
 

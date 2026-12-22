@@ -1,0 +1,8 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+	<PropertyGroup>
+		<DependencyRoot>$(VcpkgInstalledDir)\x64-windows-static\</DependencyRoot>
+		<IncludePath>$(DependencyRoot)include;$(IncludePath)</IncludePath>
+		<LibraryPath Condition="'$(Configuration)'=='Debug'">$(DependencyRoot)debug\lib;$(LibraryPath)</LibraryPath>
+		<LibraryPath Condition="'$(Configuration)'=='Release'">$(DependencyRoot)lib;$(LibraryPath)</LibraryPath>
+	</PropertyGroup>
+</Project>

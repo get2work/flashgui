@@ -176,35 +176,58 @@
     </Lib>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="ansi_input.h" />
     <ClInclude Include="backend.h" />
     <ClInclude Include="dx11_backend.h" />
+    <ClInclude Include="dx11_hosted_backend.h" />
+    <ClInclude Include="dx11_pipeline.h" />
     <ClInclude Include="dx12_backend.h" />
+    <ClInclude Include="dx12_custody.h" />
     <ClInclude Include="dx12_frame_resource.h" />
+    <ClInclude Include="dx12_hosted_backend.h" />
+    <ClInclude Include="dx12_hosted_inventory.h" />
+    <ClInclude Include="dx12_pipeline.h" />
     <ClInclude Include="dx12_pso_builder.h" />
     <ClInclude Include="dx12_root_sig_builder.h" />
     <ClInclude Include="dx12_shader_loader.h" />
     <ClInclude Include="fonts.h" />
+    <ClInclude Include="frame_stats.h" />
     <ClInclude Include="framework.h" />
+    <ClInclude Include="hosted_backend.h" />
+    <ClInclude Include="hosted_frames.h" />
+    <ClInclude Include="hosted_uploads.h" />
+    <ClInclude Include="image_decoder.h" />
     <ClInclude Include="include\flashgui.h" />
     <ClInclude Include="include\flashgui_dx11.h" />
     <ClInclude Include="include\flashgui_dx12.h" />
     <ClInclude Include="include\flashgui\draw_list.h" />
+    <ClInclude Include="include\flashgui\drawing.h" />
+    <ClInclude Include="include\flashgui\frame_stats.h" />
     <ClInclude Include="include\flashgui\handles.h" />
+    <ClInclude Include="include\flashgui\hosted.h" />
     <ClInclude Include="include\flashgui\input.h" />
     <ClInclude Include="include\flashgui\renderer.h" />
     <ClInclude Include="include\flashgui\vec2.h" />
     <ClInclude Include="include\flashgui\win32_input.h" />
     <ClInclude Include="include\flashgui\window.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="resources.h" />
     <ClInclude Include="shaders\dx11_shaders.h" />
     <ClInclude Include="shaders\quad_ps.h" />
     <ClInclude Include="shaders\quad_vs.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="dx11_backend.cpp" />
+    <ClCompile Include="dx11_hosted_backend.cpp" />
+    <ClCompile Include="dx11_pipeline.cpp" />
     <ClCompile Include="dx12_backend.cpp" />
+    <ClCompile Include="dx12_custody.cpp" />
+    <ClCompile Include="dx12_hosted_backend.cpp" />
+    <ClCompile Include="dx12_pipeline.cpp" />
     <ClCompile Include="flashgui.cpp" />
     <ClCompile Include="fonts.cpp" />
+    <ClCompile Include="hosted.cpp" />
+    <ClCompile Include="image_decoder.cpp" />
     <ClCompile Include="input.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>

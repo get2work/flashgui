@@ -1,0 +1,459 @@
+@@ flashgui/ab_probe.h e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 c92d0a58e5b13b569b124b35c7cb463917ff0194085db192810c939bd4fc7f6d
+@@ 0:0
+#pragma once
+#include <Windows.h>
+#include <cstdint>
+
+// scratch only, P01-006.b: the same code runs in every arm. it marks where Present starts and returns so the runner can
+// leave the call out of the compared interval, and gives the positive control a place inside it
+namespace fgui::ab {
+	struct s_probe {
+		int64_t m_pre_present = 0; // raw QueryPerformanceCounter ticks, 0 until a frame reaches Present
+		int64_t m_post_present = 0;
+		int64_t m_delay_ticks = 0; // busy-wait before Present starts, 0 in every arm but the positive control's
+		int32_t m_present_hr = 0;
+
+		// only written by a P01_AB_RAW_GPU build, at the point the backend converts a delivered sample
+		uint64_t m_gpu_frame_id = 0;
+		uint64_t m_gpu_start = 0;
+		uint64_t m_gpu_end = 0;
+		uint64_t m_gpu_frequency = 0;
+		uint32_t m_gpu_disjoint = 0;
+		uint32_t m_gpu_count = 0;
+	};
+
+	inline s_probe probe;
+
+	inline int64_t ticks() noexcept {
+		LARGE_INTEGER value;
+		QueryPerformanceCounter(&value);
+		return value.QuadPart;
+	}
+
+	// one load and a branch when no delay is asked for
+	inline void delay() noexcept {
+		const int64_t count = probe.m_delay_ticks;
+		if (count <= 0)
+			return;
+
+		const int64_t until = ticks() + count;
+		while (ticks() < until) {
+		}
+	}
+
+	inline void raw_gpu(uint64_t frame_id, uint64_t start, uint64_t end, uint64_t frequency, bool disjoint) noexcept {
+#if defined(P01_AB_RAW_GPU)
+		probe.m_gpu_frame_id = frame_id;
+		probe.m_gpu_start = start;
+		probe.m_gpu_end = end;
+		probe.m_gpu_frequency = frequency;
+		probe.m_gpu_disjoint = disjoint;
+		++probe.m_gpu_count;
+#else
+		(void)frame_id, (void)start, (void)end, (void)frequency, (void)disjoint;
+#endif
+	}
+}
+@@ flashgui/dx11_backend.cpp 8ef21a2d3120de27901c5ae075896f025fcc0a465b9490b1fcc75305a68f06ef f6ec8720db26d212b2e395baac43fe8f3cd0070d1fc976617f83fd9c085b440f
+@@ 2:2
+#include "ab_probe.h"
+@@ 183:183
+	ab::raw_gpu(sample.m_frame_id, start, end, clock.Frequency, clock.Disjoint != FALSE);
+@@ 348:348
+	ab::delay();
+@@ 350:350
+		ab::probe.m_pre_present = ab::ticks();
+@@ 351:351
+		ab::probe.m_post_present = ab::ticks();
+		ab::probe.m_present_hr = hr;
+@@ flashgui/dx12_backend.cpp af031e84d0370cffa3286eaed399bac94a04750ec72d4250577b3e1205b6aba2 32ab3d2e4f6c6c7bb5dee85506a7116f3428fba9866f977ce9cc584325d2aa6e
+@@ 2:2
+#include "ab_probe.h"
+@@ 773:774
+		if (sample.m_frame_id) {
+			ab::raw_gpu(sample.m_frame_id, sample.m_ticks[0], sample.m_ticks[1], sample.m_frequency, false);
+@@ 775:775
+		}
+@@ 1204:1204
+		ab::delay();
+@@ 1206:1206
+			ab::probe.m_pre_present = ab::ticks();
+@@ 1207:1207
+			ab::probe.m_post_present = ab::ticks();
+			ab::probe.m_present_hr = hr;
+@@ benchmarks/main.cpp 4731a1bf3d93cef196fa74f4b80ca174efcb16615ca180b126cf8836730a1238 16717128fb5578123d126b192a421f7f76543bdcc89baf4ab66d8d657905dedc
+@@ 0:0
+// scratch only, P01-006.b. benchmarks/main.cpp's runner with three changes: the statistics mode and a known delay follow
+// a per-block pattern given on the command line, every arm runs the same settle, measured and drain frames, and the clock
+// is read as raw QueryPerformanceCounter ticks, with two more reads around Present taken inside the backend copy
+@@ 2:2
+#include "../flashgui/ab_probe.h"
+#include <dwmapi.h>
+@@ 21:22
+@@ 24:24
+
+	struct s_ab_options {
+		s_options m_base;
+		std::string m_stats = "0110"; // one character per block, 1 = statistics on
+		std::string m_delay; // one character per block, 1 = the busy-wait before Present runs
+		uint32_t m_delay_ticks = 0;
+	};
+@@ 34:35
+		{ "--warmup", &s_options::m_warmup, 2, 100000 },
+@@ 36:37
+@@ 47:62
+			"Usage: ab_control --backend dx11|dx12 --workload <name> --out <directory> --run <label> [options]\n"
+			"  --stats <pattern>   one 0 or 1 per block, 1 = statistics on, default 0110\n"
+			"  --delay <pattern>   one 0 or 1 per block, 1 = busy-wait before Present starts, default all 0\n"
+			"  --delay-ticks <n>   length of that wait in QueryPerformanceCounter ticks\n"
+			"  --warmup <n>        half with statistics on, half in the first block's mode, default 120\n"
+			"  --frames <n>        measured frames per block, default 500\n"
+			"  --settle <n>        unmeasured frames at the start of every block, default 16\n"
+			"  --drain <n>         unmeasured frames at the end of every block, default 16\n"
+			"  --seed, --count, --buffers, --width, --height, --max-seconds, --revision as flashgui_benchmarks\n";
+@@ 70:70
+	bool is_pattern(const std::string& text) {
+		return text.size() >= 2 && text.size() <= 64 && text.find_first_not_of("01") == std::string::npos;
+	}
+
+@@ 74:78
+	bool parse_options(int argc, char** argv, s_ab_options& ab_options, std::string& error) {
+		s_options& options = ab_options.m_base;
+		options.m_warmup = 120;
+		options.m_frames = 500;
+		options.m_settle = 16;
+		options.m_drain = 16;
+@@ 79:80
+@@ 103:103
+			} else if (name == "--delay-ticks") {
+				if (!parse_number(value, 0, 10000000, parsed)) {
+					error = "--delay-ticks takes 0 to 10000000";
+					return false;
+				}
+				ab_options.m_delay_ticks = static_cast<uint32_t>(parsed);
+@@ 110:110
+			} else if (name == "--stats") {
+				ab_options.m_stats = value;
+			} else if (name == "--delay") {
+				ab_options.m_delay = value;
+@@ 124:126
+		if (!has_api || options.m_workload.empty() || options.m_out.empty() || options.m_run.empty()) {
+			error = "--backend, --workload, --out and --run are required";
+@@ 128:130
+		if (ab_options.m_delay.empty())
+			ab_options.m_delay.assign(ab_options.m_stats.size(), '0');
+		if (!is_pattern(ab_options.m_stats) || !is_pattern(ab_options.m_delay) || ab_options.m_stats.size() != ab_options.m_delay.size()) {
+			error = "--stats and --delay take the same number of 0 and 1, 2 to 64 of them";
+@@ 132:132
+		if (ab_options.m_delay.find('1') != std::string::npos && !ab_options.m_delay_ticks) {
+			error = "--delay needs --delay-ticks";
+			return false;
+		}
+		options.m_blocks = static_cast<uint32_t>(ab_options.m_stats.size());
+@@ 137:139
+@@ 147:159
+@@ 183:224
+	struct s_row {
+		int64_t m_ticks[6]; // before begin, after begin, after the draws, Present entry, Present return, after end
+		uint64_t m_scene_frame;
+		uint64_t m_begin_index;
+		uint64_t m_allocs;
+		uint64_t m_alloc_bytes;
+		uint64_t m_raw[5]; // frame id, start, end, frequency, disjoint of the gpu sample delivered in this frame
+		s_frame_stats m_stats;
+		uint32_t m_block;
+		int32_t m_present_hr;
+		frame_phase m_phase;
+		bool m_stats_on;
+		bool m_delay_on;
+		bool m_has_stats;
+		bool m_has_raw;
+@@ 228:229
+		std::vector<s_row> m_rows; // sized and zeroed before the first frame, the loop never allocates
+@@ 230:236
+		int64_t m_deadline = 0;
+@@ 248:250
+	// false once the run has to stop. identical in every arm: nothing here depends on the statistics mode
+	bool run_frame(s_run& run, uint32_t block, frame_phase phase, bool stats_on, bool delay_on, uint64_t scene_frame) {
+@@ 252:253
+		s_row& row = run.m_rows[run.m_used];
+		ab::probe.m_pre_present = 0;
+		ab::probe.m_post_present = 0;
+		ab::probe.m_present_hr = E_PENDING;
+		const uint32_t delivered = ab::probe.m_gpu_count;
+@@ 254:255
+		const int64_t start = ab::ticks();
+@@ 256:257
+		const int64_t recording = ab::ticks();
+@@ 258:259
+		const int64_t recorded = ab::ticks();
+@@ 260:261
+		const int64_t end = ab::ticks();
+@@ 263:263
+		row.m_ticks[0] = start;
+		row.m_ticks[1] = recording;
+		row.m_ticks[2] = recorded;
+		row.m_ticks[3] = ab::probe.m_pre_present;
+		row.m_ticks[4] = ab::probe.m_post_present;
+		row.m_ticks[5] = end;
+		row.m_present_hr = ab::probe.m_present_hr;
+@@ 266:266
+		row.m_delay_on = delay_on;
+@@ 268:272
+@@ 274:274
+		row.m_has_stats = render->get_frame_stats(row.m_stats);
+		row.m_has_raw = ab::probe.m_gpu_count != delivered;
+		if (row.m_has_raw) {
+			row.m_raw[0] = ab::probe.m_gpu_frame_id;
+			row.m_raw[1] = ab::probe.m_gpu_start;
+			row.m_raw[2] = ab::probe.m_gpu_end;
+			row.m_raw[3] = ab::probe.m_gpu_frequency;
+			row.m_raw[4] = ab::probe.m_gpu_disjoint;
+		}
+@@ 275:283
+@@ 294:297
+	void run_blocks(s_run& run, const s_ab_options& ab_options) {
+		const s_options& options = ab_options.m_base;
+
+		// the first half with statistics on, so the lazily created queries exist in every run; the second half in the
+		// first block's mode, so that block starts after a toggle that changes nothing, as an unchanged block does
+		const bool first_mode = ab_options.m_stats[0] == '1';
+@@ 298:299
+			const bool stats_on = i < options.m_warmup / 2 || first_mode;
+			if (i == 0 || i == options.m_warmup / 2)
+				render->set_frame_stats(stats_on);
+			if (!run_frame(run, 0, frame_phase::warmup, stats_on, false, i))
+@@ 301:302
+@@ 304:305
+			const bool stats_on = ab_options.m_stats[block] == '1';
+			const bool delay_on = ab_options.m_delay[block] == '1';
+@@ 306:306
+			ab::probe.m_delay_ticks = delay_on ? ab_options.m_delay_ticks : 0;
+@@ 310:311
+				if (!run_frame(run, block, frame_phase::settle, stats_on, delay_on, scene_frame++))
+@@ 313:318
+@@ 319:333
+				if (!run_frame(run, block, frame_phase::measure, stats_on, delay_on, scene_frame++))
+@@ 335:336
+			for (uint32_t i = 0; i < options.m_drain; ++i) {
+				if (!run_frame(run, block, frame_phase::drain, stats_on, delay_on, scene_frame++))
+					return;
+			}
+		}
+		ab::probe.m_delay_ticks = 0;
+	}
+
+	int64_t qpc_frequency() {
+		LARGE_INTEGER frequency{};
+		QueryPerformanceFrequency(&frequency);
+		return frequency.QuadPart;
+	}
+
+	// outside every frame: what the clock, its conversion and the delay are on this machine
+	void describe_clock(c_meta& meta, const s_ab_options& ab_options) {
+		const int64_t frequency = qpc_frequency();
+		meta.add("qpc_frequency", frequency);
+
+		// the library and flashgui_benchmarks read std::chrono::steady_clock; is its nanosecond value the tick times a constant
+		constexpr int samples = 100000;
+		const int64_t ns_per_tick = 1000000000 % frequency == 0 ? 1000000000 / frequency : 0;
+		uint64_t off_lattice = 0, outside = 0;
+		for (int i = 0; i < samples; ++i) {
+			const int64_t before = ab::ticks();
+			const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			const int64_t after = ab::ticks();
+			if (!ns_per_tick || ns % ns_per_tick)
+				++off_lattice;
+			else if (ns / ns_per_tick < before || ns / ns_per_tick > after)
+				++outside;
+		}
+		meta.add("steady_clock_ns_per_qpc_tick", ns_per_tick);
+		meta.add("steady_clock_samples", samples);
+		meta.add("steady_clock_samples_not_a_tick_multiple", off_lattice);
+		meta.add("steady_clock_samples_outside_bracketing_qpc_reads", outside);
+
+		// cost of one clock read: consecutive reads advance by whole ticks, the mean advance is the cost
+		constexpr int reads = 1000000;
+		const int64_t first = ab::ticks();
+		int64_t last = first;
+		uint64_t zero_steps = 0;
+		for (int i = 0; i < reads; ++i) {
+			const int64_t now = ab::ticks();
+			zero_steps += now == last;
+			last = now;
+		}
+		meta.add("qpc_reads", reads);
+		meta.add("qpc_reads_total_ticks", last - first);
+		meta.add("qpc_reads_with_zero_advance", zero_steps);
+
+		// what the positive control's wait takes between two reads, which is the wait plus one read
+		meta.add("delay_ticks_requested", ab_options.m_delay_ticks);
+		if (ab_options.m_delay_ticks) {
+			constexpr int waits = 2001;
+			std::vector<int64_t> taken(waits);
+			int64_t total = 0;
+			ab::probe.m_delay_ticks = ab_options.m_delay_ticks;
+			for (int64_t& value : taken) {
+				const int64_t before = ab::ticks();
+				ab::delay();
+				value = ab::ticks() - before;
+				total += value;
+			}
+			ab::probe.m_delay_ticks = 0;
+			std::sort(taken.begin(), taken.end());
+			meta.add("delay_calibration_waits", waits);
+			meta.add("delay_calibration_total_ticks", total);
+			meta.add("delay_calibration_min_ticks", taken.front());
+			meta.add("delay_calibration_median_ticks", taken[waits / 2]);
+			meta.add("delay_calibration_max_ticks", taken.back());
+@@ 339:341
+	void describe_window(c_meta& meta, HWND hwnd, const char* when) {
+		const std::string key = std::string("window_") + when + "_";
+		meta.add(key + "visible", IsWindowVisible(hwnd) != FALSE);
+		meta.add(key + "iconic", IsIconic(hwnd) != FALSE);
+		DWORD cloaked = 0;
+		const HRESULT hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+		meta.add(key + "dwm_cloaked", SUCCEEDED(hr) ? std::to_string(cloaked) : "unknown");
+	}
+
+	void describe_display(c_meta& meta, HWND hwnd) {
+		BOOL composition = FALSE;
+		meta.add("dwm_composition_enabled", SUCCEEDED(DwmIsCompositionEnabled(&composition)) ? std::to_string(composition != FALSE) : "unknown");
+
+		MONITORINFOEXW monitor{};
+		monitor.cbSize = sizeof(monitor);
+		DEVMODEW mode{};
+		mode.dmSize = sizeof(mode);
+		if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &monitor) &&
+			EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode)) {
+			meta.add("display_refresh_hz", mode.dmDisplayFrequency);
+			meta.add("display_width", mode.dmPelsWidth);
+			meta.add("display_height", mode.dmPelsHeight);
+		} else {
+			meta.add("display_refresh_hz", "unknown");
+		}
+		meta.add("swapchain_occlusion", "not observable, the library does not expose its swapchain");
+	}
+
+	void describe_options(c_meta& meta, const s_ab_options& ab_options, const s_workload& workload) {
+		const s_options& options = ab_options.m_base;
+		meta.add("format", "p01-ab-control 1");
+@@ 345:346
+@@ 348:349
+		meta.add("stats_pattern", ab_options.m_stats);
+		meta.add("delay_pattern", ab_options.m_delay);
+@@ 353:354
+		meta.add("drain_frames", options.m_drain);
+@@ 361:367
+@@ 372:372
+#if defined(P01_AB_RAW_GPU)
+		meta.add("raw_gpu_capture", 1);
+#else
+		meta.add("raw_gpu_capture", 0);
+#endif
+@@ 373:376
+		meta.add("clock", "QueryPerformanceCounter, raw ticks");
+@@ 378:379
+	bool write_rows(const s_options& options, const std::vector<s_row>& rows) {
+		FILE* opened = nullptr;
+		if (_wfopen_s(&opened, output_path(options, L"_ticks.csv").c_str(), L"wb") || !opened)
+			return false;
+		const std::unique_ptr<FILE, int (*)(FILE*)> file(opened, std::fclose);
+
+		std::fputs("block,phase,stats_on,delay_on,scene_frame,begin_index,t_begin,t_recording,t_recorded,t_present_entry,t_present_return,t_end,"
+			"present_hr,allocs,alloc_bytes,has_stats,st_frame_id,st_cpu_ns,st_record_ns,st_submit_ns,st_end_ns,st_gpu_wait_ns,st_present_ns,"
+			"st_instances,st_commands,st_draw_calls,st_drawn_instances,st_texture_binds,st_scissor_sets,st_pipeline_binds,st_upload_bytes,"
+			"st_buffer_growths,st_dropped_instances,st_gpu_valid,st_gpu_frame_id,st_gpu_ns,st_gpu_missing,st_submitted,st_presented,"
+			"raw_valid,raw_frame_id,raw_start,raw_end,raw_frequency,raw_disjoint\n", file.get());
+		static const char* const phases[] = { "warmup", "settle", "measure", "drain" };
+		for (const s_row& row : rows) {
+			const s_frame_stats& st = row.m_stats;
+			std::fprintf(file.get(), "%u,%s,%d,%d,%llu,%llu,%lld,%lld,%lld,%lld,%lld,%lld,%ld,%llu,%llu,%d,"
+				"%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%d,%llu,%llu,%llu,%d,%d,"
+				"%d,%llu,%llu,%llu,%llu,%llu\n",
+				row.m_block, phases[static_cast<size_t>(row.m_phase)], row.m_stats_on, row.m_delay_on, row.m_scene_frame, row.m_begin_index,
+				row.m_ticks[0], row.m_ticks[1], row.m_ticks[2], row.m_ticks[3], row.m_ticks[4], row.m_ticks[5],
+				static_cast<long>(row.m_present_hr), row.m_allocs, row.m_alloc_bytes, row.m_has_stats,
+				st.m_frame_id, st.m_cpu_ns, st.m_record_ns, st.m_submit_ns, st.m_end_ns, st.m_gpu_wait_ns, st.m_present_ns,
+				st.m_instances, st.m_commands, st.m_draw_calls, st.m_drawn_instances, st.m_texture_binds, st.m_scissor_sets, st.m_pipeline_binds,
+				st.m_upload_bytes, st.m_buffer_growths, st.m_dropped_instances, st.m_gpu_valid, st.m_gpu_frame_id, st.m_gpu_ns, st.m_gpu_missing,
+				st.m_submitted, st.m_presented,
+				row.m_has_raw, row.m_raw[0], row.m_raw[1], row.m_raw[2], row.m_raw[3], row.m_raw[4]);
+		}
+		return !std::ferror(file.get());
+	}
+
+	int run_benchmark(const s_ab_options& ab_options, const s_workload& workload) {
+		const s_options& options = ab_options.m_base;
+@@ 385:386
+		for (const wchar_t* suffix : { L"_ticks.csv", L"_meta.csv" }) {
+@@ 401:402
+		describe_options(meta, ab_options, workload);
+@@ 403:404
+@@ 411:412
+@@ 413:414
+@@ 415:417
+@@ 420:421
+				throw std::runtime_error("the backend did not initialize");
+@@ 422:423
+@@ 428:429
+			describe_display(meta, hwnd.get());
+			describe_window(meta, hwnd.get(), "start");
+			describe_clock(meta, ab_options);
+@@ 430:431
+@@ 432:436
+@@ 438:442
+			const int64_t start = ab::ticks();
+			run.m_deadline = start + qpc_frequency() * options.m_max_seconds;
+			run_blocks(run, ab_options);
+			meta.add("loop_elapsed_ticks", ab::ticks() - start);
+@@ 443:445
+			describe_window(meta, hwnd.get(), "end");
+			if (render)
+				render->abandon_frame();
+			if (render && !run.m_lost) {
+				const int64_t waiting = ab::ticks();
+				render->wait_for_gpu();
+				meta.add("final_wait_elapsed_ticks", ab::ticks() - waiting);
+@@ 446:448
+@@ 449:453
+
+			// the library goes before the window it renders into
+			render.reset();
+			window.reset();
+@@ 454:456
+@@ 458:458
+		uint64_t measured = 0, not_presented = 0, allocating = 0;
+		for (const s_row& row : run.m_rows) {
+			if (row.m_phase != frame_phase::measure)
+				continue;
+			++measured;
+			not_presented += row.m_present_hr != S_OK || !row.m_ticks[3];
+			allocating += row.m_allocs != 0;
+		}
+@@ 459:459
+		meta.add("measured_frames", measured);
+		meta.add("measured_frames_without_s_ok_present", not_presented);
+		meta.add("measured_frames_allocating", allocating);
+@@ 461:462
+@@ 463:465
+		if (!write_rows(options, run.m_rows) || !meta.write(output_path(options, L"_meta.csv"))) {
+@@ 469:479
+		const bool complete = measured == uint64_t(options.m_blocks) * options.m_frames;
+		std::cout << (run.m_lost || not_presented || !complete ? "FAIL " : "PASS ") << options.m_run << " measured " << measured
+			<< " without_present " << not_presented << " allocating " << allocating << '\n';
+		if (run.m_truncated)
+			return exit_time_limit;
+		return run.m_lost || not_presented || !complete ? exit_failed : exit_passed;
+@@ 482:486
+		s_ab_options ab_options;
+@@ 487:488
+		if (!parse_options(argc, argv, ab_options, error)) {
+@@ 493:493
+		const s_options& options = ab_options.m_base;
+@@ 495:496
+			std::cerr << "unknown workload " << options.m_workload << '\n';
+@@ 499:500
+			std::cerr << "--count does not apply to " << options.m_workload << " or exceeds its limit\n";
+@@ 504:505
+			return run_benchmark(ab_options, *workload);

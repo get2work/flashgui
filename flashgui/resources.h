@@ -1,0 +1,143 @@
+#pragma once
+#include <Windows.h>
+#include <array>
+#include <stdexcept>
+#include <type_traits>
+
+#include "include/flashgui/renderer.h"
+
+#pragma comment(lib, "advapi32.lib")
+
+namespace fgui {
+	// for handles and hosted tickets. boot-local ids survive independently linked copies and module reloads
+	inline uint64_t acquire_owner() {
+		LUID id{};
+		if (!AllocateLocallyUniqueId(&id) || (!id.HighPart && !id.LowPart))
+			throw std::runtime_error("Failed to allocate a resource owner identity");
+		return (static_cast<uint64_t>(static_cast<uint32_t>(id.HighPart)) << 32) | id.LowPart;
+	}
+
+	class c_resources {
+	public:
+		explicit c_resources(s_context_config config = {}) : m_capacity(config.m_resource_capacity) {
+			if (!m_capacity || m_capacity > texture_capacity)
+				throw std::invalid_argument("Resource capacity must be between 1 and 254");
+			m_owner = acquire_owner();
+		}
+
+		c_resources(const c_resources&) = delete;
+		c_resources& operator=(const c_resources&) = delete;
+
+		// resource calls are serialized; the candidate stays private until upload succeeds
+		template <typename t_handle>
+		t_handle candidate() const noexcept {
+			static_assert(std::is_same_v<t_handle, image_handle> || std::is_same_v<t_handle, font_handle>);
+			for (uint16_t i = 0; i < m_capacity; ++i) {
+				const auto& slot = m_slots[i];
+				if (!slot.m_texture && !slot.m_exhausted)
+					return t_handle(m_owner, slot.m_generation, static_cast<uint16_t>(i + 1));
+			}
+			return 0;
+		}
+
+		// also accepts the current candidate, not a substitute for resolve on live handles
+		template <resource_kind kind>
+		uint16_t index(c_handle<kind> handle) const noexcept {
+			if (handle.m_owner != m_owner || handle.m_kind != kind || !handle.m_index || handle.m_index > m_capacity)
+				return 0;
+
+			const auto& slot = m_slots[handle.m_index - 1];
+			if (slot.m_generation != handle.m_generation || slot.m_exhausted || (slot.m_texture && slot.m_kind != kind))
+				return 0;
+			return handle.m_index;
+		}
+
+		template <resource_kind kind>
+		void commit(c_handle<kind> handle, texture_handle texture) noexcept {
+			const auto i = index(handle);
+			if (!i || texture < 2 || texture >= texture_capacity + 2 || m_slots[i - 1].m_texture)
+				return;
+
+			auto& slot = m_slots[i - 1];
+			slot.m_kind = kind;
+			slot.m_texture = texture;
+		}
+
+		template <resource_kind kind>
+		texture_handle resolve(c_handle<kind> handle) const noexcept {
+			const auto i = index(handle);
+			return i ? m_slots[i - 1].m_texture : 0;
+		}
+
+		static bool advance_generation(uint32_t& generation) noexcept {
+			if (generation == UINT32_MAX)
+				return false;
+			++generation;
+			return true;
+		}
+
+		template <resource_kind kind>
+		texture_handle remove(c_handle<kind> handle) noexcept {
+			const auto i = index(handle);
+			if (!i || !m_slots[i - 1].m_texture)
+				return 0;
+
+			auto& slot = m_slots[i - 1];
+			const auto texture = slot.m_texture;
+			slot.m_texture = 0;
+			slot.m_kind = resource_kind::none;
+			slot.m_exhausted = !advance_generation(slot.m_generation);
+			return texture;
+		}
+
+		s_resource_stats stats(uint32_t pending) const noexcept {
+			s_resource_stats result{};
+			result.m_capacity = m_capacity;
+			result.m_pending_releases = pending;
+			for (uint32_t i = 0; i < m_capacity; ++i) {
+				const auto& slot = m_slots[i];
+				if (slot.m_kind == resource_kind::image)
+					++result.m_live_images;
+				else if (slot.m_kind == resource_kind::font)
+					++result.m_live_fonts;
+				else if (slot.m_exhausted)
+					++result.m_exhausted_slots;
+			}
+			return result;
+		}
+
+	private:
+		struct s_slot {
+			uint32_t m_generation = 1;
+			texture_handle m_texture = 0;
+			resource_kind m_kind = resource_kind::none;
+			bool m_exhausted = false;
+		};
+
+		uint32_t m_capacity;
+		uint64_t m_owner = 0;
+		std::array<s_slot, texture_capacity> m_slots{};
+	};
+
+	struct s_backend_access {
+		static c_backend* get(c_renderer* renderer) noexcept {
+			return renderer ? renderer->m_backend.get() : nullptr;
+		}
+
+		static const c_resources& resources(const c_renderer& renderer) noexcept {
+			return *renderer.m_resources;
+		}
+
+		static bool frame_open(const c_renderer& renderer) noexcept {
+			return renderer.m_frame_open;
+		}
+
+		// what the open frame has drawn so far
+		static const s_draw_list& draws(const c_renderer& renderer) noexcept {
+			return renderer.m_draw_list;
+		}
+
+		// without a window. defined in hosted.cpp, this header is also compiled without a complete c_backend
+		static std::unique_ptr<c_renderer> make_renderer(std::unique_ptr<c_backend> backend, c_input& source, s_context_config config);
+	};
+}

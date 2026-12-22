@@ -14,6 +14,7 @@
 using Microsoft::WRL::ComPtr;
 
 namespace fgui {
+	class c_resources;
 
 	struct s_font_glyph_info {
 		float u0, v0, u1, v1; // ink rect in the atlas
@@ -87,7 +88,7 @@ namespace fgui {
 	public:
 		c_fonts() = default;
 
-		void initialize(c_backend* backend);
+		void initialize(c_backend* backend, c_resources& resources);
 
 		std::vector<std::wstring> enumerate_families() const;
 
@@ -101,28 +102,25 @@ namespace fgui {
 		// a built font, nullptr for unknown or failed handles
 		const s_font_atlas* find_atlas(font_handle fh) const;
 
-		// forgets the font, the handle may be handed out again. returns its atlas texture for the caller to destroy once
-		// no frame draws with it, 0 for an unknown handle
+		// invalidates the handle and returns its texture for release after the last recorded draw
 		texture_handle unload_font(font_handle fh);
 
 	private:
 		// fills the glyph table and the rgba atlas pixels, no gpu work. nullptr on success, otherwise why the font cannot be built
 		const wchar_t* rasterize_atlas(s_font_atlas& atlas, std::vector<uint8_t>& atlas_data) const;
-		font_handle allocate_handle() const; // 0 when all m_max_fonts are in use
 
 		ComPtr<IDWriteFactory2> m_dwrite_factory; // 2 for grayscale antialiasing
 		ComPtr<IDWriteFontCollection> m_system_fonts;
 
 		std::unordered_map<s_font_key, font_handle, s_font_key_hash, s_font_key_equal> m_key_to_handle; // 0 = cannot be built
-		std::unordered_map<font_handle, s_font_atlas> m_atlases;
+		std::unordered_map<uint16_t, s_font_atlas> m_atlases; // logical index, not a texture slot
 
 		// built but got no texture (all slots in use), dropped whenever the backend's texture_free_count moves past m_seen_frees
 		std::unordered_set<s_font_key, s_font_key_hash, s_font_key_equal> m_texture_failures;
 		uint32_t m_seen_frees = 0;
 
 		c_backend* m_backend = nullptr;
-
-		font_handle m_max_fonts = texture_capacity; // every font holds a texture, so no more can exist
+		c_resources* m_resources = nullptr;
 		bool m_capacity_logged = false;
 	};
 

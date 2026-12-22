@@ -31,7 +31,7 @@ static void init_console() {
 }
 
 static void shutdown_console() {
-	if (GetConsoleWindow()) {
+	if (GetConsoleWindow() || GetStdHandle(STD_OUTPUT_HANDLE) != INVALID_HANDLE_VALUE) {
 		FreeConsole();
 	}
 }
@@ -45,35 +45,62 @@ static bool mh_ok(MH_STATUS status, const char* what) {
 	return false;
 }
 
-static bool install_hooks() {
+static bool remove_hooks();
+
+static bool install_hooks(bool& can_unload) {
 	if (!mh_ok(MH_Initialize(), "MH_Initialize"))
 		return false;
 
 	if (mh_ok(MH_CreateHook(hooks::hookinfo.p_present, &hooks::present, reinterpret_cast<LPVOID*>(&hooks::o_present)), "MH_CreateHook(Present)") &&
 		mh_ok(MH_CreateHook(hooks::hookinfo.p_resizebuffers, &hooks::resize_buffers, reinterpret_cast<LPVOID*>(&hooks::o_resize_buffers)), "MH_CreateHook(ResizeBuffers)") &&
-		mh_ok(MH_EnableHook(MH_ALL_HOOKS), "MH_EnableHook"))
-		return true;
+		mh_ok(MH_CreateHook(hooks::hookinfo.p_execute_command_lists, &hooks::execute_command_lists, reinterpret_cast<LPVOID*>(&hooks::o_execute_command_lists)), "MH_CreateHook(ExecuteCommandLists)")) {
+		if (mh_ok(MH_EnableHook(MH_ALL_HOOKS), "MH_EnableHook"))
+			return true;
 
-	mh_ok(MH_Uninitialize(), "MH_Uninitialize");
+		can_unload = remove_hooks();
+	}
+	else {
+		can_unload = mh_ok(MH_Uninitialize(), "MH_Uninitialize");
+	}
 	return false;
 }
 
 // false when the module has to stay loaded
 static bool remove_hooks() {
-	// the hooks only forward from here on, then no new call can enter them at all
 	hooks::unloading = true;
-	mh_ok(MH_DisableHook(MH_ALL_HOOKS), "MH_DisableHook");
+	// the host owns the D3D11 immediate context, so release it from Present
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+	while (hooks::dx11_active) {
+		if (std::chrono::steady_clock::now() >= deadline) {
+			std::cerr << "[flashgui] No Present to release the D3D11 renderer; tearing down after the hooks drain" << std::endl;
+			break;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	if (!mh_ok(MH_DisableHook(MH_ALL_HOOKS), "MH_DisableHook"))
+		return false;
 
-	// a thread may sit inside a hook, or between its first instruction and the call counter
-	do {
-		std::this_thread::sleep_for(std::chrono::milliseconds(50));
-	} while (hooks::active_calls != 0);
+	// a zero count can miss a hook epilogue; settling reduces the risk but doesn't prove it's safe to unload
+	constexpr auto unload_settle_ms = 1000;
+	constexpr auto poll_interval = std::chrono::milliseconds(50);
+	using settle_clock = std::chrono::steady_clock;
+	settle_clock::time_point settle_deadline{};
+	for (;;) {
+		if (hooks::active_calls != 0)
+			settle_deadline = {};
+		else if (settle_deadline == settle_clock::time_point{})
+			settle_deadline = settle_clock::now() + std::chrono::milliseconds(unload_settle_ms);
+		else if (settle_clock::now() >= settle_deadline)
+			break;
 
+		std::this_thread::sleep_for(poll_interval);
+	}
+
+	// if Present is paused, this uses the D3D11 context off-thread and assumes the host left it idle
 	const bool released = hooks::shutdown_renderer();
 
 	// frees the trampolines, nothing can be running in them anymore
-	mh_ok(MH_Uninitialize(), "MH_Uninitialize");
-	return released;
+	return mh_ok(MH_Uninitialize(), "MH_Uninitialize") && released;
 }
 
 // a CreateThread thread, FreeLibraryAndExitThread is not paired with _beginthreadex
@@ -94,7 +121,7 @@ static DWORD WINAPI entry_function(LPVOID param) {
 		// catch any runtime errors and print them to the console
 		std::cerr << "[flashgui] Error: " << e.what() << std::endl;
 		std::cerr << "[flashgui] Failed to analyze process " << pid << std::endl;
-		std::cerr << "[flashgui] Make sure you are running this on a process that uses DirectX 12 and has a valid swapchain." << std::endl;
+		std::cerr << "[flashgui] The demo needs D3D12 for hook discovery, even on a D3D11 host." << std::endl;
 		analyzed = false;
 	}
 
@@ -103,11 +130,12 @@ static DWORD WINAPI entry_function(LPVOID param) {
 		std::cout << "[flashgui] Command queue slot: " << hooks::hookinfo.command_queue_offset << std::endl;
 		std::cout << "[flashgui] Present function address: " << hooks::hookinfo.p_present << std::endl;
 		std::cout << "[flashgui] ResizeBuffers function address: " << hooks::hookinfo.p_resizebuffers << std::endl;
+		std::cout << "[flashgui] ExecuteCommandLists function address: " << hooks::hookinfo.p_execute_command_lists << std::endl;
 	}
 
-	if (analyzed && install_hooks()) {
+	if (analyzed && install_hooks(can_unload)) {
 		// press END key to exit
-		while (!(GetAsyncKeyState(VK_END) & 1))
+		while (!(GetAsyncKeyState(VK_END) & 0x8001))
 			std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
 		std::cout << "[flashgui] END key pressed, exiting..." << std::endl;
@@ -119,8 +147,7 @@ static DWORD WINAPI entry_function(LPVOID param) {
 	}
 
 	if (!can_unload) {
-		// freeing the module would leave the host window calling into unmapped code
-		std::cerr << "[flashgui] The host window may still call our window procedure, hooks are off and the renderer is gone but the module stays loaded" << std::endl;
+		std::cerr << "[flashgui] Could not safely detach all callbacks, the module stays loaded" << std::endl;
 		shutdown_console();
 		return 0;
 	}

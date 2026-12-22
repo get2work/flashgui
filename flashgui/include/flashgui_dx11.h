@@ -2,6 +2,11 @@
 #include <dxgi.h>
 
 #include "flashgui.h"
+#include "flashgui/hosted.h"
+
+struct ID3D11Device;
+struct ID3D11DeviceContext;
+struct ID3D11RenderTargetView;
 
 namespace fgui {
 	/*
@@ -9,6 +14,7 @@ namespace fgui {
 	* @return true on success or if D3D11 is already active, false otherwise.
 	*/
 	bool initialize_dx11(UINT buffer_count = 4);
+	bool initialize_dx11(c_context& context, UINT buffer_count = 4);
 
 	/*
 	* @param hwnd - a valid window the caller owns. flashgui does not destroy it.
@@ -18,6 +24,7 @@ namespace fgui {
 	* @return true on success or if D3D11 is already active, false otherwise.
 	*/
 	bool initialize_dx11(HWND hwnd, UINT buffer_count = 4, bool per_pixel_alpha = false);
+	bool initialize_dx11(c_context& context, HWND hwnd, UINT buffer_count = 4, bool per_pixel_alpha = false);
 
 	/*
 	* @param buffer_count - the external swapchain's actual buffer count takes precedence.
@@ -29,4 +36,23 @@ namespace fgui {
 	* @return true on success or if D3D11 is already active, false otherwise. Does not rebind an active renderer.
 	*/
 	bool initialize_dx11(UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd = nullptr);
+	bool initialize_dx11(c_context& context, UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd = nullptr);
+
+	struct s_hosted_dx11_config {
+		ID3D11Device* m_device = nullptr;         // retained until shutdown
+		ID3D11DeviceContext* m_context = nullptr; // its immediate context, retained until shutdown
+	};
+
+	struct s_hosted_dx11_frame {
+		ID3D11RenderTargetView* m_target = nullptr; // borrowed until the frame ends. format and samples are read from it
+		uint32_t m_width = 0;                       // 0 skips the frame
+		uint32_t m_height = 0;
+	};
+
+	s_hosted_result initialize_hosted(c_context& context, const s_hosted_dx11_config& config) noexcept;
+
+	/*
+	* @brief Opens a frame, draw through context.get_renderer(). Binds nothing. No report is needed on D3D11.
+	*/
+	s_hosted_result begin_frame_hosted(c_context& context, const s_hosted_dx11_frame& frame) noexcept;
 }

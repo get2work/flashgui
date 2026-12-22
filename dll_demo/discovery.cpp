@@ -10,6 +10,10 @@ namespace {
 		resize_buffers = 13
 	};
 
+	enum class id3d12_command_queue_vmt : UINT {
+		execute_command_lists = 10
+	};
+
 	// the dummy swapchain only exists to be read, so its size is irrelevant
 	constexpr UINT dummy_size = 100;
 
@@ -160,14 +164,22 @@ hooks::s_hook_data hooks::get_info(HINSTANCE module_handle) {
 
 	// the command queue pointer lives inside the swapchain object, the slot differs between windows builds
 	for (UINT slot = 1; slot < 0x1000; slot++) {
-		if (slots[slot] == command_queue.Get()) {
+		void* value = nullptr;
+		if (!ReadProcessMemory(GetCurrentProcess(), slots + slot, &value, sizeof(value), nullptr))
+			break;
+		if (value == command_queue.Get()) {
 			info.command_queue_offset = slot;
 			break;
 		}
 	}
 
-	if (!info.command_queue_offset) {
-		std::cerr << "[discovery] Command queue slot not found, the GetDevice path has to work" << std::endl;
+	char skip_queue_slot[2] = {};
+	if (GetEnvironmentVariableA("FLASHGUI_SKIP_QUEUE_SLOT", skip_queue_slot, sizeof(skip_queue_slot)) == 1 && skip_queue_slot[0] == '1') {
+		info.command_queue_offset = 0;
+		std::cerr << "[discovery] Command queue slot disabled" << std::endl;
+	}
+	else if (!info.command_queue_offset) {
+		std::cerr << "[discovery] Command queue slot not found, only GetDevice and ExecuteCommandLists will be tried" << std::endl;
 	}
 
 	void** vmt_table_ptr = *reinterpret_cast<void***>(swapchain3.Get());
@@ -178,6 +190,9 @@ hooks::s_hook_data hooks::get_info(HINSTANCE module_handle) {
 
 	info.p_present = vmt_table_ptr[(UINT)idxgi_swapchain_vmt::present];
 	info.p_resizebuffers = vmt_table_ptr[(UINT)idxgi_swapchain_vmt::resize_buffers];
+	auto* command_queue_vtable = *reinterpret_cast<void***>(command_queue.Get());
+	info.command_queue_vtable = command_queue_vtable;
+	info.p_execute_command_lists = command_queue_vtable[(UINT)id3d12_command_queue_vmt::execute_command_lists];
 
 	return info;
 

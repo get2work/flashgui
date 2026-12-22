@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="runner">
+      <UniqueIdentifier>{0554e5a4-d146-46a1-9bc8-8e1de2dd52e5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="fixture">
+      <UniqueIdentifier>{58a05ee3-5c80-45e0-be64-6a36f4c333e0}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="backends">
+      <UniqueIdentifier>{e3118188-315f-4119-bc9d-878f7ec70a22}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\test.h">
+      <Filter>runner</Filter>
+    </ClInclude>
+    <ClInclude Include="..\owned_process.h">
+      <Filter>runner</Filter>
+    </ClInclude>
+    <ClCompile Include="..\runner.cpp">
+      <Filter>runner</Filter>
+    </ClCompile>
+    <ClInclude Include="..\gpu_fixture.h">
+      <Filter>fixture</Filter>
+    </ClInclude>
+    <ClInclude Include="..\pixel_scene.h">
+      <Filter>fixture</Filter>
+    </ClInclude>
+    <ClInclude Include="readback.h">
+      <Filter>fixture</Filter>
+    </ClInclude>
+    <ClCompile Include="owned_pixels.cpp">
+      <Filter>fixture</Filter>
+    </ClCompile>
+    <ClCompile Include="readback.cpp">
+      <Filter>fixture</Filter>
+    </ClCompile>
+    <None Include="README.md">
+      <Filter>fixture</Filter>
+    </None>
+    <ClCompile Include="..\..\flashgui\dx11_backend.cpp">
+      <Filter>backends</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\flashgui\dx12_backend.cpp">
+      <Filter>backends</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\flashgui\dx12_custody.cpp">
+      <Filter>backends</Filter>
+    </ClCompile>
+  </ItemGroup>
+</Project>

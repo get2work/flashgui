@@ -1,0 +1,2196 @@
+{
+ "healthy": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=healthy at=first kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=1 presents=5 pixels=5 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=healthy at=second kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=1 presents=10 pixels=10 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS healthy",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=healthy at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=1 presents=10 pixels=10 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=37 device=S_OK",
+   "DRAINED queue#2 marker=37 device=S_OK",
+   "VERDICT case=healthy result=verified debug=clean"
+  ]
+ },
+ "blocked": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=blocked at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=7 pixels=0 faults=0 blocked=5 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS blocked",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=blocked at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=7 pixels=0 faults=0 blocked=5 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=37 device=S_OK",
+   "VERDICT case=blocked result=verified debug=clean"
+  ]
+ },
+ "window_creation": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_creation call=CreateWindowEx target=window role=any queue=0 scope=initialize value=0 shown=NULL native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "STATE case=window_creation at=refused kept=none extra=none events=0 windows=0 visible=0 created=0 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=window_creation at=fresh kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS window_creation",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=window_creation at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=24 device=S_OK",
+   "VERDICT case=window_creation result=verified debug=clean"
+  ]
+ },
+ "window_binding": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "INJECT case=window_binding call=SetWindowLongPtr target=window role=any queue=0 scope=initialize value=0 shown=0 native=not_set gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create window",
+   "STATE case=window_binding at=refused kept=none extra=none events=0 windows=0 visible=0 created=0 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=window_binding at=fresh kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS window_binding",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=window_binding at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=24 device=S_OK",
+   "VERDICT case=window_binding result=verified debug=clean"
+  ]
+ },
+ "module_refused": {
+  "exit": 44,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "UNREACHED case=module_refused fault=26",
+   "DRAINED queue#1 marker=9 device=S_OK",
+   "VERDICT case=module_refused result=unreached debug=clean"
+  ]
+ },
+ "backend_object": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=backend_object call=operator_new target=backend role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "STATE case=backend_object at=refused kept=none extra=none events=0 windows=0 visible=0 created=10 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=backend_object at=fresh kept=none extra=none events=0 windows=0 visible=0 created=11 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS backend_object",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=backend_object at=exit kept=none extra=none events=0 windows=0 visible=0 created=11 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=10 device=S_OK",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=backend_object result=verified debug=clean"
+  ]
+ },
+ "renderer_object": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=2 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=closed work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_object call=operator_new target=c_renderer role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "STATE case=renderer_object at=refused kept=none extra=none events=0 windows=0 visible=0 created=10 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=9 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=renderer_object at=fresh kept=none extra=none events=0 windows=0 visible=0 created=11 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "PASS renderer_object",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=renderer_object at=exit kept=none extra=none events=0 windows=0 visible=0 created=11 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "DRAINED queue#1 marker=10 device=S_OK",
+   "DRAINED queue#2 marker=10 device=S_OK",
+   "DRAINED queue#3 marker=10 device=S_OK",
+   "DRAINED queue#4 marker=10 device=S_OK",
+   "DRAINED queue#5 marker=10 device=S_OK",
+   "DRAINED queue#6 marker=10 device=S_OK",
+   "DRAINED queue#7 marker=10 device=S_OK",
+   "DRAINED queue#8 marker=10 device=S_OK",
+   "DRAINED queue#9 marker=10 device=S_OK",
+   "DRAINED queue#10 marker=10 device=S_OK",
+   "DRAINED queue#11 marker=24 device=S_OK",
+   "VERDICT case=renderer_object result=verified debug=clean"
+  ]
+ },
+ "renderer_member": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=2 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=closed work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=renderer_member call=operator_new target=c_resources role=any queue=0 scope=initialize value=0 shown=bad_alloc native=not_allocated gate=open work=none",
+   "[flashgui] Initialization failed: bad allocation",
+   "STATE case=renderer_member at=refused kept=none extra=none events=0 windows=0 visible=0 created=10 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=9 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=renderer_member at=fresh kept=none extra=none events=0 windows=0 visible=0 created=11 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "PASS renderer_member",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=renderer_member at=exit kept=none extra=none events=0 windows=0 visible=0 created=11 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=9 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "DRAINED queue#1 marker=10 device=S_OK",
+   "DRAINED queue#2 marker=10 device=S_OK",
+   "DRAINED queue#3 marker=10 device=S_OK",
+   "DRAINED queue#4 marker=10 device=S_OK",
+   "DRAINED queue#5 marker=2 device=S_OK",
+   "DRAINED queue#6 marker=10 device=S_OK",
+   "DRAINED queue#7 marker=10 device=S_OK",
+   "DRAINED queue#8 marker=10 device=S_OK",
+   "DRAINED queue#9 marker=10 device=S_OK",
+   "DRAINED queue#10 marker=10 device=S_OK",
+   "DRAINED queue#11 marker=24 device=S_OK",
+   "VERDICT case=renderer_member result=verified debug=clean"
+  ]
+ },
+ "ninth_context": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=ninth_context at=full kept=device:1,queue:8,chain:8,allocator:24,list:24,fence:24,heap:16,root:1,pso:8,texture:16,buffer:16,upload:16,backbuffer:16 extra=factory:8,adapter:8,dwrite:1 events=24 windows=8 visible=8 created=8 classes=1 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=ninth_context action=public_result object=ninth_context_opened queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=9 device=S_OK",
+   "DRAINED queue#2 marker=9 device=S_OK",
+   "DRAINED queue#3 marker=9 device=S_OK",
+   "DRAINED queue#4 marker=9 device=S_OK",
+   "DRAINED queue#5 marker=9 device=S_OK",
+   "DRAINED queue#6 marker=9 device=S_OK",
+   "DRAINED queue#7 marker=9 device=S_OK",
+   "DRAINED queue#8 marker=9 device=S_OK",
+   "DRAINED queue#9 marker=9 device=S_OK",
+   "VERDICT case=ninth_context result=red debug=clean"
+  ]
+ },
+ "close_idle": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=close_idle at=closed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=0 visible=0 created=1 classes=1 modules=0 pins=0 quits=1 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=close_idle at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=1 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS close_idle",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=close_idle at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=1 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "VERDICT case=close_idle result=verified debug=clean"
+  ]
+ },
+ "close_then_frame": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=close_then_frame action=execute object=after_close queue=1 scope=end_frame native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=close_then_frame result=red debug=clean"
+  ]
+ },
+ "close_open_frame": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=close_open_frame action=execute object=after_close queue=1 scope=end_frame native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=close_open_frame result=red debug=clean"
+  ]
+ },
+ "close_shutdown": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=close_shutdown at=closed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:2,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=2 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=close_shutdown at=end kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS close_shutdown",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=close_shutdown at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "DRAINED queue#2 marker=10 device=S_OK",
+   "VERDICT case=close_shutdown result=verified debug=clean"
+  ]
+ },
+ "close_restart": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=close_restart at=closed kept=device:1,queue:2,chain:2,allocator:6,list:6,fence:6,heap:4,root:1,pso:2,texture:4,buffer:4,upload:4,backbuffer:4 extra=factory:2,adapter:2,dwrite:1 events=6 windows=2 visible=2 created=3 classes=1 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=close_restart at=end kept=none extra=none events=0 windows=0 visible=0 created=3 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS close_restart",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=close_restart at=exit kept=none extra=none events=0 windows=0 visible=0 created=3 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "DRAINED queue#2 marker=10 device=S_OK",
+   "DRAINED queue#3 marker=13 device=S_OK",
+   "VERDICT case=close_restart result=verified debug=clean"
+  ]
+ },
+ "close_capture": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=close_capture at=closed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:2,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=2 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=close_capture at=end kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS close_capture",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=close_capture at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "DRAINED queue#2 marker=10 device=S_OK",
+   "VERDICT case=close_capture result=verified debug=clean"
+  ]
+ },
+ "close_window": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=close_window action=destroy_window object=window#1 queue=1 scope=messages native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=close_window result=red debug=clean"
+  ]
+ },
+ "shutdown_signal": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=shutdown_signal call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=shutdown_signal action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=shutdown_signal result=red debug=clean"
+  ]
+ },
+ "shutdown_register": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=shutdown_register call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147467259",
+   "FINDING case=shutdown_register action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=shutdown_register result=red debug=clean"
+  ]
+ },
+ "shutdown_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=shutdown_wait call=WaitForSingleObject target=event#1 role=flush queue=1 scope=shutdown value=6 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=shutdown_wait action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=shutdown_wait result=red debug=clean"
+  ]
+ },
+ "shutdown_early": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=shutdown_early call=WaitForSingleObject target=event#1 role=flush queue=1 scope=shutdown value=6 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=shutdown_early action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=shutdown_early result=red debug=clean"
+  ]
+ },
+ "shutdown_sentinel": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=shutdown_sentinel call=GetCompletedValue target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=UINT64_MAX native=incomplete gate=closed work=pending",
+   "FINDING case=shutdown_sentinel action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=shutdown_sentinel result=red debug=clean"
+  ]
+ },
+ "shutdown_global": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=shutdown_global call=Signal target=fence#1 role=flush queue=1 scope=render_reset value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=shutdown_global action=release object=texture#3 queue=1 scope=render_reset native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=shutdown_global result=red debug=clean"
+  ]
+ },
+ "shutdown_interleaved": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=shutdown_interleaved call=Signal target=fence#1 role=flush queue=1 scope=render_reset value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=shutdown_interleaved action=release object=texture#3 queue=1 scope=render_reset native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=shutdown_interleaved result=red debug=clean"
+  ]
+ },
+ "frame_custody": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=frame_custody call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=frame_custody action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=20 device=S_OK",
+   "VERDICT case=frame_custody result=red debug=clean"
+  ]
+ },
+ "shutdown_statistics": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=shutdown_statistics call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=shutdown_statistics action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=20 device=S_OK",
+   "VERDICT case=shutdown_statistics result=red debug=clean"
+  ]
+ },
+ "sibling_healthy": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=sibling_healthy at=sibling kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=2 classes=1 modules=0 pins=0 quits=0 presents=5 pixels=4 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=sibling_healthy at=end kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=5 pixels=4 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS sibling_healthy",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=sibling_healthy at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=5 pixels=4 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "DRAINED queue#2 marker=32 device=S_OK",
+   "VERDICT case=sibling_healthy result=verified debug=clean"
+  ]
+ },
+ "sibling_shutdown": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=sibling_shutdown call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=sibling_shutdown action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "DRAINED queue#2 marker=11 device=S_OK",
+   "VERDICT case=sibling_shutdown result=red debug=clean"
+  ]
+ },
+ "foreign_window": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=foreign_window call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=foreign_window action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=foreign_window result=red debug=clean"
+  ]
+ },
+ "window_user_data": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=window_user_data call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=window_user_data action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=window_user_data result=red debug=clean"
+  ]
+ },
+ "owner_ended": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=owner_ended call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=owner_ended action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=owner_ended result=red debug=clean"
+  ]
+ },
+ "owner_reused": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=owner_reused call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_OUTOFMEMORY native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147024882",
+   "FINDING case=owner_reused action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=owner_reused result=red debug=clean"
+  ]
+ },
+ "thread_reset": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=thread_reset at=drained kept=none extra=none events=0 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=1 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=thread_reset at=end kept=none extra=none events=0 windows=0 visible=0 created=9 classes=0 modules=0 pins=0 quits=0 presents=9 pixels=0 faults=0 blocked=1 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS thread_reset",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=thread_reset at=exit kept=none extra=none events=0 windows=0 visible=0 created=9 classes=0 modules=0 pins=0 quits=0 presents=9 pixels=0 faults=0 blocked=1 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "DRAINED queue#2 marker=15 device=S_OK",
+   "DRAINED queue#3 marker=15 device=S_OK",
+   "DRAINED queue#4 marker=15 device=S_OK",
+   "DRAINED queue#5 marker=15 device=S_OK",
+   "DRAINED queue#6 marker=15 device=S_OK",
+   "DRAINED queue#7 marker=15 device=S_OK",
+   "DRAINED queue#8 marker=15 device=S_OK",
+   "DRAINED queue#9 marker=15 device=S_OK",
+   "VERDICT case=thread_reset result=verified debug=clean"
+  ]
+ },
+ "thread_destroy": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=thread_destroy action=window_call object=window#1 queue=0 scope=shutdown native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=thread_destroy result=red debug=clean"
+  ]
+ },
+ "thread_destroy_eight": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=thread_destroy_eight action=window_call object=window#1 queue=0 scope=shutdown native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=10 device=S_OK",
+   "DRAINED queue#2 marker=9 device=S_OK",
+   "DRAINED queue#3 marker=9 device=S_OK",
+   "DRAINED queue#4 marker=9 device=S_OK",
+   "DRAINED queue#5 marker=9 device=S_OK",
+   "DRAINED queue#6 marker=9 device=S_OK",
+   "DRAINED queue#7 marker=9 device=S_OK",
+   "DRAINED queue#8 marker=9 device=S_OK",
+   "VERDICT case=thread_destroy_eight result=red debug=clean"
+  ]
+ },
+ "thread_reset_latched": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=thread_reset_latched call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=thread_reset_latched action=signal object=fence#1 queue=1 scope=render_reset native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=thread_reset_latched result=red debug=clean"
+  ]
+ },
+ "thread_destroy_failed": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=thread_destroy_failed call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=thread_destroy_failed action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=thread_destroy_failed result=red debug=clean"
+  ]
+ },
+ "thread_destroy_latched": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=thread_destroy_latched call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=thread_destroy_latched action=signal object=fence#1 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=thread_destroy_latched result=red debug=clean"
+  ]
+ },
+ "thread_destroy_quit": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=thread_destroy_quit action=window_call object=window#1 queue=0 scope=shutdown native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "DRAINED queue#2 marker=14 device=S_OK",
+   "VERDICT case=thread_destroy_quit result=red debug=clean"
+  ]
+ },
+ "thread_ended": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=thread_ended action=window_call object=window#1 queue=0 scope=shutdown native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "VERDICT case=thread_ended result=red debug=clean"
+  ]
+ },
+ "destroy_vetoed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=destroy_vetoed at=refused kept=none extra=none events=0 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=destroy_vetoed at=late kept=none extra=none events=0 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=destroy_vetoed at=fresh kept=none extra=none events=0 windows=1 visible=1 created=2 classes=1 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS destroy_vetoed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=destroy_vetoed at=exit kept=none extra=none events=0 windows=1 visible=1 created=2 classes=1 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=destroy_vetoed result=verified debug=clean"
+  ]
+ },
+ "destroy_failed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=destroy_failed call=DestroyWindow target=window#1 role=any queue=0 scope=shutdown value=0 shown=FALSE native=not_destroyed gate=open work=none",
+   "STATE case=destroy_failed at=refused kept=none extra=none events=0 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=destroy_failed at=late kept=none extra=none events=0 windows=0 visible=0 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=destroy_failed at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS destroy_failed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=destroy_failed at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=destroy_failed result=verified debug=clean"
+  ]
+ },
+ "memory_collected": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=memory_collected call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_OUTOFMEMORY native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147024882",
+   "FINDING case=memory_collected action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=memory_collected result=red debug=clean"
+  ]
+ },
+ "mixed_windows": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=mixed_windows at=closed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=0 visible=0 created=2 classes=1 modules=0 pins=0 quits=1 presents=1 pixels=1 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=mixed_windows at=end kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=1 presents=1 pixels=1 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS mixed_windows",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=mixed_windows at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=1 presents=1 pixels=1 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "VERDICT case=mixed_windows result=verified debug=clean"
+  ]
+ },
+ "exit_legacy": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=exit_legacy at=end kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS exit_legacy",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=exit_legacy at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=1 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=exit_legacy result=verified debug=clean"
+  ]
+ },
+ "exit_context": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=exit_context at=end kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS exit_context",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=exit_context at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=1 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=exit_context result=verified debug=clean"
+  ]
+ },
+ "upload_signal_opened": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_signal_opened call=Signal target=fence#1 role=upload queue=1 scope=load value=5 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=upload_signal_opened action=release object=upload#7 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=10 device=S_OK",
+   "VERDICT case=upload_signal_opened result=red debug=clean"
+  ]
+ },
+ "upload_register_opened": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_register_opened call=SetEventOnCompletion target=fence#1 role=upload queue=1 scope=load value=5 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147467259",
+   "FINDING case=upload_register_opened action=release object=upload#7 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_register_opened result=red debug=clean"
+  ]
+ },
+ "upload_memory_opened": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_memory_opened call=SetEventOnCompletion target=fence#1 role=upload queue=1 scope=load value=5 shown=E_OUTOFMEMORY native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147024882",
+   "FINDING case=upload_memory_opened action=release object=upload#7 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_memory_opened result=red debug=clean"
+  ]
+ },
+ "upload_wait_opened": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_wait_opened call=WaitForSingleObject target=event#1 role=upload queue=1 scope=load value=5 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=upload_wait_opened action=srv_publish object=texture#3 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_wait_opened result=red debug=clean"
+  ]
+ },
+ "upload_early_opened": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_early_opened call=WaitForSingleObject target=event#1 role=upload queue=1 scope=load value=5 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=upload_early_opened action=srv_publish object=texture#3 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_early_opened result=red debug=clean"
+  ]
+ },
+ "event_unknown": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=event_unknown call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=shutdown value=6 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147467259",
+   "FINDING case=event_unknown action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=event_unknown result=red debug=clean"
+  ]
+ },
+ "event_unknown_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=event_unknown_wait call=WaitForSingleObject target=event#1 role=flush queue=1 scope=shutdown value=6 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=event_unknown_wait action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=event_unknown_wait result=red debug=clean"
+  ]
+ },
+ "event_unknown_early": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=event_unknown_early call=WaitForSingleObject target=event#1 role=flush queue=1 scope=shutdown value=6 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=event_unknown_early action=release object=texture#3 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=event_unknown_early result=red debug=clean"
+  ]
+ },
+ "removed_signal": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=removed_signal call=Signal target=fence#1 role=flush queue=1 scope=shutdown value=7 shown=DEVICE_REMOVED native=not_issued gate=open work=none",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2005270523",
+   "STATE case=removed_signal at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=removed_signal at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS removed_signal",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=removed_signal at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 device=removed",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=removed_signal result=verified debug=clean"
+  ]
+ },
+ "unwind_vertices": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unwind_vertices call=Signal target=fence#1 role=upload queue=1 scope=initialize value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=unwind_vertices action=release object=upload#3 queue=1 scope=initialize native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=2 device=S_OK",
+   "VERDICT case=unwind_vertices result=red debug=clean"
+  ]
+ },
+ "startup_vertices": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=startup_vertices call=Signal target=fence#1 role=upload queue=1 scope=initialize value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=startup_vertices action=release object=upload#3 queue=1 scope=initialize native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=2 device=S_OK",
+   "VERDICT case=startup_vertices result=red debug=clean"
+  ]
+ },
+ "unwind_indices": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unwind_indices call=Signal target=fence#1 role=upload queue=1 scope=initialize value=2 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=unwind_indices action=release object=upload#4 queue=1 scope=initialize native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=4 device=S_OK",
+   "VERDICT case=unwind_indices result=red debug=clean"
+  ]
+ },
+ "startup_indices": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=startup_indices call=Signal target=fence#1 role=upload queue=1 scope=initialize value=2 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=startup_indices action=release object=upload#4 queue=1 scope=initialize native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=4 device=S_OK",
+   "VERDICT case=startup_indices result=red debug=clean"
+  ]
+ },
+ "unwind_white": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unwind_white call=Signal target=fence#1 role=upload queue=1 scope=initialize value=3 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=unwind_white action=release object=upload#5 queue=1 scope=initialize native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=6 device=S_OK",
+   "VERDICT case=unwind_white result=red debug=clean"
+  ]
+ },
+ "startup_white": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=startup_white call=Signal target=fence#1 role=upload queue=1 scope=initialize value=3 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=startup_white action=release object=upload#5 queue=1 scope=initialize native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=6 device=S_OK",
+   "VERDICT case=startup_white result=red debug=clean"
+  ]
+ },
+ "unwind_transparent": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unwind_transparent call=Signal target=fence#1 role=upload queue=1 scope=initialize value=4 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=unwind_transparent action=release object=upload#6 queue=1 scope=initialize native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=8 device=S_OK",
+   "VERDICT case=unwind_transparent result=red debug=clean"
+  ]
+ },
+ "startup_transparent": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=startup_transparent call=Signal target=fence#1 role=upload queue=1 scope=initialize value=4 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=startup_transparent action=release object=upload#6 queue=1 scope=initialize native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=8 device=S_OK",
+   "VERDICT case=startup_transparent result=red debug=clean"
+  ]
+ },
+ "module_copies": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[flashgui] Initialization failed: Failed to register window class",
+   "FINDING case=module_copies action=public_result object=second_copy_refused queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=module_copies result=red debug=clean"
+  ]
+ },
+ "module_unload": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "FINDING case=module_unload action=signal object=fence#1 queue=1 scope=free_library native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=module_unload result=red debug=clean"
+  ]
+ },
+ "module_exit_legacy": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "STATE case=module_exit_legacy at=end kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:2,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS module_exit_legacy",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "FINDING case=module_exit_legacy action=exit_call object=hk_signal queue=0 scope=exit native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=module_exit_legacy result=red debug=clean"
+  ]
+ },
+ "module_exit_context": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "STATE case=module_exit_context at=end kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:2,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS module_exit_context",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "FINDING case=module_exit_context action=exit_call object=hk_signal queue=0 scope=exit native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=module_exit_context result=red debug=clean"
+  ]
+ },
+ "upload_signal": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_signal call=Signal target=fence#1 role=upload queue=1 scope=load value=5 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=upload_signal action=release object=upload#7 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=10 device=S_OK",
+   "VERDICT case=upload_signal result=red debug=clean"
+  ]
+ },
+ "unload_signal": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unload_signal call=Signal target=fence#1 role=flush queue=1 scope=unload value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=unload_signal action=release object=texture#3 queue=1 scope=unload native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=unload_signal result=red debug=clean"
+  ]
+ },
+ "release_signal": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=release_signal call=Signal target=fence#1 role=flush queue=1 scope=release_swapchain_buffers value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=release_signal action=release object=backbuffer#1 queue=1 scope=release_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=release_signal result=red debug=clean"
+  ]
+ },
+ "recreate_signal": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=recreate_signal call=Signal target=fence#1 role=flush queue=1 scope=recreate_swapchain_buffers value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=recreate_signal action=release object=backbuffer#1 queue=1 scope=recreate_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=recreate_signal result=red debug=clean"
+  ]
+ },
+ "resize_signal": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=resize_signal call=Signal target=fence#1 role=flush queue=1 scope=begin_frame value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=resize_signal action=release object=backbuffer#1 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=resize_signal result=red debug=clean"
+  ]
+ },
+ "upload_register": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_register call=SetEventOnCompletion target=fence#1 role=upload queue=1 scope=load value=5 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147467259",
+   "FINDING case=upload_register action=release object=upload#7 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_register result=red debug=clean"
+  ]
+ },
+ "unload_register": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unload_register call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=unload value=6 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147467259",
+   "FINDING case=unload_register action=release object=texture#3 queue=1 scope=unload native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=unload_register result=red debug=clean"
+  ]
+ },
+ "release_register": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=release_register call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=release_swapchain_buffers value=6 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147467259",
+   "FINDING case=release_register action=release object=backbuffer#1 queue=1 scope=release_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=release_register result=red debug=clean"
+  ]
+ },
+ "recreate_register": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=recreate_register call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=recreate_swapchain_buffers value=6 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147467259",
+   "FINDING case=recreate_register action=release object=backbuffer#1 queue=1 scope=recreate_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=recreate_register result=red debug=clean"
+  ]
+ },
+ "resize_register": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=resize_register call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=begin_frame value=6 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147467259",
+   "FINDING case=resize_register action=release object=backbuffer#1 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=resize_register result=red debug=clean"
+  ]
+ },
+ "slot_register": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=slot_register call=SetEventOnCompletion target=fence#2 role=frame queue=1 scope=begin_frame value=1 shown=E_FAIL native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the frame fence, HRESULT: -2147467259",
+   "FINDING case=slot_register action=unknown_event_registered object=event#2 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=17 device=S_OK",
+   "VERDICT case=slot_register result=red debug=clean"
+  ]
+ },
+ "upload_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_wait call=WaitForSingleObject target=event#1 role=upload queue=1 scope=load value=5 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=upload_wait action=srv_publish object=texture#3 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_wait result=red debug=clean"
+  ]
+ },
+ "unload_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unload_wait call=WaitForSingleObject target=event#1 role=flush queue=1 scope=unload value=6 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=unload_wait action=release object=texture#3 queue=1 scope=unload native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=unload_wait result=red debug=clean"
+  ]
+ },
+ "release_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=release_wait call=WaitForSingleObject target=event#1 role=flush queue=1 scope=release_swapchain_buffers value=6 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=release_wait action=release object=backbuffer#1 queue=1 scope=release_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=release_wait result=red debug=clean"
+  ]
+ },
+ "recreate_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=recreate_wait call=WaitForSingleObject target=event#1 role=flush queue=1 scope=recreate_swapchain_buffers value=6 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=recreate_wait action=release object=backbuffer#1 queue=1 scope=recreate_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=recreate_wait result=red debug=clean"
+  ]
+ },
+ "resize_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=resize_wait call=WaitForSingleObject target=event#1 role=flush queue=1 scope=begin_frame value=6 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=resize_wait action=release object=backbuffer#1 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=resize_wait result=red debug=clean"
+  ]
+ },
+ "slot_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=slot_wait call=WaitForSingleObject target=event#2 role=frame queue=1 scope=begin_frame value=1 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=slot_wait action=allocator_reset object=allocator#2 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=17 device=S_OK",
+   "VERDICT case=slot_wait result=red debug=clean"
+  ]
+ },
+ "upload_early": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_early call=WaitForSingleObject target=event#1 role=upload queue=1 scope=load value=5 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=upload_early action=srv_publish object=texture#3 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_early result=red debug=clean"
+  ]
+ },
+ "unload_early": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unload_early call=WaitForSingleObject target=event#1 role=flush queue=1 scope=unload value=6 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=unload_early action=release object=texture#3 queue=1 scope=unload native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=unload_early result=red debug=clean"
+  ]
+ },
+ "release_early": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=release_early call=WaitForSingleObject target=event#1 role=flush queue=1 scope=release_swapchain_buffers value=6 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=release_early action=release object=backbuffer#1 queue=1 scope=release_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=release_early result=red debug=clean"
+  ]
+ },
+ "recreate_early": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=recreate_early call=WaitForSingleObject target=event#1 role=flush queue=1 scope=recreate_swapchain_buffers value=6 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=recreate_early action=release object=backbuffer#1 queue=1 scope=recreate_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=recreate_early result=red debug=clean"
+  ]
+ },
+ "resize_early": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=resize_early call=WaitForSingleObject target=event#1 role=flush queue=1 scope=begin_frame value=6 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=resize_early action=release object=backbuffer#1 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=resize_early result=red debug=clean"
+  ]
+ },
+ "slot_early": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=slot_early call=WaitForSingleObject target=event#2 role=frame queue=1 scope=begin_frame value=1 shown=WAIT_OBJECT_0 native=not_waited gate=closed work=pending",
+   "FINDING case=slot_early action=allocator_reset object=allocator#2 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=17 device=S_OK",
+   "VERDICT case=slot_early result=red debug=clean"
+  ]
+ },
+ "upload_sentinel": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_sentinel call=GetCompletedValue target=fence#1 role=upload queue=1 scope=load value=5 shown=UINT64_MAX native=incomplete gate=closed work=pending",
+   "FINDING case=upload_sentinel action=srv_publish object=texture#3 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_sentinel result=red debug=clean"
+  ]
+ },
+ "unload_sentinel": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unload_sentinel call=GetCompletedValue target=fence#1 role=flush queue=1 scope=unload value=6 shown=UINT64_MAX native=incomplete gate=closed work=pending",
+   "FINDING case=unload_sentinel action=release object=texture#3 queue=1 scope=unload native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=unload_sentinel result=red debug=clean"
+  ]
+ },
+ "release_sentinel": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=release_sentinel call=GetCompletedValue target=fence#1 role=flush queue=1 scope=release_swapchain_buffers value=6 shown=UINT64_MAX native=incomplete gate=closed work=pending",
+   "FINDING case=release_sentinel action=release object=backbuffer#1 queue=1 scope=release_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=release_sentinel result=red debug=clean"
+  ]
+ },
+ "recreate_sentinel": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=recreate_sentinel call=GetCompletedValue target=fence#1 role=flush queue=1 scope=recreate_swapchain_buffers value=6 shown=UINT64_MAX native=incomplete gate=closed work=pending",
+   "FINDING case=recreate_sentinel action=release object=backbuffer#1 queue=1 scope=recreate_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=recreate_sentinel result=red debug=clean"
+  ]
+ },
+ "resize_sentinel": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=resize_sentinel call=GetCompletedValue target=fence#1 role=flush queue=1 scope=begin_frame value=6 shown=UINT64_MAX native=incomplete gate=closed work=pending",
+   "FINDING case=resize_sentinel action=release object=backbuffer#1 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=resize_sentinel result=red debug=clean"
+  ]
+ },
+ "slot_sentinel": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=slot_sentinel call=GetCompletedValue target=fence#2 role=frame queue=1 scope=begin_frame value=1 shown=UINT64_MAX native=incomplete gate=closed work=pending",
+   "FINDING case=slot_sentinel action=allocator_reset object=allocator#2 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=17 device=S_OK",
+   "VERDICT case=slot_sentinel result=red debug=clean"
+  ]
+ },
+ "unload_deferred": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unload_deferred call=Signal target=fence#1 role=flush queue=1 scope=end_frame value=7 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=unload_deferred action=release object=texture#3 queue=1 scope=end_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=19 device=S_OK",
+   "VERDICT case=unload_deferred result=red debug=clean"
+  ]
+ },
+ "unload_two": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unload_two call=Signal target=fence#1 role=flush queue=1 scope=unload value=7 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the flush fence, HRESULT: -2147467259",
+   "FINDING case=unload_two action=release object=texture#3 queue=1 scope=unload native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "VERDICT case=unload_two result=red debug=clean"
+  ]
+ },
+ "frame_signal": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=frame_signal call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=2 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=frame_signal action=allocator_reset object=allocator#2 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=frame_signal result=red debug=clean"
+  ]
+ },
+ "frame_retired": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=frame_retired call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=2 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=frame_retired action=release object=upload#1 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=frame_retired result=red debug=clean"
+  ]
+ },
+ "frame_statistics": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=frame_statistics call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=2 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=frame_statistics action=allocator_reset object=allocator#2 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=frame_statistics result=red debug=clean"
+  ]
+ },
+ "upload_framed": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_framed call=Signal target=fence#1 role=upload queue=1 scope=load value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=upload_framed action=release object=upload#8 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=upload_framed result=red debug=clean"
+  ]
+ },
+ "upload_framed_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=upload_framed_wait call=WaitForSingleObject target=event#1 role=upload queue=1 scope=load value=6 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=upload_framed_wait action=srv_publish object=texture#4 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=13 device=S_OK",
+   "VERDICT case=upload_framed_wait result=red debug=clean"
+  ]
+ },
+ "unload_memory": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=unload_memory call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=unload value=6 shown=E_OUTOFMEMORY native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147024882",
+   "FINDING case=unload_memory action=release object=texture#3 queue=1 scope=unload native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=unload_memory result=red debug=clean"
+  ]
+ },
+ "slot_memory": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=slot_memory call=SetEventOnCompletion target=fence#2 role=frame queue=1 scope=begin_frame value=1 shown=E_OUTOFMEMORY native=not_armed gate=closed work=pending",
+   "[flashgui] Failed to wait for the frame fence, HRESULT: -2147024882",
+   "STATE case=slot_memory at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=3 pixels=0 faults=1 blocked=1 after=signals:1,waits:1,registrations:1,executes:1,presents:1",
+   "STATE case=slot_memory at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "PASS slot_memory",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=slot_memory at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "DRAINED queue#1 marker=21 device=S_OK",
+   "VERDICT case=slot_memory result=verified debug=clean"
+  ]
+ },
+ "slot_never": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=slot_never at=drawn kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=slot_never at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS slot_never",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=slot_never at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=slot_never result=verified debug=clean"
+  ]
+ },
+ "growth_lost": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=growth_lost call=CreateCommittedResource target=upload role=any queue=1 scope=end_frame value=2097152 shown=DEVICE_REMOVED native=not_created gate=closed work=pending",
+   "[flashgui] Failed to grow the instance upload heap, HRESULT: -2005270523",
+   "[flashgui] Device lost, GetDeviceRemovedReason: 0x00000000",
+   "FINDING case=growth_lost action=public_result object=device_lost_reported queue=1 scope=none native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=growth_lost result=red debug=clean"
+  ]
+ },
+ "close_failed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=close_failed call=Close target=list#3 role=frame queue=0 scope=end_frame value=0 shown=E_FAIL native=closed gate=open work=none",
+   "STATE case=close_failed at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=close_failed at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS close_failed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=close_failed at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=close_failed result=verified debug=clean"
+  ]
+ },
+ "close_upload": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=close_upload call=Close target=list#3 role=frame queue=0 scope=end_frame value=0 shown=E_FAIL native=closed gate=open work=none",
+   "INJECT case=close_upload call=Signal target=fence#1 role=upload queue=1 scope=load value=6 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the upload fence, HRESULT: -2147467259",
+   "FINDING case=close_upload action=release object=upload#8 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=close_upload result=red debug=clean"
+  ]
+ },
+ "latched_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_wait call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_wait action=signal object=fence#1 queue=1 scope=wait_for_gpu native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=latched_wait result=red debug=clean"
+  ]
+ },
+ "latched_initialize": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_initialize call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_initialize action=public_result object=stopped_context_initialized queue=1 scope=none native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=latched_initialize result=red debug=clean"
+  ]
+ },
+ "latched_release": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_release call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_release action=signal object=fence#1 queue=1 scope=release_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=latched_release result=red debug=clean"
+  ]
+ },
+ "latched_recreate": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_recreate call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_recreate action=signal object=fence#1 queue=1 scope=recreate_swapchain_buffers native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=latched_recreate result=red debug=clean"
+  ]
+ },
+ "latched_present": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_present call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_present action=swapchain_index object=chain#1 queue=1 scope=post_present native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=latched_present result=red debug=clean"
+  ]
+ },
+ "latched_resize": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_resize call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_resize action=signal object=fence#1 queue=1 scope=begin_frame native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=latched_resize result=red debug=clean"
+  ]
+ },
+ "latched_images": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_images call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_images action=execute object=queue#1 queue=1 scope=load native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=12 device=S_OK",
+   "VERDICT case=latched_images result=red debug=clean"
+  ]
+ },
+ "latched_fonts": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_fonts call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_fonts action=rasterize object=font queue=0 scope=get_font native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=latched_fonts result=red debug=clean"
+  ]
+ },
+ "present_removed": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=present_removed call=Present target=chain#1 role=any queue=1 scope=end_frame value=0 shown=DEVICE_REMOVED native=not_presented gate=closed work=pending",
+   "[flashgui] Failed to present the swapchain, HRESULT: -2005270523",
+   "[flashgui] Device lost, GetDeviceRemovedReason: 0x00000000",
+   "FINDING case=present_removed action=public_result object=device_lost_reported queue=1 scope=none native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=13 device=S_OK",
+   "VERDICT case=present_removed result=red debug=clean"
+  ]
+ },
+ "resize_removed": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=resize_removed call=ResizeBuffers target=chain#1 role=any queue=1 scope=begin_frame value=0 shown=DEVICE_REMOVED native=not_resized gate=open work=none",
+   "[flashgui] Failed to resize the swapchain buffers, HRESULT: -2005270523",
+   "[flashgui] Device lost, GetDeviceRemovedReason: 0x00000000",
+   "FINDING case=resize_removed action=public_result object=device_lost_reported queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=resize_removed result=red debug=clean"
+  ]
+ },
+ "resize_target_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=resize_target_removed call=GetBuffer target=chain#1 role=any queue=1 scope=begin_frame value=0 shown=DEVICE_REMOVED native=not_referenced gate=open work=none",
+   "[flashgui] Failed to recreate the render targets: Failed to get back buffer 0, HRESULT: -2005270523",
+   "",
+   "STATE case=resize_target_removed at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=resize_target_removed at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=resize_target_removed at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "PASS resize_target_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=resize_target_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=resize_target_removed result=verified debug=clean"
+  ]
+ },
+ "resize_desc_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=resize_desc_removed call=GetDesc1 target=chain#1 role=any queue=1 scope=begin_frame value=0 shown=DEVICE_REMOVED native=not_read gate=open work=none",
+   "[flashgui] Failed to recreate the render targets: Failed to get the swapchain description, HRESULT: -2005270523",
+   "",
+   "STATE case=resize_desc_removed at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=resize_desc_removed at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=resize_desc_removed at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "PASS resize_desc_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=resize_desc_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=4 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=16 device=S_OK",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=resize_desc_removed result=verified debug=clean"
+  ]
+ },
+ "statistics_query_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=statistics_query_removed call=CreateQueryHeap target=query role=any queue=1 scope=begin_frame value=0 shown=DEVICE_REMOVED native=not_created gate=closed work=pending",
+   "STATE case=statistics_query_removed at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:1,presents:1",
+   "STATE case=statistics_query_removed at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "PASS statistics_query_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=statistics_query_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=statistics_query_removed result=verified debug=clean"
+  ]
+ },
+ "statistics_readback_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=statistics_readback_removed call=CreateCommittedResource target=readback role=any queue=1 scope=begin_frame value=16 shown=DEVICE_REMOVED native=not_created gate=closed work=pending",
+   "STATE case=statistics_readback_removed at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:1,presents:1",
+   "STATE case=statistics_readback_removed at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "PASS statistics_readback_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=statistics_readback_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=statistics_readback_removed result=verified debug=clean"
+  ]
+ },
+ "load_texture_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=load_texture_removed call=CreateCommittedResource target=texture role=any queue=1 scope=load value=1 shown=DEVICE_REMOVED native=not_created gate=closed work=pending",
+   "[flashgui] Failed to create a texture, HRESULT: -2005270523",
+   "STATE case=load_texture_removed at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:1,presents:1",
+   "STATE case=load_texture_removed at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "PASS load_texture_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=load_texture_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=load_texture_removed result=verified debug=clean"
+  ]
+ },
+ "load_staging_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=load_staging_removed call=CreateCommittedResource target=upload role=any queue=1 scope=load value=4 shown=DEVICE_REMOVED native=not_created gate=closed work=pending",
+   "[flashgui] Failed to create a texture upload buffer, HRESULT: -2005270523",
+   "STATE case=load_staging_removed at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:1,presents:1",
+   "STATE case=load_staging_removed at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "PASS load_staging_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=load_staging_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=1 blocked=1 after=signals:2,waits:1,registrations:1,executes:1,presents:1",
+   "DRAINED queue#1 marker=18 device=S_OK",
+   "VERDICT case=load_staging_removed result=verified debug=clean"
+  ]
+ },
+ "startup_buffer_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=startup_buffer_removed call=CreateCommittedResource target=buffer role=any queue=1 scope=initialize value=12 shown=DEVICE_REMOVED native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create the quad buffer, HRESULT: -2005270523",
+   "",
+   "STATE case=startup_buffer_removed at=failed kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=startup_buffer_removed at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "PASS startup_buffer_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=startup_buffer_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=4 device=S_OK",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=startup_buffer_removed result=verified debug=clean"
+  ]
+ },
+ "startup_staging_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=startup_staging_removed call=CreateCommittedResource target=upload role=any queue=1 scope=initialize value=12 shown=DEVICE_REMOVED native=not_created gate=open work=none",
+   "[flashgui] Initialization failed: Failed to create the quad upload buffer, HRESULT: -2005270523",
+   "",
+   "STATE case=startup_staging_removed at=failed kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=startup_staging_removed at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "PASS startup_staging_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=startup_staging_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=4 device=S_OK",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=startup_staging_removed result=verified debug=clean"
+  ]
+ },
+ "startup_map_removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=startup_map_removed call=Map target=upload#4 role=any queue=1 scope=initialize value=12 shown=DEVICE_REMOVED native=not_mapped gate=open work=none",
+   "[flashgui] Initialization failed: Failed to map the quad upload buffer, HRESULT: -2005270523",
+   "",
+   "STATE case=startup_map_removed at=failed kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=startup_map_removed at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "PASS startup_map_removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=startup_map_removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 marker=4 device=S_OK",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=startup_map_removed result=verified debug=clean"
+  ]
+ },
+ "proof_device_read": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=proof_device_read call=GetCompletedValue target=fence#1 role=upload queue=1 scope=load value=5 shown=DEVICE_HUNG native=device_ok gate=open work=none",
+   "FINDING case=proof_device_read action=public_result object=image_from_a_lost_device queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=proof_device_read result=red debug=clean"
+  ]
+ },
+ "proof_device_wake": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=proof_device_wake call=WaitForSingleObject target=event#1 role=upload queue=1 scope=load value=5 shown=DEVICE_HUNG native=device_ok gate=open work=none",
+   "FINDING case=proof_device_wake action=public_result object=image_from_a_lost_device queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=proof_device_wake result=red debug=clean"
+  ]
+ },
+ "proof_slot_read": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=proof_slot_read call=GetCompletedValue target=fence#2 role=frame queue=1 scope=begin_frame value=1 shown=DEVICE_HUNG native=device_ok gate=open work=none",
+   "FINDING case=proof_slot_read action=public_result object=removal_not_reported queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=23 device=S_OK",
+   "VERDICT case=proof_slot_read result=red debug=clean"
+  ]
+ },
+ "proof_slot_wake": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=proof_slot_wake call=WaitForSingleObject target=event#2 role=frame queue=1 scope=begin_frame value=1 shown=DEVICE_HUNG native=device_ok gate=open work=none",
+   "FINDING case=proof_slot_wake action=public_result object=removal_not_reported queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=23 device=S_OK",
+   "VERDICT case=proof_slot_wake result=red debug=clean"
+  ]
+ },
+ "proof_flush_read": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=proof_flush_read call=GetCompletedValue target=fence#1 role=flush queue=1 scope=unload value=6 shown=DEVICE_HUNG native=device_ok gate=open work=none",
+   "FINDING case=proof_flush_read action=public_result object=removal_not_reported queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=proof_flush_read result=red debug=clean"
+  ]
+ },
+ "proof_flush_wake": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=proof_flush_wake call=WaitForSingleObject target=event#1 role=flush queue=1 scope=unload value=6 shown=DEVICE_HUNG native=device_ok gate=open work=none",
+   "FINDING case=proof_flush_wake action=public_result object=removal_not_reported queue=0 scope=none native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=15 device=S_OK",
+   "VERDICT case=proof_flush_wake result=red debug=clean"
+  ]
+ },
+ "latched_removed": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_removed call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=open work=none",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "FINDING case=latched_removed action=signal_reused object=fence#2 queue=1 scope=end_frame native=not_called gate=open work=none",
+   "DRAINED queue#1 device=removed",
+   "VERDICT case=latched_removed result=red debug=clean"
+  ]
+ },
+ "latched_removed_late": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=latched_removed_late call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=open work=none",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "STATE case=latched_removed_late at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=latched_removed_late at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "PASS latched_removed_late",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=latched_removed_late at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=3 pixels=3 faults=1 blocked=0 after=signals:1,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 device=removed",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=latched_removed_late result=verified debug=clean"
+  ]
+ },
+ "lost_wake": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=lost_wake call=WaitForSingleObject target=event#1 role=flush queue=1 scope=render_reset value=6 shown=WAIT_FAILED native=not_waited gate=closed work=pending",
+   "FINDING case=lost_wake action=unknown_event_closed object=event#1 queue=1 scope=render_reset native=not_called gate=open work=none",
+   "DRAINED queue#1 device=removed",
+   "VERDICT case=lost_wake result=red debug=clean"
+  ]
+ },
+ "removed": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[flashgui] Failed to present the swapchain, HRESULT: -2005270523",
+   "[flashgui] Device lost, GetDeviceRemovedReason: 0x887A0005",
+   "STATE case=removed at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=2 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "STATE case=removed at=fresh kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=5 pixels=3 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "PASS removed",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=removed at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=5 pixels=3 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "DRAINED queue#1 device=removed",
+   "DRAINED queue#2 marker=24 device=S_OK",
+   "VERDICT case=removed result=verified debug=clean"
+  ]
+ },
+ "removed_unlisted": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=removed_unlisted call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=DEVICE_REMOVED native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2005270523",
+   "[flashgui] Device lost, GetDeviceRemovedReason: 0x80070005",
+   "STATE case=removed_unlisted at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=1 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0",
+   "STATE case=removed_unlisted at=end kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=1 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "PASS removed_unlisted",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=removed_unlisted at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=0 pixels=0 faults=1 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "DRAINED queue#1 marker=13 device=S_OK",
+   "VERDICT case=removed_unlisted result=verified debug=clean"
+  ]
+ },
+ "two_contexts": {
+  "exit": 0,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "INJECT case=two_contexts call=Signal target=fence#2 role=frame queue=1 scope=end_frame value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "STATE case=two_contexts at=failed kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=2 classes=1 modules=0 pins=0 quits=0 presents=4 pixels=4 faults=1 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "STATE case=two_contexts at=end kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=5 pixels=5 faults=1 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "PASS two_contexts",
+   "Total: 1, passed: 1, failed: 0, skipped: 0",
+   "STATE case=two_contexts at=exit kept=none extra=none events=0 windows=0 visible=0 created=2 classes=0 modules=0 pins=0 quits=0 presents=5 pixels=5 faults=1 blocked=1 after=signals:1,waits:1,registrations:1,executes:0,presents:0",
+   "DRAINED queue#1 marker=13 device=S_OK",
+   "DRAINED queue#2 marker=36 device=S_OK",
+   "VERDICT case=two_contexts result=verified debug=clean"
+  ]
+ },
+ "upload_exhausted": {
+  "exit": 44,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "UNREACHED case=upload_exhausted fault=29",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=upload_exhausted result=unreached debug=clean"
+  ]
+ },
+ "module_pin": {
+  "exit": 44,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "INJECT case=module_pin call=Signal target=fence#2 role=frame queue=1 scope=none value=1 shown=E_FAIL native=not_issued gate=closed work=pending",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[flashgui] Failed to signal the frame fence, HRESULT: -2147467259",
+   "UNREACHED case=module_pin fault=1",
+   "DRAINED queue#1 marker=11 device=S_OK",
+   "VERDICT case=module_pin result=unreached debug=clean"
+  ]
+ },
+ "module_pin_collected": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "INJECT case=module_pin_collected call=SetEventOnCompletion target=fence#1 role=flush queue=1 scope=shutdown value=5 shown=E_OUTOFMEMORY native=not_armed gate=closed work=pending",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "[flashgui] Failed to wait for the upload fence, HRESULT: -2147024882",
+   "FINDING case=module_pin_collected action=release object=texture#1 queue=1 scope=shutdown native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=13 device=S_OK",
+   "VERDICT case=module_pin_collected result=red debug=clean"
+  ]
+ },
+ "guard_reset": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_reset action=allocator_reset object=allocator#2 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_reset result=red debug=clean"
+  ]
+ },
+ "guard_descriptor": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_descriptor action=srv_write object=heap#1:2 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_descriptor result=red debug=clean"
+  ]
+ },
+ "guard_publish": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_publish action=srv_publish object=texture#3 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_publish result=red debug=clean"
+  ]
+ },
+ "guard_mapped": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_mapped action=mapped_write object=upload#1 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_mapped result=red debug=clean"
+  ]
+ },
+ "guard_unmap": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_unmap action=unmap object=upload#1 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_unmap result=red debug=clean"
+  ]
+ },
+ "guard_event": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_event action=close_event object=event#4 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_event result=red debug=clean"
+  ]
+ },
+ "guard_resize": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_resize action=resize_buffers object=chain#1 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_resize result=red debug=clean"
+  ]
+ },
+ "guard_present": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_present action=present object=guard queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_present result=red debug=clean"
+  ]
+ },
+ "guard_window": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_window action=destroy_window object=window#1 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_window result=red debug=clean"
+  ]
+ },
+ "guard_window_again": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_window_again action=destroy_window_again object=window#1 queue=0 scope=guard native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_window_again result=red debug=clean"
+  ]
+ },
+ "guard_window_call": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_window_call action=window_call object=window#1 queue=0 scope=guard native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_window_call result=red debug=clean"
+  ]
+ },
+ "guard_quiet": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_quiet action=signal object=fence#2 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_quiet result=red debug=clean"
+  ]
+ },
+ "guard_release": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_release action=release object=texture#3 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_release result=red debug=clean"
+  ]
+ },
+ "guard_missed_release": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_missed_release action=missed_release object=texture#3 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_missed_release result=red debug=clean"
+  ]
+ },
+ "guard_unknown_event": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_unknown_event action=unknown_event_closed object=event#4 queue=0 scope=guard native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_unknown_event result=red debug=clean"
+  ]
+ },
+ "guard_unknown_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_unknown_wait action=unknown_event_waited object=event#4 queue=0 scope=guard native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_unknown_wait result=red debug=clean"
+  ]
+ },
+ "guard_poll": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_poll action=fence_polled object=fence#2 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_poll result=red debug=clean"
+  ]
+ },
+ "guard_sleep": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_sleep action=sleep object=none queue=0 scope=guard native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_sleep result=red debug=clean"
+  ]
+ },
+ "guard_swapchain": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_swapchain action=swapchain_index object=chain#1 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_swapchain result=red debug=clean"
+  ]
+ },
+ "guard_rasterize": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_rasterize action=rasterize object=font queue=0 scope=guard native=not_called gate=open work=none",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_rasterize result=red debug=clean"
+  ]
+ },
+ "guard_reused_value": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_reused_value action=signal_reused object=fence#2 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_reused_value result=red debug=clean"
+  ]
+ },
+ "guard_uncommitted_wait": {
+  "exit": 42,
+  "lines": [
+   "DX12 standalone Microsoft Basic Render Driver D3D layer=1 DXGI layer=1",
+   "[Shader Loader] Bytecode loaded: VS=6536B PS=6592B",
+   "FINDING case=guard_uncommitted_wait action=uncommitted_wait object=fence#2 queue=1 scope=guard native=not_called gate=closed work=pending",
+   "DRAINED queue#1 marker=14 device=S_OK",
+   "VERDICT case=guard_uncommitted_wait result=red debug=clean"
+  ]
+ }
+}

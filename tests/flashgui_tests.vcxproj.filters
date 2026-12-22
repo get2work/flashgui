@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="runner">
+      <UniqueIdentifier>{4eb48067-2e21-4db1-9892-17541c20a8cd}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="cases">
+      <UniqueIdentifier>{948d155b-d2ff-4dee-a709-15e369976b0f}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="test.h">
+      <Filter>runner</Filter>
+    </ClInclude>
+    <ClInclude Include="gpu_fixture.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClInclude Include="hosted_dx12_cases.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClInclude Include="hosted_dx12_fixture.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClInclude Include="hosted_fixture.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClInclude Include="pixel_scene.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClInclude Include="gpu_watchdog.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClInclude Include="owned_process.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClInclude Include="retention_policy.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClCompile Include="runner.cpp">
+      <Filter>runner</Filter>
+    </ClCompile>
+    <ClCompile Include="legacy_consumer.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="renderer_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="stats_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="input_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ansi_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="gpu_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="dx11_wait_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="gpu_fixture.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="lifecycle_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="combination_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="context_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="frame_outcome_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted_dx11_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted_dx12_fixture.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted_dx12_lifetime_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted_dx12_recovery_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted_dx12_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted_dx12_watch.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted_fixture.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted_frames_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="retention_policy_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="owned_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+  </ItemGroup>
+</Project>

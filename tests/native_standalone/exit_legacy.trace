@@ -1,0 +1,156 @@
+RegisterClassEx
+CreateWindowEx window#1
+ShowWindow 5
+CreateDXGIFactory2
+EnumAdapterByGpuPreference shown=WARP
+D3D12CreateDevice device#1
+CreateCommandQueue queue#1
+CreateSwapChainForHwnd chain#1 queue#1 window#1 800x600 count=2
+CreateCommandAllocator allocator#1
+CreateCommandList list#1 allocator#1
+Close list#1
+CreateFence fence#1
+CreateEvent event#1
+CreateDescriptorHeap heap#1 type=0 count=256
+CreateDescriptorHeap heap#2 type=2 count=2
+CreateCommandAllocator allocator#2
+CreateCommandList list#2 allocator#2
+Close list#2
+CreateFence fence#2
+CreateCommittedResource upload#1 1048576x1
+Map upload#1
+CreateEvent event#2
+CreateCommandAllocator allocator#3
+CreateCommandList list#3 allocator#3
+Close list#3
+CreateFence fence#3
+CreateCommittedResource upload#2 1048576x1
+Map upload#2
+CreateEvent event#3
+CreateRootSignature root#1
+CreateGraphicsPipelineState pso#1
+GetBuffer 0 backbuffer#1
+GetBuffer 1 backbuffer#2
+CreateCommittedResource buffer#1 32x1
+CreateCommittedResource upload#3 32x1
+Map upload#3
+Unmap upload#3
+Reset allocator#1
+Reset list#1 allocator#1
+CopyBufferRegion buffer#1 upload#3
+ResourceBarrier buffer#1 0x400-0x1
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=1
+GetCompletedValue fence#1 = 1
+Release upload#3
+CreateCommittedResource buffer#2 12x1
+CreateCommittedResource upload#4 12x1
+Map upload#4
+Unmap upload#4
+Reset allocator#1
+Reset list#1 allocator#1
+CopyBufferRegion buffer#2 upload#4
+ResourceBarrier buffer#2 0x400-0x1
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=2
+GetCompletedValue fence#1 = 2
+Release upload#4
+CreateCommittedResource texture#1 1x1
+CreateCommittedResource upload#5 4x1
+Reset allocator#1
+Reset list#1 allocator#1
+Map upload#5
+Unmap upload#5
+CopyTextureRegion texture#1 upload#5
+ResourceBarrier texture#1 0x400-0x80
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=3
+GetCompletedValue fence#1 = 3
+CreateShaderResourceView heap#1:0 texture#1
+Release upload#5
+CreateCommittedResource texture#2 1x1
+CreateCommittedResource upload#6 4x1
+Reset allocator#1
+Reset list#1 allocator#1
+Map upload#6
+Unmap upload#6
+CopyTextureRegion texture#2 upload#6
+ResourceBarrier texture#2 0x400-0x80
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=4
+GetCompletedValue fence#1 = 4
+CreateShaderResourceView heap#1:1 texture#2
+Release upload#6
+CreateCommittedResource texture#3 1x1
+CreateCommittedResource upload#7 4x1
+Reset allocator#1
+Reset list#1 allocator#1
+Map upload#7
+Unmap upload#7
+CopyTextureRegion texture#3 upload#7
+ResourceBarrier texture#3 0x400-0x80
+Close list#1
+ExecuteCommandLists queue#1 list#1
+Signal queue#1 fence#1 value=5
+GetCompletedValue fence#1 = 5
+CreateShaderResourceView heap#1:2 texture#3
+Release upload#7
+GetCompletedValue fence#2 = 0
+Reset allocator#2
+Reset list#2 allocator#2
+ResourceBarrier backbuffer#1 0x0-0x4
+SetGraphicsRootDescriptorTable heap#1:2
+DrawIndexedInstanced list#2 instances=2 first=0
+ResourceBarrier backbuffer#1 0x4-0x0
+Close list#2
+test: gate closed queue#1
+ExecuteCommandLists queue#1 list#2
+Signal queue#1 fence#2 value=1
+Present chain#1 interval=1 flags=0x0 = 0x087a0001
+STATE case=exit_legacy at=end kept=device:1,queue:1,chain:1,allocator:3,list:3,fence:3,heap:2,root:1,pso:1,texture:3,buffer:2,upload:2,backbuffer:2 extra=factory:1,adapter:1,dwrite:1 events=3 windows=1 visible=1 created=1 classes=1 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=0 after=signals:0,waits:0,registrations:0,executes:0,presents:0
+Signal queue#1 fence#1 value=6
+GetCompletedValue fence#1 = 5
+SetEventOnCompletion fence#1 value=6 event#1
+test: blocked event#1
+test: gate opened queue#1
+WaitForSingleObject event#1 = 0x0
+Release texture#1
+Release texture#2
+Release texture#3
+Release backbuffer#1
+Release backbuffer#2
+Release upload#1
+Release allocator#2
+Release list#2
+Release fence#2
+CloseHandle event#2
+Release upload#2
+Release allocator#3
+Release list#3
+Release fence#3
+CloseHandle event#3
+CloseHandle event#1
+Release dwrite#1
+Release buffer#2
+Release buffer#1
+Release fence#1
+Release list#1
+Release allocator#1
+Release heap#1
+Release heap#2
+Release pso#1
+Release root#1
+Release chain#1
+Release queue#1
+Release device#1
+Release adapter#1
+Release factory#1
+DestroyWindow window#1 = 1
+UnregisterClass
+STATE case=exit_legacy at=exit kept=none extra=none events=0 windows=0 visible=0 created=1 classes=0 modules=0 pins=0 quits=0 presents=1 pixels=0 faults=0 blocked=1 after=signals:0,waits:0,registrations:0,executes:0,presents:0
+DRAINED queue#1 marker=15 device=S_OK
+VERDICT case=exit_legacy result=verified debug=clean

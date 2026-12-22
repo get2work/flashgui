@@ -40,13 +40,49 @@
     <ClInclude Include="include\flashgui\draw_list.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\flashgui\drawing.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\frame_stats.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="include\flashgui\handles.h">
       <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\hosted.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="ansi_input.h">
+      <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="backend.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="frame_stats.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="hosted_backend.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="hosted_frames.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="hosted_uploads.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="image_decoder.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="resources.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="dx11_backend.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="dx11_hosted_backend.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="dx11_pipeline.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="dx12_backend.h">
@@ -58,7 +94,19 @@
     <ClInclude Include="dx12_pso_builder.h">
       <Filter>src\helpers</Filter>
     </ClInclude>
+    <ClInclude Include="dx12_custody.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="dx12_frame_resource.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="dx12_hosted_backend.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="dx12_hosted_inventory.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="dx12_pipeline.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="fonts.h">
@@ -108,7 +156,25 @@
     <ClCompile Include="dx11_backend.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="dx11_hosted_backend.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="dx11_pipeline.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="hosted.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="dx12_backend.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="dx12_custody.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="dx12_hosted_backend.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="dx12_pipeline.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="fonts.cpp">
@@ -121,6 +187,9 @@
       <Filter>src\shaders</Filter>
     </ClCompile>
     <ClCompile Include="renderer.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="image_decoder.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="input.cpp">

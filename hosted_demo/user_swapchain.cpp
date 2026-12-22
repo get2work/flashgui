@@ -25,12 +25,6 @@ c_user_swapchain::~c_user_swapchain() {
 }
 
 void c_user_swapchain::create(HWND hwnd, UINT buffer_count) {
-#ifdef _DEBUG
-	ComPtr<ID3D12Debug> debug;
-	if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
-		debug->EnableDebugLayer();
-#endif
-
 	ComPtr<IDXGIFactory2> factory;
 	throw_on_failure(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "create the dxgi factory");
 	throw_on_failure(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)), "create the device");

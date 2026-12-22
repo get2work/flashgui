@@ -1,0 +1,7 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+	<!-- reference evaluation inherits global properties, so expand the project name here -->
+	<PropertyGroup Condition="'$(flashgui_compile_dir)' != ''">
+		<IntDir>$(flashgui_compile_dir)\$(MSBuildProjectName)\obj\</IntDir>
+		<OutDir>$(flashgui_compile_dir)\$(MSBuildProjectName)\bin\</OutDir>
+	</PropertyGroup>
+</Project>
