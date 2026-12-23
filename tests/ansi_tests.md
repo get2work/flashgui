@@ -23,7 +23,7 @@ Check `%ERRORLEVEL%` after **each** invocation: 0 pass, 1 failure, 2 invalid sel
 
 ## Deterministic decoder cases
 
-`ansi_decode_932`, `ansi_decode_1252` and `ansi_decode_fallback` (in `flashgui_tests` only) exercise the production decoder in [ansi_input.h](../flashgui/ansi_input.h) directly with explicit code pages, including zero and absent pages. They need no loaded layout and do not run a window, so they do not replace the layout cases below. 2026-12-21: all three and `ansi_acp_932` passed; the two layout skips are unchanged.
+`ansi_decode_932`, `ansi_decode_1252` and `ansi_decode_fallback` (in `flashgui_tests` only) exercise the production decoder in [ansi_input.h](../flashgui/ansi_input.h) directly with explicit code pages, including zero and absent pages. They need no loaded layout and do not run a window, so they do not replace the layout cases below. 2026-12-21: all three and `ansi_acp_932` passed; the two layout cases skipped. 2026-12-23, with the Japanese layout installed: `ansi_japanese_layout` passed (HKL `04110411`, code page 932, U+3042) and `ansi_acp_932` passed, both in Debug and Release; `ansi_layout_fallback` still skips, because no loaded layout reports code page zero. The complete suite was not repeated.
 
 ## What the traces mean
 

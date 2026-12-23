@@ -126,8 +126,8 @@ namespace fgui::tests::dx12 {
 				c_scope scope("shutdown");
 				m_context.shutdown();
 			}
-			const auto custody = get_custody_stats();
-			note("test: custody entries=%u retained=%u bytes=%llu references=%d", custody.m_entries, custody.m_retained, custody.m_retained_bytes, held());
+			const auto custody = get_retention_stats();
+			note("test: custody entries=%u retained=%u bytes=%llu references=%d", custody.m_entries, custody.m_retained_entries, custody.m_retained_bytes, held());
 			require(retained || (!held() && !custody.m_entries), "references after shutdown");
 		}
 

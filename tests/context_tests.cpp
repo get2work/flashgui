@@ -124,8 +124,8 @@ namespace {
 	}
 
 	void check_custody(uint32_t entries, uint32_t retained = 0) {
-		const auto stats = get_custody_stats();
-		FGUI_CHECK(stats.m_entries == entries && stats.m_retained == retained && !stats.m_retained_bytes);
+		const auto stats = get_retention_stats();
+		FGUI_CHECK(stats.m_entries == entries && stats.m_retained_entries == retained && !stats.m_retained_bytes);
 	}
 
 	// a refused setup reports itself, which the isolated runner would take for an unexpected error
@@ -692,7 +692,7 @@ FGUI_TEST(context_worker_reset_dx12) {
 			render->end_frame();
 			render.reset();
 		}).join();
-		check_custody(1);
+		check_custody(1, 1); // still takes its place until the window goes
 		FGUI_CHECK(IsWindow(hwnd));
 		window.reset();
 		FGUI_CHECK(!IsWindow(hwnd));
@@ -710,8 +710,8 @@ FGUI_TEST(context_worker_reset_dx12) {
 	backend.upload_event.m_delivery = s_fence_event::delivery::unknown;
 	std::thread([] { render.reset(); }).join();
 	window.reset();
-	auto stats = get_custody_stats();
-	FGUI_CHECK(stats.m_entries == 1 && stats.m_retained == 1 && stats.m_retained_bytes == bytes);
+	auto stats = get_retention_stats();
+	FGUI_CHECK(stats.m_entries == 1 && stats.m_retained_entries == 1 && stats.m_retained_bytes == bytes);
 	FGUI_CHECK(entry.m_inventory->device.Get() == device && IsWindow(hwnd) && !IsWindowVisible(hwnd));
 	entry.m_inventory->upload_event.m_delivery = s_fence_event::delivery::idle;
 	FGUI_CHECK(initialize(2) && !IsWindow(hwnd));
@@ -735,7 +735,7 @@ FGUI_TEST(context_split_reset_dx12) {
 			window.reset();
 		else
 			render.reset();
-		check_custody(1);
+		check_custody(1, !window_first); // without its renderer nothing uses the context any more
 		FGUI_CHECK(IsWindow(hwnd) && !IsWindowVisible(hwnd) == window_first);
 		for (int i = 0; i < 2; ++i) {
 			render.reset();
@@ -818,8 +818,8 @@ FGUI_TEST(context_unknown_event_dx12) {
 
 		context.shutdown();
 		FGUI_CHECK(initialize(context, 2));
-		const auto stats = get_custody_stats();
-		FGUI_CHECK(stats.m_entries == 2 && stats.m_retained == 1 && stats.m_retained_bytes == bytes);
+		const auto stats = get_retention_stats();
+		FGUI_CHECK(stats.m_entries == 2 && stats.m_retained_entries == 1 && stats.m_retained_bytes == bytes);
 		FGUI_CHECK(IsWindow(hwnd) && !IsWindowVisible(hwnd));
 		const auto& kept = *entry.m_inventory;
 		FGUI_CHECK(kept.device.Get() == device && kept.own_swapchain && kept.back_buffers.size() == 2);
@@ -929,8 +929,8 @@ FGUI_TEST(context_stopped_dx12) {
 		const auto texture = backend.textures[2].Get();
 		const auto bytes = backend.m_bytes;
 		context.shutdown();
-		auto stats = get_custody_stats();
-		FGUI_CHECK(stats.m_entries == 2 && stats.m_retained == 1 && stats.m_retained_bytes == bytes && IsWindow(hwnd));
+		auto stats = get_retention_stats();
+		FGUI_CHECK(stats.m_entries == 2 && stats.m_retained_entries == 1 && stats.m_retained_bytes == bytes && IsWindow(hwnd));
 		FGUI_CHECK(entry.m_inventory->textures[2].Get() == texture && entry.m_inventory->m_last_issue == issue);
 
 		FGUI_CHECK(initialize(context, 2) && !IsWindow(hwnd));
@@ -1325,4 +1325,860 @@ FGUI_TEST(context_external_dx12) {
 	verify_frame(*render, other, 4);
 	gpu.present();
 	gpu.finish();
+}
+
+namespace {
+	// a host with everything that any of the ten kinds of setup needs, on WARP
+	struct s_hosts {
+		std::unique_ptr<HWND__, decltype(&DestroyWindow)> m_window = hidden_window(), m_target12 = hidden_window(), m_target11 = hidden_window();
+		ComPtr<ID3D12Device> m_dx12;
+		ComPtr<ID3D12CommandQueue> m_queue;
+		ComPtr<IDXGISwapChain3> m_chain12;
+		ComPtr<ID3D11Device> m_dx11;
+		ComPtr<ID3D11DeviceContext> m_immediate;
+		ComPtr<IDXGISwapChain> m_chain11;
+
+		s_hosts() {
+			ComPtr<IDXGIFactory4> factory;
+			ComPtr<IDXGIAdapter1> warp;
+			FGUI_CHECK(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)) == S_OK && factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)) == S_OK);
+			FGUI_CHECK(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_dx12)) == S_OK);
+			const D3D12_COMMAND_QUEUE_DESC direct{ D3D12_COMMAND_LIST_TYPE_DIRECT };
+			FGUI_CHECK(m_dx12->CreateCommandQueue(&direct, IID_PPV_ARGS(&m_queue)) == S_OK);
+			DXGI_SWAP_CHAIN_DESC1 desc{ 160, 120, DXGI_FORMAT_R8G8B8A8_UNORM, FALSE, { 1, 0 }, DXGI_USAGE_RENDER_TARGET_OUTPUT, 2 };
+			desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+			ComPtr<IDXGISwapChain1> created;
+			FGUI_CHECK(factory->CreateSwapChainForHwnd(m_queue.Get(), m_target12.get(), &desc, nullptr, nullptr, &created) == S_OK);
+			FGUI_CHECK(created.As(&m_chain12) == S_OK);
+
+			DXGI_SWAP_CHAIN_DESC old{};
+			old.BufferDesc.Width = 160;
+			old.BufferDesc.Height = 120;
+			old.BufferDesc.Format = desc.Format;
+			old.SampleDesc.Count = 1;
+			old.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+			old.BufferCount = 2;
+			old.OutputWindow = m_target11.get();
+			old.Windowed = TRUE;
+			old.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+			FGUI_CHECK(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+				nullptr, 0, D3D11_SDK_VERSION, &old, &m_chain11, &m_dx11, nullptr, &m_immediate) == S_OK);
+		}
+
+		s_hosted_dx11_config hosted11() const { return { m_dx11.Get(), m_immediate.Get() }; }
+		s_hosted_dx12_config hosted12() const { return { m_dx12.Get(), 3, DXGI_FORMAT_R8G8B8A8_UNORM }; }
+	};
+
+	enum class kind { standalone12, caller12, composition12, external12, standalone11, caller11, composition11, external11, hosted11, hosted12 };
+	constexpr kind kinds[] = { kind::standalone12, kind::caller12, kind::composition12, kind::external12, kind::standalone11, kind::caller11,
+		kind::composition11, kind::external11, kind::hosted11, kind::hosted12 };
+
+	bool start(c_context& context, kind mode, const s_hosts& hosts) {
+		const auto hwnd = hosts.m_window.get();
+		switch (mode) {
+		case kind::standalone12: return initialize(context, 2);
+		case kind::caller12: return initialize(context, hwnd, 2);
+		case kind::composition12: return initialize(context, hwnd, 2, true);
+		case kind::external12: return initialize(context, 2, hosts.m_chain12.Get(), hosts.m_queue.Get());
+		case kind::standalone11: return initialize_dx11(context, 2);
+		case kind::caller11: return initialize_dx11(context, hwnd, 2);
+		case kind::composition11: return initialize_dx11(context, hwnd, 2, true);
+		case kind::external11: return initialize_dx11(context, 2, hosts.m_chain11.Get());
+		case kind::hosted11: return static_cast<bool>(initialize_hosted(context, hosts.hosted11()));
+		default: return static_cast<bool>(initialize_hosted(context, hosts.hosted12()));
+		}
+	}
+
+	// what a call writes to std::cerr on purpose. the isolated runner takes a line of the library for an unexpected error
+	class c_errors {
+	public:
+		c_errors() : m_original(std::cerr.rdbuf(m_log.rdbuf())) {}
+		~c_errors() { std::cerr.rdbuf(m_original); }
+		c_errors(const c_errors&) = delete;
+		c_errors& operator=(const c_errors&) = delete;
+	private:
+		std::ostringstream m_log;
+		std::streambuf* m_original;
+	};
+}
+
+// one value out of range fails every setup, also in modes that do not use the value, and leaves nothing behind
+FGUI_TEST(context_config) {
+	if (!owned_worker("context_config"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	static_assert(s_context_config{}.m_wait_timeout_ms == 5000 && s_context_config{}.m_recovery_attempts == 3);
+	static_assert(s_context_config{}.m_memory_limit == 512ull * 1024 * 1024);
+	const s_hosts hosts;
+	const auto make = [](uint32_t capacity, uint32_t timeout, uint32_t attempts, uint64_t limit) {
+		s_context_config config;
+		config.m_resource_capacity = capacity;
+		config.m_wait_timeout_ms = timeout;
+		config.m_recovery_attempts = attempts;
+		config.m_memory_limit = limit;
+		return config;
+	};
+	const s_context_config refused[] = { make(4, 0, 3, 1), make(4, 600001, 3, 1), make(4, UINT32_MAX, 3, 1), make(4, 5000, 0, 1),
+		make(4, 5000, 17, 1), make(4, 5000, UINT32_MAX, 1), make(4, 5000, 3, 0), make(0, 5000, 3, 1), make(255, 5000, 3, 1) };
+	const s_context_config accepted[] = { make(1, 1, 1, UINT64_MAX), make(254, 600000, 16, UINT64_MAX), make(4, 5000, 3, 512ull * 1024 * 1024) };
+
+	for (const auto mode : kinds) {
+		for (const auto& config : refused) {
+			c_context context(config);
+			bool started = false;
+			auto status = hosted_status::invalid_argument;
+			{
+				const c_errors quiet;
+				if (mode == kind::hosted11)
+					status = initialize_hosted(context, hosts.hosted11()).m_status;
+				else if (mode == kind::hosted12)
+					status = initialize_hosted(context, hosts.hosted12()).m_status;
+				else
+					started = start(context, mode, hosts);
+			}
+			if (started || status != hosted_status::invalid_argument)
+				std::printf("mode %d accepted timeout %u attempts %u limit %llu\n", int(mode), config.m_wait_timeout_ms, config.m_recovery_attempts, config.m_memory_limit);
+			FGUI_CHECK(!started && status == hosted_status::invalid_argument);
+			check_idle(context);
+			check_custody(0);
+		}
+		for (const auto& config : accepted) {
+			c_context context(config);
+			// 1 ms is a valid limit, but the uploads of a setup can really take longer. a refused value fails every time
+			bool started = false;
+			for (int tries = config.m_wait_timeout_ms == 1 ? 19 : 0; tries && !started; --tries) {
+				const c_errors quiet;
+				started = start(context, mode, hosts);
+				if (!started)
+					Sleep(20);
+			}
+			if (!started)
+				started = start(context, mode, hosts);
+			if (!started)
+				std::printf("mode %d refused timeout %u attempts %u limit %llu\n", int(mode), config.m_wait_timeout_ms, config.m_recovery_attempts, config.m_memory_limit);
+			FGUI_CHECK(started && context.get_renderer());
+			check_counts(*context.get_renderer(), config.m_resource_capacity, 0, 0, 0);
+			context.shutdown();
+			check_idle(context);
+		}
+	}
+	// the globals have no configuration and use the defaults
+	FGUI_CHECK(initialize(2));
+	render.reset();
+	window.reset();
+	pump();
+	check_custody(0);
+}
+
+// what is left of one budget, without a gpu
+FGUI_TEST(wait_budget) {
+	using namespace std::chrono_literals;
+	c_wait_budget* slot = nullptr;
+	{
+		c_wait_budget outer(slot, 100);
+		FGUI_CHECK(slot == &outer && outer.left() == 100);
+		{
+			c_wait_budget inner(slot, 5000);
+			FGUI_CHECK(slot == &outer);
+			slot->charge(60ms, true);
+		}
+		FGUI_CHECK(slot == &outer && outer.left() == 40);
+		slot->charge(1us, true);
+		FGUI_CHECK(outer.left() == 40); // rounded up, so a wait is never shorter than what is left
+		slot->charge(39ms, true);
+		FGUI_CHECK(outer.left() == 1);
+		slot->charge(0ms, false);
+		FGUI_CHECK(!outer.left());
+		slot->charge(5ms, true);
+		FGUI_CHECK(!outer.left());
+	}
+	FGUI_CHECK(!slot);
+	{
+		// delivered, but later than it could last: a debugger held the process
+		c_wait_budget held(slot, 100);
+		held.charge(1min, true);
+		FGUI_CHECK(held.left() == 100);
+		held.charge(152ms, true);
+		FGUI_CHECK(held.left() == 100);
+		// it counts from what was left, not from the whole budget
+		held.charge(60ms, true);
+		held.charge(95ms, true);
+		FGUI_CHECK(held.left() == 40);
+	}
+	// up to 50 ms late is an ordinary wake that a timer tick delayed, and not free
+	for (const auto [spent, took] : { std::pair{ 0, 100 }, std::pair{ 0, 101 }, std::pair{ 0, 149 }, std::pair{ 60, 80 }, std::pair{ 99, 49 } }) {
+		c_wait_budget late(slot, 100);
+		late.charge(std::chrono::milliseconds(spent), true);
+		late.charge(std::chrono::milliseconds(took), true);
+		FGUI_CHECK(!late.left());
+	}
+	{
+		// the slot belongs to somebody else before the scope ends
+		std::optional<c_wait_budget> first(std::in_place, slot, 100);
+		first->close();
+		c_wait_budget next(slot, 500);
+		first.reset();
+		FGUI_CHECK(slot == &next && next.left() == 500);
+	}
+	{
+		c_wait_budget longest(slot, 600000);
+		FGUI_CHECK(longest.left() == 600000);
+	}
+	const c_wait_budget none;
+	FGUI_CHECK(!slot && !none.left());
+}
+
+namespace {
+	// a queue that stands still until the test lets it go on. nothing of the library is replaced, the clock is the real one
+	class c_stuck_queue {
+	public:
+		explicit c_stuck_queue(c_dx12_backend& backend) {
+			FGUI_CHECK(backend.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_fence)) == S_OK);
+			FGUI_CHECK(backend.cmd_queue->Wait(m_fence.Get(), 1) == S_OK);
+		}
+		~c_stuck_queue() { release(); }
+		c_stuck_queue(const c_stuck_queue&) = delete;
+		c_stuck_queue& operator=(const c_stuck_queue&) = delete;
+		void release() { m_fence->Signal(1); }
+	private:
+		ComPtr<ID3D12Fence> m_fence;
+	};
+
+	s_assets stuck_unload(c_context& context, std::optional<c_stuck_queue>& queue, uint32_t limit) {
+		auto& renderer = *context.get_renderer();
+		auto& backend = get_dx12(&renderer);
+		const auto assets = load(renderer, red);
+		queue.emplace(backend);
+		renderer.begin_frame();
+		draw(renderer, assets);
+		renderer.end_frame();
+		FGUI_CHECK(!backend.stopped());
+		const auto start = GetTickCount64();
+		renderer.unload_image(assets.m_image);
+		const auto elapsed = GetTickCount64() - start;
+		if (elapsed + 20 < limit || elapsed > limit + 3000)
+			std::printf("waited %llu ms of %u\n", elapsed, limit);
+		FGUI_CHECK(elapsed + 20 >= limit && elapsed <= limit + 3000);
+		FGUI_CHECK(backend.failure() == context_failure::wait_timeout && backend.stopped() && !is_device_lost(context) && !backend.texture_free_count());
+		return assets;
+	}
+}
+
+FGUI_TEST(context_wait_timeout_dx12) {
+	if (!owned_worker("context_wait_timeout_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	for (const uint32_t limit : { 200u, 2000u }) {
+		s_context_config config;
+		config.m_wait_timeout_ms = limit;
+		c_context context(config);
+		FGUI_CHECK(initialize(context, 2));
+		std::optional<c_stuck_queue> queue;
+		stuck_unload(context, queue, limit);
+		// a stopped context neither waits nor draws, and its shutdown returns with the queue still stuck
+		const auto start = GetTickCount64();
+		for (int i = 0; i < 10; ++i) {
+			context.get_renderer()->begin_frame();
+			context.get_renderer()->end_frame();
+		}
+		context.shutdown();
+		// hiding the window takes its time as well
+		const auto elapsed = GetTickCount64() - start;
+		if (elapsed >= 1000)
+			std::printf("ten frames and a shutdown took %llu ms\n", elapsed);
+		FGUI_CHECK(elapsed < 1000);
+		queue->release();
+		const auto& left = *custody_entry(1);
+		FGUI_CHECK(left.m_phase == custody_phase::retained && left.m_inventory->m_committed_value);
+		for (int i = 0; i < 400 && left.m_inventory->upload_fence->GetCompletedValue() < left.m_inventory->m_committed_value; ++i)
+			Sleep(5);
+		c_context next;
+		FGUI_CHECK(initialize(next, 2));
+		next.shutdown();
+		pump();
+		check_custody(0);
+	}
+}
+#include "hosted_fixture.h"
+namespace {
+	bool same(const s_context_status& a, const s_context_status& b) {
+		return a.m_state == b.m_state && a.m_failure == b.m_failure && a.m_first_failure == b.m_first_failure &&
+			a.m_uploads_stopped == b.m_uploads_stopped && a.m_recording_failed == b.m_recording_failed && a.m_error == b.m_error &&
+			a.m_attempts_left == b.m_attempts_left && a.m_events == b.m_events && a.m_native_resources == b.m_native_resources &&
+			a.m_bytes == b.m_bytes && a.m_peak_bytes == b.m_peak_bytes && a.m_descriptor_bytes == b.m_descriptor_bytes &&
+			a.m_memory_limit == b.m_memory_limit && a.m_rejections == b.m_rejections && a.m_last_rejection == b.m_last_rejection;
+	}
+
+	void check_status(const c_context& context, const s_context_status& wanted) {
+		const auto s = get_context_status(context);
+		if (!same(s, wanted))
+			std::printf("state %d failure %d first %d uploads %d recording %d error %d attempts %u events %u resources %u bytes %llu peak %llu limit %llu\n",
+				int(s.m_state), int(s.m_failure), int(s.m_first_failure), s.m_uploads_stopped, s.m_recording_failed, s.m_error, s.m_attempts_left,
+				s.m_events, s.m_native_resources, s.m_bytes, s.m_peak_bytes, s.m_memory_limit);
+		FGUI_CHECK(same(s, wanted));
+	}
+
+	// error: the HRESULT of the failure, 0 only without a failure and for a loss on d3d11
+	s_context_status plain(context_failure failure = context_failure::none, bool uploads = false, bool recording = false, HRESULT error = S_OK) {
+		s_context_status s;
+		s.m_error = error;
+		s.m_state = failure == context_failure::none ? context_state::healthy : context_state::terminal;
+		s.m_failure = s.m_first_failure = failure;
+		s.m_uploads_stopped = uploads;
+		s.m_recording_failed = recording;
+		return s;
+	}
+
+	void check_nothing(c_context& context) {
+		check_status(context, {});
+		FGUI_CHECK(!try_recover(context));
+	}
+
+	constexpr bool is_dx12(kind mode) { return mode < kind::standalone11 || mode == kind::hosted12; }
+	constexpr bool is_hosted(kind mode) { return mode == kind::hosted11 || mode == kind::hosted12; }
+}
+
+// the modes without custody. standalone d3d12 is in tests/native_standalone
+FGUI_TEST(context_status_modes) {
+	if (!owned_worker("context_status_modes"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	static_assert(noexcept(get_context_status()) && noexcept(try_recover()));
+	FGUI_CHECK(same(get_context_status(), {}) && !try_recover());
+	const s_hosts hosts;
+	for (const auto mode : kinds) {
+		if (is_hosted(mode))
+			continue;
+		c_context context;
+		check_nothing(context);
+		{
+			c_context wrong(s_context_config{ 0 });
+			const c_errors quiet;
+			FGUI_CHECK(!start(wrong, mode, hosts));
+			check_nothing(wrong);
+		}
+		FGUI_CHECK(start(context, mode, hosts));
+		const auto healthy = get_context_status(context);
+		FGUI_CHECK(healthy.m_state == context_state::healthy && healthy.m_failure == context_failure::none && try_recover(context));
+		if (mode == kind::standalone12)
+			FGUI_CHECK(healthy.m_events == 3 && healthy.m_attempts_left == 3 && healthy.m_bytes && healthy.m_native_resources && healthy.m_memory_limit == 512ull * 1024 * 1024);
+		else
+			check_status(context, plain());
+		auto& renderer = *context.get_renderer();
+		const auto assets = load(renderer, red);
+		renderer.begin_frame();
+		draw(renderer, assets);
+		FGUI_CHECK(!try_recover(context) && get_context_status(context).m_state == context_state::healthy);
+		renderer.end_frame();
+		FGUI_CHECK(try_recover(context));
+		if (mode != kind::standalone12)
+			check_status(context, plain());
+		context.shutdown();
+		check_nothing(context);
+	}
+	// the globals answer for themselves
+	FGUI_CHECK(initialize_dx11(2));
+	FGUI_CHECK(same(get_context_status(), plain()) && try_recover());
+	render.reset();
+	FGUI_CHECK(same(get_context_status(), {}) && !try_recover());
+	window.reset();
+}
+
+// caller window, composition and external: nobody asks the device, so a loss shows when a later call fails, and is final
+FGUI_TEST(context_status_failures_dx12) {
+	if (!owned_worker("context_status_failures_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	for (const auto mode : { kind::caller12, kind::composition12, kind::external12 }) {
+		const s_hosts hosts;
+		const auto frame = [](c_renderer& renderer, s_assets assets) {
+			renderer.begin_frame();
+			draw(renderer, assets);
+			renderer.end_frame();
+		};
+		{
+			c_context context;
+			FGUI_CHECK(start(context, mode, hosts));
+			auto& renderer = *context.get_renderer();
+			auto& backend = get_dx12(&renderer);
+			const auto assets = load(renderer, red);
+			// an allocator cannot be reset while its list records
+			FGUI_CHECK(backend.upload_list->Reset(backend.upload_allocator.Get(), nullptr) == S_OK);
+			{
+				const c_errors quiet;
+				FGUI_CHECK(!renderer.load_image(blue, 1, 1));
+			}
+			check_status(context, plain(context_failure::none, true));
+			FGUI_CHECK(try_recover(context));
+			frame(renderer, assets);
+			check_status(context, plain(context_failure::none, true));
+			context.shutdown();
+			check_nothing(context);
+		}
+		c_context context;
+		FGUI_CHECK(start(context, mode, hosts));
+		auto& renderer = *context.get_renderer();
+		const auto assets = load(renderer, red);
+		frame(renderer, assets);
+		renderer.wait_for_gpu();
+		ComPtr<ID3D12Device5> device;
+		FGUI_CHECK(get_dx12(&renderer).device.As(&device) == S_OK);
+		device->RemoveDevice();
+		check_status(context, plain());
+		FGUI_CHECK(try_recover(context));
+		{
+			const c_errors quiet;
+			for (int i = 0; i < 3; ++i)
+				frame(renderer, assets);
+			// presenting is the host's part, and nothing else of a removed device fails on warp
+			if (mode == kind::external12) {
+				check_status(context, plain());
+				constexpr UINT queue_signal = 14; // place in the com table
+				UINT calls = 0;
+				const c_dx11_hook failing(get_dx12(&renderer).cmd_queue.Get(), { queue_signal }, c_dx11_hook::refuse(1, DXGI_ERROR_DEVICE_REMOVED, calls, true));
+				frame(renderer, assets);
+				FGUI_CHECK(calls);
+			}
+			FGUI_CHECK(is_device_lost(context));
+			check_status(context, plain(context_failure::device_lost, false, false, DXGI_ERROR_DEVICE_REMOVED));
+			FGUI_CHECK(!try_recover(context));
+			context.shutdown();
+		}
+		check_nothing(context);
+	}
+}
+
+FGUI_TEST(context_status_recording_dx12) {
+	if (!owned_worker("context_status_recording_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	for (const auto mode : { kind::caller12, kind::composition12, kind::external12 }) {
+		const s_hosts hosts;
+		c_context context;
+		FGUI_CHECK(start(context, mode, hosts));
+		auto& renderer = *context.get_renderer();
+		auto& backend = get_dx12(&renderer);
+		const auto assets = load(renderer, red);
+		renderer.wait_for_gpu();
+		// an allocator cannot be reset while its list records, and what d3d12 says to that is what the status has to say
+		HRESULT refused = S_OK;
+		for (auto& fr : backend.frame_resources) {
+			FGUI_CHECK(fr.command_list->Reset(fr.command_allocator.Get(), nullptr) == S_OK);
+			refused = fr.command_allocator->Reset();
+			FGUI_CHECK(refused == E_FAIL);
+		}
+		{
+			const c_errors quiet;
+			renderer.begin_frame();
+			draw(renderer, assets);
+			renderer.end_frame();
+		}
+		check_status(context, plain(context_failure::recording_failed, false, true, refused));
+		FGUI_CHECK(!try_recover(context) && !is_device_lost(context));
+		// images do not need that list
+		FGUI_CHECK(renderer.load_image(blue, 1, 1));
+		check_status(context, plain(context_failure::recording_failed, false, true, refused));
+		context.shutdown();
+		check_nothing(context);
+	}
+}
+
+// the other way to lose a list: its Close fails
+FGUI_TEST(context_status_close_dx12) {
+	if (!owned_worker("context_status_close_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	constexpr UINT list_close = 9; // place in the com table
+	for (const auto mode : { kind::caller12, kind::composition12, kind::external12 }) {
+		const s_hosts hosts;
+		c_context context;
+		FGUI_CHECK(start(context, mode, hosts));
+		auto& renderer = *context.get_renderer();
+		const auto assets = load(renderer, red);
+		renderer.wait_for_gpu();
+		{
+			const c_errors quiet;
+			UINT calls = 0;
+			renderer.begin_frame();
+			draw(renderer, assets);
+			const c_dx11_hook failing(get_dx12(&renderer).frame_resources[0].command_list.Get(), { list_close }, c_dx11_hook::refuse(1, E_OUTOFMEMORY, calls, true));
+			renderer.end_frame();
+			FGUI_CHECK(calls);
+		}
+		check_status(context, plain(context_failure::recording_failed, false, true, E_OUTOFMEMORY));
+		FGUI_CHECK(!try_recover(context));
+		context.shutdown();
+		check_nothing(context);
+	}
+}
+
+// d3d11 makes a new list after a failure, so only a loss is final there. its code is not known to the status
+FGUI_TEST(context_status_failures_dx11) {
+	if (!owned_worker("context_status_failures_dx11"))
+		return;
+	disable_text_service();
+	const s_hosts hosts;
+	for (const auto mode : { kind::standalone11, kind::caller11, kind::composition11, kind::external11 }) {
+		c_context context;
+		FGUI_CHECK(start(context, mode, hosts));
+		auto& renderer = *context.get_renderer();
+		const auto assets = load(renderer, red);
+		const auto frame = [&] {
+			renderer.begin_frame();
+			draw(renderer, assets);
+			renderer.end_frame();
+		};
+		frame();
+		check_status(context, plain());
+		{
+			const c_errors quiet;
+			UINT calls = 0;
+			const c_dx11_hook removed(hosts.m_dx11.Get(), { get_device_removed_reason }, c_dx11_hook::refuse(1, DXGI_ERROR_DEVICE_HUNG, calls, true));
+			check_status(context, plain());
+			FGUI_CHECK(!calls);
+			frame();
+			FGUI_CHECK(calls && is_device_lost(context));
+		}
+		check_status(context, plain(context_failure::device_lost));
+		FGUI_CHECK(!try_recover(context));
+		context.shutdown();
+		check_nothing(context);
+	}
+}
+
+// the whole way with a queue that really stands still
+FGUI_TEST(context_recovery_dx12) {
+	if (!owned_worker("context_recovery_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	s_context_config config;
+	config.m_wait_timeout_ms = 200;
+	c_context context(config);
+	FGUI_CHECK(initialize(context, 2));
+	auto& renderer = *context.get_renderer();
+	renderer.set_frame_stats(true);
+	for (int i = 0; i < 3; ++i) {
+		std::optional<c_stuck_queue> queue;
+		const auto assets = i ? s_assets{ renderer.load_image(red, 1, 1), renderer.get_font(L"Verdana", 16) } : s_assets{};
+		if (i) {
+			queue.emplace(get_dx12(&renderer));
+			renderer.begin_frame();
+			draw(renderer, assets);
+			renderer.end_frame();
+			renderer.unload_image(assets.m_image);
+		} else
+			stuck_unload(context, queue, config.m_wait_timeout_ms);
+		FGUI_CHECK(get_context_status(context).m_state == context_state::recovering);
+		const auto start = GetTickCount64();
+		for (int n = 0; n < 50; ++n)
+			FGUI_CHECK(!try_recover(context));
+		FGUI_CHECK(GetTickCount64() - start < 150);
+		queue->release();
+		for (int n = 0; n < 200 && !try_recover(context); ++n)
+			Sleep(5);
+		FGUI_CHECK(try_recover(context) && get_context_status(context).m_state == context_state::healthy);
+		const auto image = renderer.load_image(blue, 1, 1);
+		FGUI_CHECK(image);
+		renderer.begin_frame();
+		draw(renderer, { image, renderer.get_font(L"Verdana", 16) });
+		renderer.end_frame();
+		s_frame_stats stats{};
+		const bool known = renderer.get_frame_stats(stats);
+		if (!known || !stats.m_submitted || stats.m_drawn_instances != 2)
+			std::printf("round %d: known %d skipped %d submitted %d presented %d drawn %llu\n", i, known, stats.m_skipped, stats.m_submitted, stats.m_presented, stats.m_drawn_instances);
+		FGUI_CHECK(known && stats.m_submitted && stats.m_drawn_instances == 2); // its window is covered, so Present may say occluded
+		renderer.unload_image(image);
+	}
+	context.shutdown();
+	pump();
+	check_custody(0);
+}
+
+namespace {
+	constexpr UINT queue_signal_call = 14, allocator_reset_call = 8, list_reset_call = 10; // places in the com tables
+
+	void empty_frame(c_renderer& renderer) {
+		renderer.begin_frame();
+		renderer.end_frame();
+	}
+}
+
+// the code of the last attempt, whatever stopped the context first
+FGUI_TEST(context_recovery_error_dx12) {
+	if (!owned_worker("context_recovery_error_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	const HRESULT codes[] = { E_OUTOFMEMORY, E_INVALIDARG, DXGI_ERROR_INVALID_CALL };
+	for (const bool timeout : { false, true }) {
+		for (const uint32_t attempts : { 1u, 2u, 3u }) {
+			s_context_config config;
+			config.m_wait_timeout_ms = 200;
+			config.m_recovery_attempts = attempts;
+			c_context context(config);
+			FGUI_CHECK(initialize(context, 2));
+			auto& renderer = *context.get_renderer();
+			std::optional<c_stuck_queue> queue;
+			const auto first = timeout ? context_failure::wait_timeout : context_failure::signal_failed;
+			if (timeout) {
+				queue.emplace(get_dx12(&renderer));
+				for (int i = 0; i < 4; ++i)
+					empty_frame(renderer);
+			}
+			UINT calls = 0;
+			HRESULT code = E_FAIL;
+			const c_dx11_hook failing(get_dx12(&renderer).cmd_queue.Get(), { queue_signal_call }, [&](const std::function<HRESULT()>&, void* const*) {
+				++calls;
+				return code;
+			});
+			if (!timeout)
+				empty_frame(renderer);
+			const auto stopped = get_context_status(context);
+			FGUI_CHECK(stopped.m_failure == first && stopped.m_error == (timeout ? S_OK : E_FAIL) && calls == !timeout);
+			calls = 0;
+			for (uint32_t i = 0; i < attempts; ++i) {
+				FGUI_CHECK(get_context_status(context).m_state == context_state::recoverable && get_context_status(context).m_attempts_left == attempts - i);
+				code = codes[i];
+				FGUI_CHECK(!try_recover(context) && calls == i + 1);
+			}
+			for (int i = 0; i < 2; ++i) {
+				const auto s = get_context_status(context);
+				if (s.m_error != codes[attempts - 1])
+					std::printf("error 0x%08X after %u attempts, the last said 0x%08X\n", unsigned(s.m_error), attempts, unsigned(codes[attempts - 1]));
+				FGUI_CHECK(s.m_state == context_state::terminal && s.m_failure == context_failure::recovery_exhausted && s.m_first_failure == first && !s.m_attempts_left);
+				FGUI_CHECK(s.m_error == codes[attempts - 1]);
+				code = E_FAIL;
+				FGUI_CHECK(!try_recover(context) && calls == attempts);
+			}
+		}
+	}
+}
+
+// a frame list or its allocator cannot be reset any more, then an upload stops the context as well. only uploads come back
+FGUI_TEST(context_recovery_reset_dx12) {
+	if (!owned_worker("context_recovery_reset_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	for (const UINT refused : { allocator_reset_call, list_reset_call }) {
+		c_context context;
+		FGUI_CHECK(initialize(context, 2));
+		auto& renderer = *context.get_renderer();
+		auto& backend = get_dx12(&renderer);
+		const auto assets = load(renderer, red);
+		renderer.begin_frame();
+		draw(renderer, assets);
+		renderer.end_frame();
+		renderer.wait_for_gpu();
+		UINT resets = 0, calls = 0;
+		{
+			// the uploads have objects of their own, but these share one table
+			std::vector<void*> frames;
+			for (const auto& fr : backend.frame_resources)
+				frames.push_back(refused == allocator_reset_call ? static_cast<void*>(fr.command_allocator.Get()) : fr.command_list.Get());
+			IUnknown* const any = static_cast<IUnknown*>(frames.front());
+			const c_dx11_hook failing(any, { refused }, [&](const std::function<HRESULT()>& next, void* const* a) {
+				if (std::find(frames.begin(), frames.end(), a[0]) == frames.end())
+					return next();
+				++resets;
+				return E_OUTOFMEMORY;
+			});
+			renderer.begin_frame();
+			draw(renderer, assets);
+			renderer.end_frame();
+		}
+		FGUI_CHECK(resets == 1);
+		const auto poisoned = [&] {
+			const auto s = get_context_status(context);
+			FGUI_CHECK(s.m_state == context_state::terminal && s.m_failure == context_failure::recording_failed && s.m_first_failure == context_failure::recording_failed);
+			FGUI_CHECK(s.m_recording_failed && !s.m_uploads_stopped && s.m_error == E_OUTOFMEMORY && s.m_attempts_left == 3 && !is_device_lost(context));
+		};
+		poisoned();
+		{
+			const c_dx11_hook failing(backend.cmd_queue.Get(), { queue_signal_call }, c_dx11_hook::refuse(1, E_FAIL, calls, true));
+			FGUI_CHECK(!try_recover(context) && !calls); // nothing to recover, so nothing is sent
+			poisoned();
+			const c_errors quiet;
+			FGUI_CHECK(!renderer.load_image(blue, 1, 1) && calls == 1);
+			const auto s = get_context_status(context);
+			FGUI_CHECK(s.m_state == context_state::recoverable && s.m_failure == context_failure::signal_failed && s.m_first_failure == context_failure::recording_failed);
+			FGUI_CHECK(s.m_recording_failed && s.m_uploads_stopped && s.m_error == E_FAIL);
+		}
+		const auto freed = backend.texture_free_count();
+		for (int i = 0; i < 200 && get_context_status(context).m_state != context_state::terminal; ++i) {
+			FGUI_CHECK(!try_recover(context));
+			Sleep(5);
+		}
+		poisoned();
+		const auto image = renderer.load_image(blue, 1, 1);
+		FGUI_CHECK(image && renderer.is_valid(assets.m_image));
+		renderer.unload_image(image);
+		FGUI_CHECK(backend.texture_free_count() == freed + 1);
+		renderer.set_frame_stats(true);
+		for (int i = 0; i < 4; ++i) {
+			renderer.begin_frame();
+			draw(renderer, assets);
+			renderer.end_frame();
+			s_frame_stats stats{};
+			FGUI_CHECK(!renderer.get_frame_stats(stats) || !stats.m_submitted);
+		}
+		poisoned();
+		context.shutdown();
+		pump();
+		check_custody(0);
+	}
+}
+
+// the status says device_lost only if the device confirms it, because shutdown_hosted refuses until then
+FGUI_TEST(context_status_hosted_loss_dx12) {
+	if (!owned_worker("context_status_hosted_loss_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	constexpr UINT create_resource_call = 27, removed_reason_call = 37;
+	for (const HRESULT answer : { S_OK, E_FAIL, DXGI_ERROR_DEVICE_HUNG }) {
+		const s_hosts hosts;
+		c_context context;
+		FGUI_CHECK(initialize_hosted(context, hosts.hosted12()));
+		ComPtr<ID3D12CommandAllocator> allocator;
+		ComPtr<ID3D12GraphicsCommandList> list;
+		FGUI_CHECK(hosts.m_dx12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)) == S_OK);
+		FGUI_CHECK(hosts.m_dx12->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)) == S_OK);
+		s_hosted_dx12_frame frame;
+		frame.m_list = list.Get();
+		frame.m_width = 96;
+		frame.m_height = 64;
+		frame.m_pass = hosted_pass::native;
+		FGUI_CHECK(begin_frame_hosted(context, frame));
+		context.get_renderer()->draw_quad({ 0, 0 }, { 20, 20 }, { 1, 0, 0, 1 });
+		FGUI_CHECK(end_frame_hosted(context)); // never reported, so its objects are in doubt
+		{
+			const c_errors quiet;
+			HRESULT says = answer;
+			UINT created = 0;
+			const c_dx11_hook reason(hosts.m_dx12.Get(), { removed_reason_call }, [&](const std::function<HRESULT()>&, void* const*) { return says; });
+			const c_dx11_hook creation(hosts.m_dx12.Get(), { create_resource_call }, c_dx11_hook::refuse(1, DXGI_ERROR_DEVICE_REMOVED, created, true));
+			FGUI_CHECK(!context.get_renderer()->load_image(red, 1, 1) && created);
+			const auto expect = [&](context_failure failure, HRESULT error) {
+				const auto s = get_context_status(context);
+				if (s.m_failure != failure || s.m_error != error)
+					std::printf("device says 0x%08X: failure %d error 0x%08X instead of %d 0x%08X\n", unsigned(says), int(s.m_failure), unsigned(s.m_error), int(failure), unsigned(error));
+				FGUI_CHECK(s.m_state == context_state::terminal && s.m_failure == failure && s.m_first_failure == failure && s.m_error == error && is_device_lost(context));
+			};
+			const auto refused = [&](HRESULT error) {
+				for (int i = 0; i < 2; ++i) {
+					expect(context_failure::device_unconfirmed, error);
+					FGUI_CHECK(!try_recover(context) && shutdown_hosted(context).m_status == hosted_status::device_lost && context.get_renderer());
+				}
+			};
+			if (answer == S_OK)
+				refused(DXGI_ERROR_DEVICE_REMOVED);
+			else if (answer == E_FAIL)
+				refused(E_FAIL);
+			// the next check of the device finds a reason that counts
+			says = DXGI_ERROR_DEVICE_HUNG;
+			FGUI_CHECK(!try_recover(context));
+			expect(context_failure::device_lost, DXGI_ERROR_DEVICE_HUNG);
+			// and one that is confirmed stays so
+			says = S_OK;
+			FGUI_CHECK(!try_recover(context));
+			expect(context_failure::device_lost, DXGI_ERROR_DEVICE_HUNG);
+			says = DXGI_ERROR_DEVICE_HUNG;
+			FGUI_CHECK(shutdown_hosted(context) && get_context_status(context).m_state == context_state::inactive);
+		}
+		FGUI_CHECK(list->Close() == S_OK);
+	}
+}
+
+// only contexts with custody have limits. too much is retained and the context limit is one byte, nobody else notices
+FGUI_TEST(context_limits_modes) {
+	if (!owned_worker("context_limits_modes"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	{
+		// stopped as after a Signal that failed, so shutdown leaves it
+		c_context gone;
+		FGUI_CHECK(initialize(gone, 2));
+		auto& renderer = *gone.get_renderer();
+		auto& backend = get_dx12(&renderer);
+		renderer.begin_frame();
+		renderer.end_frame();
+		renderer.wait_for_gpu();
+		for (auto& fr : backend.frame_resources)
+			++fr.m_fence_reserved;
+		renderer.begin_frame();
+		renderer.end_frame();
+		FGUI_CHECK(backend.stopped());
+		gone.shutdown();
+	}
+	auto& entry = *custody_entry(1);
+	FGUI_CHECK(entry.m_phase == custody_phase::retained && entry.m_inventory);
+	entry.m_bytes = entry.m_inventory->m_bytes = get_retention_stats().m_retained_limit;
+
+	s_context_config config;
+	config.m_memory_limit = 1;
+	const s_hosts hosts;
+	for (const auto mode : kinds) {
+		if (is_hosted(mode) || mode == kind::standalone12)
+			continue;
+		c_context context(config);
+		FGUI_CHECK(start(context, mode, hosts));
+		auto& renderer = *context.get_renderer();
+		renderer.set_frame_stats(true);
+		const auto assets = load(renderer, red);
+		const std::vector<uint8_t> pixels(1024 * 1024 * 4, 255);
+		FGUI_CHECK(renderer.load_image(pixels.data(), 1024, 1024));
+		renderer.begin_frame();
+		for (int i = 0; i < 14000; ++i)
+			renderer.draw_quad({ 0, 0 }, { 1, 1 }, { 1.f, 0.f, 0.f, 1.f });
+		draw(renderer, assets);
+		renderer.end_frame();
+		s_frame_stats stats{};
+		FGUI_CHECK(renderer.get_frame_stats(stats) && stats.m_submitted && !stats.m_dropped_instances && stats.m_drawn_instances == 14002);
+		check_status(context, plain());
+		context.shutdown();
+	}
+	FGUI_CHECK(!get_retention_stats().m_rejections && get_retention_stats().m_retained_entries == 1);
+	// one context of the kind that has limits, and what is left goes with the next setup
+	c_context limited(config);
+	{
+		const c_errors quiet;
+		FGUI_CHECK(!initialize(limited, 2) && get_retention_stats().m_last_rejection == capacity_limit::context_bytes);
+	}
+	c_context next;
+	FGUI_CHECK(initialize(next, 2));
+	next.shutdown();
+	pump();
+	check_custody(0);
+}
+
+// the renderer is gone and its window is not. that counts as retained, but a later setup may only collect what nobody has any more
+FGUI_TEST(context_window_alive_dx12) {
+	if (!owned_worker("context_window_alive_dx12"))
+		return;
+	request_dx12_debug();
+	disable_text_service();
+	FGUI_CHECK(initialize(2));
+	const auto hwnd = window->handle;
+	render->begin_frame();
+	render->end_frame();
+	render.reset();
+	check_custody(1, 1);
+	c_context next;
+	FGUI_CHECK(initialize(next, 2));
+	FGUI_CHECK(IsWindow(hwnd) && window->handle == hwnd);
+	check_custody(2, 1);
+	next.shutdown();
+	window.reset();
+	FGUI_CHECK(!IsWindow(hwnd));
+	check_custody(0);
+	pump();
 }

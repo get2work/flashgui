@@ -242,6 +242,7 @@ namespace fgui {
 		};
 
 		c_renderer(std::unique_ptr<c_backend> backend, c_window* target, c_input& source, s_context_config config);
+		c_window* target_window() const noexcept; // null for a destroyed one if the backend knows, ask again after each call to it
 		void update_target_rect();
 		void push_instance(const s_shape_instance& instance, texture_handle texture = 0);
 		void record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation, texture_handle texture = 0);

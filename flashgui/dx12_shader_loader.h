@@ -20,6 +20,11 @@ namespace fgui {
 		HRESULT m_error;
 	};
 
+	// a memory limit refused a hosted setup
+	struct s_dx12_refusal : std::runtime_error {
+		using std::runtime_error::runtime_error;
+	};
+
 	class c_shader_loader {
 	public:
 		c_shader_loader() = default;

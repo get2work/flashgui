@@ -45,6 +45,8 @@ namespace fgui {
 		// drops the slots whose point has passed. true once none is left. one without a point stays, nobody can report it any more
 		bool settle() noexcept;
 
+		uint32_t resource_count() const noexcept; // buffers and textures
+
 		void release_all() noexcept;
 	};
 

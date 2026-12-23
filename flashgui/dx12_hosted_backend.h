@@ -12,7 +12,7 @@ namespace fgui {
 	// host's report or its fence says that the list is done, also past this object: see s_custody_entry
 	class c_dx12_hosted_backend : public c_hosted_backend, private s_hosted_inventory {
 	public:
-		c_dx12_hosted_backend() = default;
+		explicit c_dx12_hosted_backend(const s_context_config& config = {}) noexcept : m_config(config) {}
 		c_dx12_hosted_backend(const c_dx12_hosted_backend&) = delete;
 		c_dx12_hosted_backend& operator=(const c_dx12_hosted_backend&) = delete;
 		~c_dx12_hosted_backend() override { shutdown(); }
@@ -51,6 +51,7 @@ namespace fgui {
 		s_hosted_result check_shutdown() noexcept;
 
 		s_hosted_info info() const noexcept override;
+		s_context_status status() const noexcept override;
 		bool upload_pending(texture_handle texture) const noexcept override { return m_uploads.pending(texture); }
 
 		// without arm the frame is skipped
@@ -60,7 +61,7 @@ namespace fgui {
 		void abandon_frame() override;
 		texture_handle create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) override;
 		void destroy_texture(texture_handle texture) override;
-		uint32_t texture_free_count() const override { return m_freed_textures; }
+		uint32_t texture_free_count() const override { return m_freed_textures + retries(); }
 		void shutdown() override;
 		bool process_exiting() const noexcept override { return m_custody && m_custody->exiting(); }
 
@@ -84,6 +85,9 @@ namespace fgui {
 		ComPtr<ID3D12PipelineState>* find_pipeline(DXGI_FORMAT format, UINT samples) noexcept;
 		void create_pipeline(ComPtr<ID3D12PipelineState>& pipeline, DXGI_FORMAT format, UINT samples);
 
+		// setup only: throws s_dx12_refusal if a limit refuses what it creates next
+		void require_room(UINT64 bytes);
+
 		UINT64 resource_size(const D3D12_RESOURCE_DESC& desc) const noexcept;
 		HRESULT create_resource(D3D12_HEAP_TYPE type, const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state, ComPtr<ID3D12Resource>& resource) noexcept;
 		void release_resource(ComPtr<ID3D12Resource>& resource) noexcept;
@@ -94,6 +98,7 @@ namespace fgui {
 		hosted_status check_report(c_hosted_ticket ticket) noexcept;
 		s_hosted_result apply(const c_hosted_frames::s_change& change) noexcept;
 		void resolve(uint32_t slot) noexcept;
+		texture_handle add_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels);
 		void release_texture(uint32_t texture, uint32_t slot, const c_hosted_uploads::s_released& released) noexcept;
 		void log_unreported() noexcept;
 
@@ -102,6 +107,7 @@ namespace fgui {
 		void record_copies(ID3D12GraphicsCommandList* list, const s_copies& copies) noexcept;
 		void record_draws(const s_draw_list& list, size_t count, D3D12_GPU_VIRTUAL_ADDRESS instances, s_frame_stats* stats) noexcept;
 
+		const s_context_config m_config;
 		s_custody_entry* m_custody = nullptr; // from the end of initialize until shutdown
 		std::optional<c_hosted_frames> m_frames;
 		c_hosted_uploads m_uploads;

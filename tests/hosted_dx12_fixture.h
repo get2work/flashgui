@@ -227,7 +227,8 @@ namespace fgui::tests {
 			uint32_t m_missing = 0;
 		};
 
-		explicit c_dx12_ui(c_dx12_host& host, UINT frames = 3, DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM, UINT samples = 1);
+		explicit c_dx12_ui(c_dx12_host& host, UINT frames = 3, DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM, UINT samples = 1,
+			const s_context_config& context = {});
 		~c_dx12_ui();
 
 		c_context& context() { return m_context; }

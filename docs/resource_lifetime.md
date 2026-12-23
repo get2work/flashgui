@@ -2,7 +2,7 @@
 
 **Recording, execution and completion are different events.** A draw records a number, not an owning reference. `end_frame()` can submit work without waiting for it. Neither `Present` nor `post_present()` proves the GPU has stopped reading a texture. This is a source review; the failure cases below are not runtime results.
 
-**Current versus planned.** Everything describes current behavior except [Required direction, not implemented](#required-direction-not-implemented) and the parts of the [Owner-approved DX12 contract](#owner-approved-dx12-contract) not marked as merged. Do not rely on those when writing code against today's library. Slice 1a of that contract (standalone DX12 only) was accepted on 2026-12-22 (local evidence, WARP only).
+**Current versus planned.** Everything describes current behavior except [Required direction, not implemented](#required-direction-not-implemented) and the parts of the [Owner-approved DX12 contract](#owner-approved-dx12-contract) not marked as merged or implemented. Do not rely on those when writing code against today's library. Slice 1a of that contract (standalone DX12 only) was accepted on 2026-12-22 (local evidence, WARP only). Slice 1b (time limit, recovery, status, memory limits) is accepted on 2026-12-23 ([limits](handoff.md#slice-1b-cpu-cost); mainly WARP evidence, short runs on one graphics card).
 
 ## Ownership today
 
@@ -92,9 +92,9 @@ Owner authorized P03 on 2026-12-21 while P01-005/006 remain open ([decision](dec
 
 ## Owner-approved DX12 contract
 
-**Slice 1a (standalone DX12 only) was accepted on 2026-12-22 for local evidence. Nothing else in this section is implemented.** All evidence is from WARP: no hardware adapter, real device removal, visible window or performance was tested, and [benchmarks/controls](../benchmarks/controls/README.md) cannot be staged until its DX12 pin is renewed. The owner approved the [decisions](dx12_completion_decisions.md) on 2026-12-21. The revised [design](dx12_completion_design.md) passed independent architecture and GPU safety review (PASS WITH NOTES) for starting slice 1a; later slices keep their entry gates, so details can change. Until a mode is enrolled, its current behavior and [risks](#source-review-risks-and-proposed-test-oracles) above still apply.
+**Slice 1a (standalone DX12 only) was accepted on 2026-12-22 for local evidence. Slice 1b was accepted on 2026-12-23. Nothing else in this section is implemented.** The standalone evidence is mainly from WARP, with short [runs on one graphics card](handoff.md#first-graphics-card-run). No real device removal or visible window was tested, and no performance beyond the [slice 1b CPU cost](handoff.md#slice-1b-cpu-cost). The [benchmarks/controls](../benchmarks/controls/README.md) pin is renewed: staged and built, not started. The owner approved the [decisions](dx12_completion_decisions.md) on 2026-12-21. The revised [design](dx12_completion_design.md) passed independent architecture and GPU safety review (PASS WITH NOTES) for starting slice 1a; later slices keep their entry gates, so details can change. Until a mode is enrolled, its current behavior and [risks](#source-review-risks-and-proposed-test-oracles) above still apply.
 
-Slice 1a covers standalone custody and a fail-closed latch with waits still `INFINITE`; a failure there is final. Slice 1b adds deadlines, recovery, byte limits and public diagnostics.
+Slice 1a covers standalone custody and a fail-closed latch. Slice 1b adds time limits, recovery, byte limits and [public status](public_api.md#status-and-recovery). The byte limits also apply to hosted DX12.
 
 | Topic | Before slice 1a; still true in modes not enrolled | Approved contract | Slice |
 | --- | --- | --- | --- |
@@ -105,15 +105,15 @@ Slice 1a covers standalone custody and a fail-closed latch with waits still `INF
 | Unload during a failure | Texture released and slot credited although the flush failed | Handle dies at once; the slot stays occupied and is credited once, after proof | 1a, merged |
 | Standalone close | `WM_CLOSE` destroys the window at once | Hidden at once, an open frame is discarded, destroyed after GPU clearance. Recovery never reopens it. If destruction fails or is vetoed, the hidden window and its entry stay. A window with nothing submitted is destroyed at once. | 1a, merged |
 | Owner thread | Standalone windows must be destroyed on it | Any thread may drain and release a healthy context's GPU objects; window calls and the custody entry stay with the owner thread. If it ends before freeing the entry, the entry is orphaned until process exit. After whole-context teardown on another thread the window stays visible until the owner thread's next setup, so run `context.shutdown()` or `window.reset()` on the owner thread. | 1a, merged |
-| Module unload | Not protected | A DLL stays loaded while it has an enrolled context. The host must hold its own module reference until the shutdown call has returned. At process exit inside a DLL, no D3D, DXGI, DirectWrite or window object is released. | 1a, merged |
-| Waiting | `INFINITE` | One budget per outermost call for FlashGUI's own waits, 5 s by default. Time inside `Present`, `ResizeBuffers` or a driver is not bounded. | 1b, not implemented |
-| Recovery | None | Only through an explicit `try_recover`, never blocking, at most three recovery Signals by default | 1b, not implemented |
-| Memory limits | None | 8 contexts (1a), 33 events and 512 MiB per context. New work is refused while **retained** bytes are at or over 1 GiB. | 8 contexts: 1a, merged. The rest: 1b, not implemented |
+| Module unload | Not protected | A DLL stays loaded while it has an enrolled context. The host must hold its own module reference until the shutdown call has returned. At process exit inside a DLL, no D3D, DXGI, DirectWrite or window object is released. From 1b a stop that can still recover does not pin the DLL at once; handing over unproven work does, until the process exits. | 1a, merged; the last sentence 1b, accepted on 2026-12-23 |
+| Waiting | `INFINITE` | One budget per outermost call for FlashGUI's own waits, 5 s by default. Time inside `Present`, `ResizeBuffers` or a driver is not bounded. | 1b, accepted on 2026-12-23 |
+| Recovery | None | Only through an explicit `try_recover`, which never waits for the GPU; at most three recovery Signals per stop by default | 1b, accepted on 2026-12-23 |
+| Memory limits | None | 8 contexts (1a), 512 MiB per context. New work is refused while **retained** bytes are at or over 1 GiB. All of them apply to standalone and hosted DX12. | 8 contexts: 1a, merged. The rest: 1b, accepted on 2026-12-23 |
 
-Rules that hold in every enrolled mode (those about recovery and byte limits start with slice 1b; `try_recover` does not exist yet):
+Rules that hold in every enrolled mode (those about recovery and byte limits start with slice 1b):
 
 - The 1 GiB value is a threshold for new work, not a ceiling: retention always succeeds, so the default worst case is 8 x 512 MiB = 4 GiB. Healthy contexts do not count towards it. Nothing is freed, evicted or left unretained to satisfy a limit.
-- Existing frames, cleanup and recovery are never refused by a limit.
+- Existing frames, cleanup and recovery are never refused by a limit. A frame whose draws need a larger instance buffer loses the last ones.
 - Everything failure handling needs is reserved before the first Execute; that path allocates nothing.
 - A fence passing does not mean its event was delivered. An event is not reused or closed until its wake is consumed.
 - An orphaned entry permanently uses one of the eight entries, keeps only what it still holds and counts any retained bytes towards the 1 GiB threshold. Shut down on the owner thread and keep that thread alive while work is retained.
@@ -123,7 +123,7 @@ Rules that hold in every enrolled mode (those about recovery and byte limits sta
 - D3D12 has one device per adapter, and creating one fails while a removed device is still referenced. After loss, shut down **every** context on that adapter and drop your own references before initializing again. This is necessary but not always enough: an orphaned entry, or one retained for an unlisted reason, can block that adapter until process exit.
 - A program that never calls `try_recover` stays frozen. It can shut down and initialize again; that works only if an entry is free, the retained limit allows it and the device can be created. The old memory usually stays retained until exit.
 
-Only standalone is enrolled today. **Enrollment order:** standalone, caller-owned windows with a lease taken before setup, composition, then external swapchains through a separate checked API. If composition has no bounded way to detach from the compositor, work stops there for an owner decision. Existing caller-window and external calls keep the current contract and are never covered: the host must keep its swapchain, queue, device and window alive, and gets no proof that it may present, resize or destroy.
+Only standalone is enrolled today; hosted DX12 shares the eight entries and the byte limits, and neither waits nor recovers. **Enrollment order:** standalone, caller-owned windows with a lease taken before setup, composition, then external swapchains through a separate checked API. If composition has no bounded way to detach from the compositor, work stops there for an owner decision. Existing caller-window and external calls keep the current contract and are never covered: the host must keep its swapchain, queue, device and window alive, and gets no proof that it may present, resize or destroy.
 
 ## Required direction, not implemented
 

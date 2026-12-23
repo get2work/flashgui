@@ -1189,7 +1189,7 @@ FGUI_DX12_TEST(hosted_custody_dx12) {
 			const bool retained = state == left::recording_uploads || (state >= left::recorded && state != left::passed);
 			FGUI_CHECK(kept.empty() != retained);
 			check_custody(forever + retained, forever + retained);
-			FGUI_CHECK((get_custody_stats().m_retained_bytes != 0) == (forever + retained != 0));
+			FGUI_CHECK((get_retention_stats().m_retained_bytes != 0) == (forever + retained != 0));
 			if (!retained) {
 				FGUI_CHECK(watch.live_total() == live);
 			} else {
@@ -1890,7 +1890,7 @@ FGUI_DX12_TEST(hosted_bytes_dx12) {
 	auto& watch = c_dx12_watch::get();
 	const auto target = host.make_target();
 	const auto check_bytes = [&](const char* when) {
-		const auto stats = get_custody_stats();
+		const auto stats = get_retention_stats();
 		if (stats.m_retained_bytes != watch.live_bytes())
 			std::printf("%s: %llu bytes instead of %llu\n", when, static_cast<unsigned long long>(stats.m_retained_bytes), static_cast<unsigned long long>(watch.live_bytes()));
 		FGUI_CHECK(stats.m_retained_bytes == watch.live_bytes());
@@ -1966,7 +1966,7 @@ FGUI_DX12_TEST(hosted_bytes_dx12) {
 		watch.resolve(kept.front());
 		c_dx12_ui next(host);
 		next.start();
-		FGUI_CHECK(!get_custody_stats().m_retained_bytes);
+		FGUI_CHECK(!get_retention_stats().m_retained_bytes);
 		next.shutdown();
 	}
 	finish(host);

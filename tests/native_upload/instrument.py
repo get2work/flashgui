@@ -44,6 +44,13 @@ pipeline_census = {
 		'ExecuteCommandLists': 0, 'Signal': 0},
 }
 
+# since slice 1b. one more signal is for recovery and one more line for try_recover on another thread, 'Present' is also a word in a
+# message, and the status and the recovery read m_upload_failure
+budget_census = {
+	**pipeline_census,
+	'dx12_backend.cpp': {**pipeline_census['dx12_backend.cpp'], 'Present': 2, 'OutputDebugStringA': 22, 'm_upload_failure': 7, 'signal_upload': 4},
+}
+
 _report = 'OutputDebugStringA(message);\n}\n\nbool c_dx12_backend::upload_texture'
 _creates = [(old, new, heap) for heap in ('default_heap', 'upload_heap')
 	for old, new in (('throw_on_failure(', 'latch_and_throw('), ('if (failed(', 'if (resource_failed('))]
@@ -84,9 +91,9 @@ def merge(changes):
 	changes['dx12_custody.cpp'] = []
 
 
-def edit(text, name, changes, before=True, merged=False, pipeline=False):
+def edit(text, name, changes, before=True, merged=False, pipeline=False, budget=False):
 	code = re.sub(r'//.*', '', text)
-	checks = (census if before else pipeline_census if pipeline else merged_census if merged else candidate_census).get(name, {})
+	checks = (census if before else budget_census if budget else pipeline_census if pipeline else merged_census if merged else candidate_census).get(name, {})
 	for word, count in checks.items():
 		actual = len(re.findall(fr'\b{word}\b', code))
 		if actual != count:
@@ -214,10 +221,11 @@ def instrument(source, work, before=True):
 		changes['dx12_backend.cpp'][:] = [change for change in changes['dx12_backend.cpp'] if change[0] != table]
 		changes['dx12_pipeline.h'] = [('#pragma once', '#pragma once\n#include "probe.h"'),
 			('list->SetGraphicsRootDescriptorTable(1, srv);', 'list->SetGraphicsRootDescriptorTable(1, @bind(texture, srv));')]
+	budget = pipeline and 'class c_wait_budget' in (source / 'flashgui/backend.h').read_text(encoding='utf-8-sig')
 	units = []
 	for name, edits in changes.items():
 		folder = 'tests' if name.startswith('gpu_fixture') else 'flashgui'
-		text = edit((source / folder / name).read_text(encoding='utf-8-sig'), name, edits, before, merged, pipeline)
+		text = edit((source / folder / name).read_text(encoding='utf-8-sig'), name, edits, before, merged, pipeline, budget)
 		if name == 'flashgui.cpp' and not before:
 			text += '\n#include "fonts.cpp"\n'
 		with (work / name).open('x', encoding='utf-8', newline='\n') as output:

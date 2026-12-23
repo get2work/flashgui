@@ -17,6 +17,14 @@ namespace fgui {
 		return (static_cast<uint64_t>(static_cast<uint32_t>(id.HighPart)) << 32) | id.LowPart;
 	}
 
+	// every initialization checks all values, also those that its mode does not use
+	inline bool valid_config(const s_context_config& config) noexcept {
+		constexpr uint32_t longest_wait_ms = 600000, most_attempts = 16;
+		return config.m_resource_capacity && config.m_resource_capacity <= texture_capacity &&
+			config.m_wait_timeout_ms && config.m_wait_timeout_ms <= longest_wait_ms &&
+			config.m_recovery_attempts && config.m_recovery_attempts <= most_attempts && config.m_memory_limit;
+	}
+
 	class c_resources {
 	public:
 		explicit c_resources(s_context_config config = {}) : m_capacity(config.m_resource_capacity) {

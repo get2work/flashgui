@@ -67,7 +67,7 @@ callers. Collection acquisition is a separate unchecked case, discussed below.
 **DX11 hosted** (accepted on 2026-12-22) is a fourth mode with no window or swapchain: the host
 owns the device, immediate context, target and presentation, and `end_frame_hosted` replays the draw list into that
 context and restores its state ([design](hosted_rendering_design.md#8-dx11)).
-**DX12 hosted** (accepted on 2026-12-22, WARP only; the null-descriptor check on hardware is open) records into the host's
+**DX12 hosted** (accepted on 2026-12-22, WARP, plus short [runs on one graphics card](handoff.md#first-graphics-card-run)) records into the host's
 open list, and the host reports each frame's fate by ticket so that memory is reused only after proof
 ([completion](hosted_rendering_design.md#5-dx12-completion), [uploads](hosted_rendering_design.md#6-dx12-uploads),
 [recording](hosted_rendering_design.md#7-dx12-recording)).

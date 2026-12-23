@@ -51,8 +51,10 @@ void c_dx12_backend::initialize(IDXGISwapChain3* swapchain, ID3D12CommandQueue* 
 
 	m_custody = custody_entry(m_window.m_custody_slot);
 	m_contained = m_custody != nullptr;
-	if (m_contained)
+	if (m_contained) {
 		m_custody->activate();
+		m_limit = m_config.m_memory_limit;
+	}
 
 	if (hooked) {
 		// fgui::initialize refuses a missing queue before it gets here
@@ -83,6 +85,8 @@ void c_dx12_backend::initialize(IDXGISwapChain3* swapchain, ID3D12CommandQueue* 
 	const uint8_t transparent[4] = { 0, 0, 0, 0 };
 	if (!upload_texture(transparent_texture, 1, 1, transparent))
 		throw std::runtime_error("Failed to create the transparent texture");
+
+	m_advice = nullptr;
 }
 
 void c_dx12_backend::create_device_and_swapchain() {
@@ -166,7 +170,9 @@ void c_dx12_backend::create_device_and_swapchain() {
 
 	ComPtr<IDXGISwapChain1> swapchain1;
 
-	m_target_bytes = swapchain_size(swapchain_desc.Width, swapchain_desc.Height);
+	const UINT64 target_bytes = swapchain_size(swapchain_desc.Width, swapchain_desc.Height);
+	require_room(target_bytes);
+	m_target_bytes = target_bytes;
 	charge(m_target_bytes);
 
 	if (composition) {
@@ -284,6 +290,16 @@ void c_dx12_backend::create_targets() {
 	DXGI_SWAP_CHAIN_DESC1 desc{};
 	latch_and_throw(swapchain->GetDesc1(&desc), "get the swapchain description");
 
+	// what the swapchain has, whatever was asked for
+	if (m_contained) {
+		const UINT64 bytes = swapchain_size(desc.Width, desc.Height);
+		if (bytes > m_target_bytes)
+			charge(bytes - m_target_bytes);
+		else
+			credit(m_target_bytes - bytes);
+		m_target_bytes = bytes;
+	}
+
 	targets_ready = false;
 
 	if (desc.BufferCount == 0)
@@ -301,7 +317,9 @@ void c_dx12_backend::create_targets() {
 
 	for (s_frame_resource& fr : frame_resources) {
 		if (!fr.command_allocator) {
-			s_byte_charge bytes(*this, resource_size(CD3DX12_RESOURCE_DESC::Buffer(initial_upload_size)));
+			const UINT64 heap_bytes = resource_size(CD3DX12_RESOURCE_DESC::Buffer(initial_upload_size));
+			require_room(heap_bytes);
+			s_byte_charge bytes(*this, heap_bytes);
 			fr.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT, initial_upload_size);
 			bytes.keep();
 		}
@@ -386,6 +404,7 @@ void c_dx12_backend::create_quad_geometry() {
 		// Create default heap resource
 		CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
 		auto desc = CD3DX12_RESOURCE_DESC::Buffer(size);
+		require_room(2 * resource_size(desc)); // with its upload buffer
 		s_byte_charge bytes(*this, resource_size(desc));
 		latch_and_throw(device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc,
 			D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&out_resource)), "create the quad buffer");
@@ -448,20 +467,42 @@ void c_dx12_backend::resize(uint32_t new_width, uint32_t new_height) {
 	if (shut_down || device_lost || !swapchain)
 		return;
 
+	// 0 is the window's client size. dxgi may not pick it, the limit is asked for exactly what is created. after a refusal the
+	// window can be larger than it remembers, and minimized it has no client area
+	if (m_contained && (!new_width || !new_height)) {
+		const c_window* const window = window_gone() ? nullptr : &m_window;
+		RECT client{};
+		GetClientRect(window ? window->handle : nullptr, &client);
+		const bool empty = client.right <= 0 || client.bottom <= 0;
+		new_width = !empty ? static_cast<uint32_t>(client.right) : window ? window->width : target_desc.Width;
+		new_height = !empty ? static_cast<uint32_t>(client.bottom) : window ? window->height : target_desc.Height;
+	}
+
+	// the new buffers replace the old ones, so only what they need on top is new memory. asked while everything is still in
+	// place: a refusal goes on with the old size, and without targets it picks up the buffers that exist
+	const UINT64 target_bytes = hooked ? 0 : swapchain_size(new_width, new_height);
+	const UINT64 added_bytes = target_bytes > m_target_bytes ? target_bytes - m_target_bytes : 0;
+	const bool refused = added_bytes && !stopped() && !admit(added_bytes);
+	if (refused && !back_buffers.empty())
+		return;
+
 	release_resources();
 	if (stopped())
 		return;
 
 	// an external swapchain was already resized by its owner
-	if (!hooked) {
-		s_byte_charge bytes(*this, swapchain_size(new_width, new_height));
+	if (!hooked && !refused) {
+		s_byte_charge bytes(*this, added_bytes);
 		HRESULT hr = swapchain->ResizeBuffers(buffer_count, new_width, new_height, dxgiformat, swapchain_flags);
+		if (SUCCEEDED(hr)) {
+			bytes.keep();
+			if (target_bytes < m_target_bytes)
+				credit(m_target_bytes - target_bytes);
+			m_target_bytes = target_bytes;
+		}
 
-		// the old buffers are gone, their charge is the one to return
-		if (SUCCEEDED(hr))
-			std::swap(bytes.m_bytes, m_target_bytes);
-
-		// a failed resize leaves the old buffers in place, those are picked up again below
+		// a refused call leaves the old buffers in place, those are picked up again below. one that really failed has lost
+		// them, then there are no targets until the next resize
 		if (frame_failed(hr, "resize the swapchain buffers") && (device_lost || stopped()))
 			return;
 	}
@@ -558,6 +599,7 @@ bool c_dx12_backend::frame_failed(HRESULT hr, const char* what) {
 
 	if (removed && !device_lost) {
 		device_lost = true;
+		m_error = FAILED(reason) ? reason : hr;
 		if (auto stats = frame_stats())
 			discard_gpu_samples(*stats);
 		if (recording || frame_target)
@@ -577,8 +619,10 @@ static const char* failure_name(context_failure failure) noexcept {
 	switch (failure) {
 	case context_failure::recording_failed: return "recording_failed";
 	case context_failure::wait_setup_failed: return "wait_setup_failed";
+	case context_failure::wait_timeout: return "wait_timeout";
 	case context_failure::completion_unknown: return "completion_unknown";
 	case context_failure::signal_failed: return "signal_failed";
+	case context_failure::recovery_exhausted: return "recovery_exhausted";
 	case context_failure::counter_exhausted: return "counter_exhausted";
 	case context_failure::event_unknown: return "event_unknown";
 	case context_failure::device_unconfirmed: return "device_unconfirmed";
@@ -597,8 +641,9 @@ void c_dx12_backend::close_latch(s_context_failure failure) noexcept {
 		return report_failure(failure.m_error, failure.m_stage);
 
 	// the state comes first, closing the open list below can fail and get here again
-	const bool was_uncertain = uncertain();
+	const bool was_final = is_final(m_failure);
 	m_failure = failure.m_failure;
+	m_error = failure.m_error;
 	if (m_first_failure.m_failure == context_failure::none)
 		m_first_failure = failure;
 	m_stopped = true;
@@ -612,13 +657,14 @@ void c_dx12_backend::close_latch(s_context_failure failure) noexcept {
 		discard_gpu_samples(*stats);
 	abandon_frame();
 
-	if (uncertain() && !was_uncertain)
+	// every other stop can still end without anything left behind, shutdown pins if it does not
+	if (is_final(m_failure) && !was_final)
 		m_custody->pin_module();
 
 	char message[320];
-	sprintf_s(message, "[flashgui] DX12: failed to %s, the context stopped (%s, error 0x%08X, slot %d, fence %llu of %llu). Shut it down and initialize again\n",
+	sprintf_s(message, "[flashgui] DX12: failed to %s, the context stopped (%s, error 0x%08X, slot %d, fence %llu of %llu, %llu bytes held). %s\n",
 		failure.m_stage, failure_name(failure.m_failure), static_cast<unsigned>(failure.m_error), static_cast<int>(failure.m_slot),
-		failure.m_observed, failure.m_target);
+		failure.m_observed, failure.m_target, m_bytes, m_advice ? m_advice : recoverable() ? "Call try_recover after end_frame" : "Shut it down and initialize again");
 	OutputDebugStringA(message);
 }
 
@@ -638,6 +684,48 @@ void c_dx12_backend::latch_and_throw(HRESULT hr, const char* what) {
 	throw_on_failure(hr, what);
 }
 
+DWORD c_dx12_backend::wait_once(const s_fence_event& event, HRESULT& error) noexcept {
+	c_wait_budget& budget = *m_custody->m_budget;
+	s_frame_stats* stats = frame_stats();
+	c_stats_timer timer(stats ? &stats->m_gpu_wait_ns : nullptr);
+
+	// only the time in the wait counts, a deadline would also pass while a debugger holds the process
+	const auto start = std::chrono::steady_clock::now();
+	const DWORD result = WaitForSingleObject(event.m_handle, budget.left());
+	if (result == WAIT_FAILED)
+		error = HRESULT(GetLastError());
+	budget.charge(std::chrono::steady_clock::now() - start, result == WAIT_OBJECT_0);
+	return result;
+}
+
+DWORD c_dx12_backend::await_wake(s_fence_event& event, s_context_failure failure) noexcept {
+	const DWORD result = wait_once(event, failure.m_error);
+	// after a timeout the registration stays, the wake can still come
+	if (result != WAIT_TIMEOUT)
+		event.woken(result == WAIT_OBJECT_0);
+	if (result != WAIT_TIMEOUT && result != WAIT_OBJECT_0) {
+		failure.m_failure = context_failure::event_unknown;
+		close_latch(failure);
+	}
+	return result;
+}
+
+bool c_dx12_backend::await_wakes() noexcept {
+	bool settled = true;
+	each_event([&](s_fence_event& event) {
+		// the first one that does not come ends it, a stopped context waits for nothing
+		if (!settled || event.m_delivery == s_fence_event::delivery::idle)
+			return;
+
+		const s_context_failure failure{ context_failure::wait_timeout, S_OK, "wait for a late fence event" };
+		const DWORD result = event.m_delivery == s_fence_event::delivery::registered ? await_wake(event, failure) : WAIT_FAILED;
+		if (result == WAIT_TIMEOUT)
+			close_latch(failure);
+		settled = result == WAIT_OBJECT_0;
+	});
+	return settled;
+}
+
 bool c_dx12_backend::prove(ID3D12Fence* fence, UINT64 value, s_fence_event& event, const char* what, uint32_t slot) noexcept {
 	s_context_failure failure{ context_failure::completion_unknown, S_OK, what, value, 0, slot };
 	if (fence_proven(device.Get(), fence, value, &failure.m_observed))
@@ -649,11 +737,34 @@ bool c_dx12_backend::prove(ID3D12Fence* fence, UINT64 value, s_fence_event& even
 		return false;
 	}
 
+	const auto own = share_waits(); // does nothing if the call has opened one
+
+	// the budget is used up. what is registered stays so, the wake is owed also if the fence passed just now. only the fence
+	// counts, never the time
+	const auto run_out = [&] {
+		if (fence_proven(device.Get(), fence, value, &failure.m_observed))
+			return true;
+
+		failure.m_failure = failure.m_observed >= value ? context_failure::completion_unknown : context_failure::wait_timeout;
+		close_latch(failure);
+		return false;
+	};
+
+	// nothing is registered while an earlier wake is owed, it would pass for the new one
+	if (event.m_delivery == s_fence_event::delivery::registered) {
+		const DWORD result = await_wake(event, failure);
+		if (result != WAIT_OBJECT_0)
+			return result == WAIT_TIMEOUT && run_out();
+	}
+
 	failure.m_failure = context_failure::event_unknown;
 	if (event.m_delivery != s_fence_event::delivery::idle) {
 		close_latch(failure);
 		return false;
 	}
+
+	if (!m_custody->m_budget->left())
+		return run_out();
 
 	failure.m_error = fence->SetEventOnCompletion(value, event.m_handle);
 	event.registered(failure.m_error);
@@ -664,14 +775,9 @@ bool c_dx12_backend::prove(ID3D12Fence* fence, UINT64 value, s_fence_event& even
 		return false;
 	}
 
-	DWORD result = WAIT_FAILED;
-	{
-		s_frame_stats* stats = frame_stats();
-		c_stats_timer timer(stats ? &stats->m_gpu_wait_ns : nullptr);
-		result = WaitForSingleObject(event.m_handle, INFINITE);
-		if (result == WAIT_FAILED)
-			failure.m_error = HRESULT(GetLastError());
-	}
+	const DWORD result = wait_once(event, failure.m_error);
+	if (result == WAIT_TIMEOUT)
+		return run_out();
 
 	const bool proven = result == WAIT_OBJECT_0 && fence_proven(device.Get(), fence, value, &failure.m_observed);
 	event.woken(proven || (result == WAIT_OBJECT_0 && loss_confirmed(device.Get())));
@@ -683,7 +789,8 @@ bool c_dx12_backend::prove(ID3D12Fence* fence, UINT64 value, s_fence_event& even
 }
 
 bool c_dx12_backend::prove_slot(s_frame_resource& fr) noexcept {
-	if (!fr.m_fence_reserved)
+	// also a slot that was never issued
+	if (fr.m_fence_reserved <= fr.m_fence_done)
 		return true;
 
 	// every issue reserves a value, so a newer one than the committed value was issued and never signaled
@@ -692,6 +799,128 @@ bool c_dx12_backend::prove_slot(s_frame_resource& fr) noexcept {
 		return false;
 	}
 	return prove(fr.fence.Get(), fr.fence_value, fr.fence_event, "wait for the frame fence", frame_index);
+}
+
+bool c_dx12_backend::recover() noexcept {
+	if (!m_contained)
+		return c_backend::recover();
+	if (shut_down || device_lost)
+		return false;
+
+	if (!m_custody->owned_here()) {
+		if (!std::exchange(m_thread_reported, true))
+			OutputDebugStringA("[flashgui] DX12: try_recover works only on the thread that called initialize (logged once)\n");
+		return false;
+	}
+
+	if (window_gone() || latch_removal(S_OK, "recover the context"))
+		return false;
+	if (m_failure == context_failure::none)
+		return true;
+	if (!recoverable())
+		return false;
+
+	// one fresh point after everything that was issued. a value whose Signal failed proves nothing, also when it arrives, and
+	// the fence then still reads less than this one
+	if (m_committed_issue < m_last_issue) {
+		--m_attempts_left;
+		HRESULT error = S_OK;
+		if (!signal_upload("signal for recovery", &error)) {
+			if (!m_attempts_left && recoverable())
+				close_latch({ context_failure::recovery_exhausted, error, "signal for recovery" });
+			return false;
+		}
+	}
+
+	if (!fence_proven(device.Get(), upload_fence.Get(), m_committed_value)) {
+		latch_removal(S_OK, "recover the context");
+		return false;
+	}
+
+	// nothing is given back before every wake is in, a handle may not be reused while one is owed
+	HRESULT error = S_OK;
+	if (!settle_events(&error)) {
+		bool unknown = false;
+		each_event([&](const s_fence_event& event) { unknown = unknown || event.m_delivery == s_fence_event::delivery::unknown; });
+		if (unknown)
+			close_latch({ context_failure::event_unknown, error, "settle a fence event" });
+		return false;
+	}
+
+	discharge();
+	restore_targets();
+	reopen_latch();
+	return m_failure == context_failure::none;
+}
+
+void c_dx12_backend::discharge() noexcept {
+	// the fence values stay as they are, they may never repeat
+	for (s_frame_resource& fr : frame_resources)
+		fr.m_fence_done = fr.m_fence_reserved;
+
+	// a failed upload is never published, its image has to be loaded again
+	if (m_copy.m_issued) {
+		credit(resource_size(m_copy.m_destination->GetDesc()));
+		credit(resource_size(m_copy.m_staging->GetDesc()));
+		m_copy = {};
+	}
+
+	for (size_t slot = first_texture_slot; slot < textures.size(); ++slot) {
+		if (m_pending_destroy[slot])
+			release_texture(slot);
+	}
+}
+
+void c_dx12_backend::restore_targets() noexcept {
+	if (window_closed())
+		return;
+
+	if (!back_buffers.empty()) {
+		width = target_desc.Width;
+		height = target_desc.Height;
+		targets_ready = true;
+	}
+
+	// the renderer forgets a new size even in a frame that was skipped
+	if (back_buffers.empty() || m_window.width != target_desc.Width || m_window.height != target_desc.Height)
+		m_window.m_needs_resize = true;
+}
+
+void c_dx12_backend::reopen_latch() noexcept {
+	// a list or allocator that failed stays unusable
+	const bool poisoned = m_frame_result.terminal();
+	m_failure = poisoned ? context_failure::recording_failed : context_failure::none;
+	m_error = poisoned ? recording_error() : S_OK;
+	m_stopped = poisoned;
+	m_uploads_stopped = m_upload_failure != upload_failure::none;
+	m_attempts_left = m_config.m_recovery_attempts; // this stop is over, an upload can cause the next one
+	if (!poisoned)
+		m_first_failure = {};
+}
+
+s_context_status c_dx12_backend::status() const noexcept {
+	s_context_status result = c_backend::status();
+	result.m_uploads_stopped = result.m_uploads_stopped || m_upload_failure != upload_failure::none;
+	if (device_lost)
+		result.m_error = m_error;
+	if (!m_contained)
+		return result;
+
+	result.m_failure = m_failure;
+	result.m_first_failure = m_first_failure.m_failure;
+	result.m_error = m_error;
+	if (recoverable())
+		result.m_state = m_committed_issue < m_last_issue ? context_state::recoverable : context_state::recovering;
+	result.m_attempts_left = m_attempts_left;
+	result.m_events = event_count();
+	result.m_native_resources = resource_count();
+	result.m_bytes = m_bytes;
+	result.m_peak_bytes = m_peak_bytes;
+	result.m_descriptor_bytes = m_descriptor_bytes;
+	result.m_memory_limit = m_config.m_memory_limit;
+	result.m_rejections = m_rejections;
+	result.m_last_rejection = m_last_rejection;
+	return result;
 }
 
 bool c_dx12_backend::counters_left(UINT64 next_value, const char* what, UINT64 issues) noexcept {
@@ -778,13 +1007,16 @@ void c_dx12_backend::begin_gpu_sample(s_frame_resource& fr, s_frame_stats& stats
 	}
 
 	if (!sample.m_heap) {
-		s_byte_charge bytes(*this, resource_size(CD3DX12_RESOURCE_DESC::Buffer(2 * sizeof(UINT64))));
+		const UINT64 readback_bytes = resource_size(CD3DX12_RESOURCE_DESC::Buffer(2 * sizeof(UINT64)));
+		if (!admit(readback_bytes)) // the slot asks again in its next frame, end_frame counts the missing sample
+			return;
+
+		s_byte_charge bytes(*this, readback_bytes);
 		const HRESULT hr = sample.initialize(device.Get(), cmd_queue.Get());
 		if (FAILED(hr)) {
-			sample.m_failed = true;
 			OutputDebugStringA("[flashgui] DX12 timestamps unavailable for this frame slot\n");
-			if (m_contained)
-				latch_removal(hr, "create a timestamp pair");
+			// removal stops the context, and after a recovery the pair can be created
+			sample.m_failed = !m_contained || !latch_removal(hr, "create a timestamp pair");
 			return;
 		}
 		bytes.keep();
@@ -1059,12 +1291,17 @@ void c_dx12_backend::submit(const s_draw_list& list) {
 
 	if (fr.remaining(alignment) < instance_count * stride) {
 		// the bigger heap is used from the next push on, the old one stays alive until this frame resource is reset
-		s_byte_charge bytes(*this, resource_size(CD3DX12_RESOURCE_DESC::Buffer(fr.grown_size(instance_count * stride + alignment))));
-		HRESULT hr = fr.grow(device.Get(), instance_count * stride + alignment);
-		if (SUCCEEDED(hr))
-			bytes.keep();
+		const UINT64 heap_bytes = resource_size(CD3DX12_RESOURCE_DESC::Buffer(fr.grown_size(instance_count * stride + alignment)));
+		const bool admitted = admit(heap_bytes);
+		HRESULT hr = E_OUTOFMEMORY;
+		if (admitted) {
+			s_byte_charge bytes(*this, heap_bytes);
+			hr = fr.grow(device.Get(), instance_count * stride + alignment);
+			if (SUCCEEDED(hr))
+				bytes.keep();
+		}
 		if (FAILED(hr)) {
-			if (frame_failed(hr, "grow the instance upload heap") && (device_lost || stopped()))
+			if (admitted && frame_failed(hr, "grow the instance upload heap") && (device_lost || stopped()))
 				return;
 
 			instance_count = fr.remaining(alignment) / stride;
@@ -1198,6 +1435,10 @@ void c_dx12_backend::end_frame() {
 	}
 
 	if (host_window_alive()) {
+		// the device can go while the frame is open, execute and Signal may still succeed then
+		if (m_contained && latch_removal(S_OK, "keep the device for Present"))
+			return;
+
 #if defined(FLASHGUI_TEST_OWNED_PIXELS)
 		tests::read_owned_dx12(swapchain, device.Get(), cmd_queue.Get());
 #endif
@@ -1223,6 +1464,14 @@ void c_dx12_backend::post_present() {
 }
 
 texture_handle c_dx12_backend::create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) {
+	const UINT64 rejections = m_rejections;
+	const texture_handle texture = add_texture(width, height, rgba_pixels);
+	if (!texture && m_rejections == rejections)
+		await_free();
+	return texture;
+}
+
+texture_handle c_dx12_backend::add_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) {
 	if (!rgba_pixels || width == 0 || height == 0 ||
 		width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
 		std::cerr << "[flashgui] create_texture: invalid size " << width << "x" << height << " or no pixels" << std::endl;
@@ -1257,12 +1506,18 @@ void c_dx12_backend::destroy_texture(texture_handle texture) {
 	if (!flush_queue() && m_contained)
 		return;
 
-	if (m_contained) {
-		credit(resource_size(textures[texture]->GetDesc()));
-		m_pending_destroy.reset(texture);
-	}
+	if (m_contained)
+		return release_texture(texture);
+
 	textures[texture].Reset();
 	++freed_textures;
+}
+
+void c_dx12_backend::release_texture(size_t slot) noexcept {
+	credit(resource_size(textures[slot]->GetDesc()));
+	m_pending_destroy.reset(slot);
+	textures[slot].Reset();
+	freed_textures += counts_free();
 }
 
 // stop only the upload pair; the fence and event still serve queue flushes
@@ -1293,6 +1548,17 @@ bool c_dx12_backend::upload_texture(texture_handle slot, uint32_t width, uint32_
 	tex_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 	tex_desc.SampleDesc.Count = 1;
 	tex_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+	// both together, a refusal creates neither
+	if (m_contained) {
+		UINT64 staging_size = 0;
+		device->GetCopyableFootprints(&tex_desc, 0, 1, 0, nullptr, nullptr, nullptr, &staging_size);
+		const UINT64 upload_bytes = resource_size(tex_desc) + resource_size(CD3DX12_RESOURCE_DESC::Buffer(staging_size));
+		if (!admit(upload_bytes)) {
+			await_room(upload_bytes);
+			return false;
+		}
+	}
 
 	ComPtr<ID3D12Resource> texture;
 	CD3DX12_HEAP_PROPERTIES default_heap(D3D12_HEAP_TYPE_DEFAULT);
@@ -1420,7 +1686,7 @@ bool c_dx12_backend::resource_failed(HRESULT hr, const char* what) {
 
 // only count the value once it is signalled, wait_for_upload would block forever on one that never was.
 // a failed signal may still arrive, so a contained context never offers its value again
-bool c_dx12_backend::signal_upload(const char* what) {
+bool c_dx12_backend::signal_upload(const char* what, HRESULT* error) {
 	const UINT64 value = next_upload_value();
 	if (m_contained) {
 		if (!counters_left(value, what))
@@ -1431,6 +1697,8 @@ bool c_dx12_backend::signal_upload(const char* what) {
 	const HRESULT hr = cmd_queue->Signal(upload_fence.Get(), value);
 	if (m_contained) {
 		if (hr != S_OK) {
+			if (error)
+				*error = hr;
 			close_latch({ context_failure::signal_failed, hr, what, value });
 			return false;
 		}
@@ -1479,31 +1747,44 @@ UINT64 c_dx12_backend::resource_size(const D3D12_RESOURCE_DESC& desc) const {
 }
 
 UINT64 c_dx12_backend::swapchain_size(UINT buffer_width, UINT buffer_height) const {
-	// 0 = the window's client size
-	return buffer_count * resource_size(CD3DX12_RESOURCE_DESC::Tex2D(dxgiformat, buffer_width ? buffer_width : m_window.width,
-		buffer_height ? buffer_height : m_window.height, 1, 1, sample_count, num_quality_levels, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET));
+	return buffer_count * resource_size(CD3DX12_RESOURCE_DESC::Tex2D(dxgiformat, buffer_width, buffer_height, 1, 1, sample_count,
+		num_quality_levels, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET));
 }
 
-void c_dx12_backend::charge_descriptors(D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) noexcept {
+void c_dx12_backend::require_room(UINT64 bytes) {
+	if (!admit(bytes))
+		throw std::runtime_error("A memory limit refused what the setup needs");
+}
+
+void c_dx12_backend::charge_descriptors(D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) {
 	if (!m_contained)
 		return;
 
 	const UINT64 bytes = UINT64(count) * device->GetDescriptorHandleIncrementSize(type);
+	require_room(bytes);
 	m_descriptor_bytes += bytes;
 	charge(bytes);
 }
 
 void c_dx12_backend::shutdown_contained() noexcept {
+	m_advice = "It is shutting down, a later initialize frees what is left";
 	abandon_frame();
 
 	// nothing may be released while queued work still references it or a fence may still signal one of our events.
 	// any thread may drain and release, only the window belongs to its owner thread. after a known failure flush_queue does
 	// nothing, so everything is handed over as it is
-	const bool proven = !m_last_issue || (flush_queue() && settle_events());
+	bool proven = !m_last_issue;
+	if (!proven) {
+		// ends before the handover, from then on the window's thread can finish the entry
+		const auto waits = share_waits();
+		proven = flush_queue() && await_wakes();
+	}
 
 	// holding a lost device would block the next one on that adapter
 	const bool transfer = !proven && !loss_confirmed(device.Get());
-	if (!transfer)
+	if (transfer)
+		m_custody->pin_module(); // the window's thread reads whether that failed
+	else
 		release_gpu_samples();
 
 	targets_ready = false;
@@ -1511,7 +1792,7 @@ void c_dx12_backend::shutdown_contained() noexcept {
 	recording = nullptr;
 	m_recording_sample = nullptr;
 	swapchain = nullptr;
-	std::exchange(m_custody, nullptr)->detach_backend(*this, transfer);
+	std::exchange(m_custody, nullptr)->detach_backend(*this, transfer, m_failure);
 }
 
 void c_dx12_backend::shutdown() {

@@ -4,6 +4,9 @@
 #include "module.h"
 #include "vtable.h"
 #include "owned_process.h"
+#if __has_include("dx12_custody.h")
+#include "dx12_custody.h"
+#endif
 #include <d3d12sdklayers.h>
 #include <dwrite_2.h>
 #include <dxgidebug.h>
@@ -75,6 +78,7 @@ namespace fgui::tests::standalone {
 		std::vector<std::pair<s_object*, UINT>> m_tables;
 		bool m_copies = false;
 		UINT64 m_address = 0, m_size = 0; // buffers
+		UINT64 m_bytes = 0; // as docs/dx12_completion_design.md 3.1 counts them
 		BYTE* m_map = nullptr;
 		std::vector<BYTE> m_shot;
 		SIZE_T m_cpu = 0; // shader-visible heap
@@ -85,6 +89,7 @@ namespace fgui::tests::standalone {
 		UINT64 m_attempted = 0; // highest value it ever offered
 		const s_queue* m_offered = nullptr; // where, also if that Signal failed
 		UINT m_reads = 0, m_read_call = 0;
+		UINT64 m_shown = 0; // what the library read last
 		std::map<UINT64, role> m_points;
 		HWND m_hwnd = nullptr; // swapchain
 	};
@@ -94,6 +99,8 @@ namespace fgui::tests::standalone {
 		s_object* m_fence = nullptr;
 		UINT64 m_value = 0;
 		bool m_unknown = false; // nobody can say whether a wake is still coming, so it may never be used again
+		bool m_owed = false; // registered, and no wait has returned its wake yet
+		bool m_withheld = false; // the test took the wake
 	};
 
 	struct s_window {
@@ -115,10 +122,15 @@ namespace fgui::tests::standalone {
 		HRESULT m_reason = S_OK;
 		const char* m_forbidden = nullptr;
 		quiet m_quiet = quiet::off;
-		bool m_hold_heaps = false, m_started = false, m_finished = false, m_module_exit = false, m_exiting = false;
+		void (*m_meanwhile)() = nullptr;
+		bool m_hold_heaps = false, m_starved = false, m_started = false, m_finished = false, m_module_exit = false, m_exiting = false;
 		char* m_capture = nullptr;
 		UINT m_destroying = 0, m_early_gate = 0;
 		void (*m_chain_release)() = nullptr;
+		fault m_last = fault::none;
+		bool m_hidden = false, m_wait_again = false;
+		DWORD m_deliver_after = 0;
+		bool m_deliver = false;
 		DWORD m_thread_id = 0;
 		std::pair<const BYTE*, size_t> m_modules_seen[4]{};
 		ID3D12InfoQueue* m_messages = nullptr;
@@ -140,6 +152,13 @@ namespace fgui::tests::standalone {
 	static auto& closed_events = *new std::unordered_map<HANDLE, UINT>;
 	static auto& windows = *new std::unordered_map<HWND, s_window>;
 	static auto& classes = *new std::map<std::wstring, UINT>;
+
+	static auto& wait_limits = *new std::vector<DWORD>;
+	static auto& held_after = *new std::vector<UINT64>;
+	static auto& wait_call = *new std::function<void()>;
+	static auto& free_call = *new std::function<void()>;
+	static auto& pin_call = *new std::function<void()>;
+	static auto& message_call = *new std::pair<std::string, std::function<void()>>;
 
 	static thread_local bool observed = false;
 	static thread_local int bypass = 0;
@@ -637,9 +656,12 @@ namespace fgui::tests::standalone {
 		const char* omitted, s_queue* q) noexcept {
 		if (entry && entry->m_silent) {
 			log("test: refused %s", call);
+			s.m_last = entry->m_site;
 			return;
 		}
 		++s.m_counters.m_faults;
+		if (entry)
+			s.m_last = entry->m_site;
 		if (q)
 			q->m_failed = true;
 		announce("INJECT case=%s call=%s target=%s role=%s queue=%u scope=%s value=%llu shown=%s native=%s gate=%s work=%s", s.m_name, call,
@@ -661,6 +683,70 @@ namespace fgui::tests::standalone {
 			if (entry.m_site != fault::none && entry.m_times && !entry.m_optional)
 				return false;
 		return true;
+	}
+
+	void disarm() noexcept {
+		for (auto& entry : s.m_armed)
+			entry = {};
+	}
+
+	fault last_fault() noexcept {
+		return s.m_last;
+	}
+
+	void missing(const char* api) noexcept {
+		announce("UNREACHED case=%s api=%s", s.m_name, api);
+		conclude("unreached", 44);
+	}
+
+	const std::vector<UINT64>& creations() noexcept {
+		return held_after;
+	}
+
+	const std::vector<DWORD>& limits() noexcept {
+		return wait_limits;
+	}
+
+	void on_wait(std::function<void()> call, bool again) {
+		wait_call = std::move(call);
+		s.m_wait_again = again;
+	}
+
+	void on_free_library(std::function<void()> call) {
+		free_call = std::move(call);
+	}
+
+	void on_pin(std::function<void()> call) {
+		pin_call = std::move(call);
+	}
+
+	void on_message(const char* text, std::function<void()> call) {
+		message_call = { text, std::move(call) };
+	}
+
+	void hide() noexcept {
+		s.m_hidden = true;
+	}
+
+	void reveal() noexcept {
+		s.m_hidden = false;
+	}
+
+	void deliver_in(DWORD time, void (*meanwhile)()) noexcept {
+		s.m_meanwhile = meanwhile;
+		s.m_deliver_after = time;
+		s.m_deliver = true;
+	}
+
+	void deliver() noexcept {
+		UINT count = 0;
+		for (auto& [handle, event] : events)
+			if (std::exchange(event.m_withheld, false)) {
+				require(SetEvent(handle), "withheld wake");
+				log("test: delivered event#%u", event.m_id);
+				++count;
+			}
+		require(count, "no withheld wake");
 	}
 
 	static ULONG STDMETHODCALLTYPE hk_add_ref(IUnknown* self) {
@@ -687,10 +773,15 @@ namespace fgui::tests::standalone {
 				finding("release", text.m_text, o->m_queue);
 			if (const auto* q = busy(*o))
 				finding("release", text.m_text, q);
+			// its event would never be set, or be set for whoever uses that handle next
+			for (const auto& entry : events)
+				if (entry.second.m_owed && entry.second.m_fence == o && !o->m_queue->m_lost)
+					finding("release", text.m_text, o->m_queue);
 			log("Release %s", text.m_text);
 		}
 		const auto count = next(self);
 		if (!--o->m_refs) {
+			s.m_counters.m_held -= std::exchange(o->m_bytes, 0);
 			const auto type = o->m_kind;
 			for (auto& other : objects)
 				for (auto& slot : other.m_slots)
@@ -841,6 +932,25 @@ namespace fgui::tests::standalone {
 		return q ? q : &queues.back();
 	}
 
+	static void hold(s_object& o, UINT64 bytes) noexcept {
+		s.m_counters.m_held += bytes - o.m_bytes;
+		o.m_bytes = bytes;
+		held_after.push_back(s.m_counters.m_held);
+	}
+
+	static void hold_chain(s_object& o, IDXGISwapChain* chain) noexcept {
+		s_raw raw;
+		ComPtr<ID3D12Device> device;
+		ComPtr<IDXGISwapChain1> newer;
+		DXGI_SWAP_CHAIN_DESC1 desc{};
+		checked(chain->GetDevice(IID_PPV_ARGS(&device)), "swapchain device");
+		checked(chain->QueryInterface(IID_PPV_ARGS(&newer)), "swapchain interface");
+		checked(newer->GetDesc1(&desc), "swapchain description");
+		const D3D12_RESOURCE_DESC buffer{ D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, desc.Width, desc.Height, 1, 1, desc.Format, desc.SampleDesc,
+			D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET };
+		hold(o, desc.BufferCount * device->GetResourceAllocationInfo(0, 1, &buffer).SizeInBytes);
+	}
+
 	static HRESULT STDMETHODCALLTYPE hk_create_resource(ID3D12Device* self, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags,
 		const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES before, const D3D12_CLEAR_VALUE* clear, REFIID iid, void** out) {
 		const auto next = native(&hk_create_resource, self, slots.m_device.m_resource);
@@ -855,15 +965,21 @@ namespace fgui::tests::standalone {
 			inject(entry, "CreateCommittedResource", kinds[size_t(type)], role::any, desc->Width, "DEVICE_REMOVED", "not_created", created_for());
 			return DXGI_ERROR_DEVICE_REMOVED;
 		}
+		if (type == kind::texture && std::exchange(s.m_starved, false)) {
+			log("test: no memory for a texture");
+			return E_OUTOFMEMORY;
+		}
 		const auto hr = next(self, heap, flags, desc, before, clear, iid, out);
 		if (FAILED(hr))
 			return hr;
 		auto& o = track(type, *out);
+		hold(o, self->GetResourceAllocationInfo(0, 1, desc).SizeInBytes);
 		if (buffer) {
 			s_raw raw;
 			o.m_address = static_cast<ID3D12Resource*>(*out)->GetGPUVirtualAddress();
 			o.m_size = desc->Width;
 		}
+		++s.m_counters.m_resources;
 		log("CreateCommittedResource %s %llux%u", name(o).m_text, desc->Width, desc->Height);
 		return hr;
 	}
@@ -873,6 +989,7 @@ namespace fgui::tests::standalone {
 		if (!FROM_LIBRARY() || FAILED(hr))
 			return hr;
 		auto& o = track(kind::heap, *out);
+		hold(o, UINT64(desc->NumDescriptors) * self->GetDescriptorHandleIncrementSize(desc->Type));
 		if (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) {
 			s_raw raw;
 			const auto created = static_cast<ID3D12DescriptorHeap*>(*out);
@@ -999,6 +1116,7 @@ namespace fgui::tests::standalone {
 		const auto text = name(*o);
 		enter(call::issue, "signal", text.m_text, &q);
 		q.m_signals += q.m_failed;
+		++s.m_counters.m_signals;
 		if (value <= o->m_attempted)
 			finding("signal_reused", text.m_text, &q);
 		o->m_attempted = value;
@@ -1006,6 +1124,14 @@ namespace fgui::tests::standalone {
 		const auto follows = std::exchange(q.m_issue, role::flush);
 		if (const auto* entry = take(fault::signal, follows, q.m_id)) {
 			inject(entry, "Signal", text.m_text, follows, value, "E_FAIL", "not_issued", &q);
+			return E_FAIL;
+		}
+		// not a point: the value was offered and may show at any time, but the library was told that it failed
+		if (const auto* entry = take(fault::signal_late, follows, q.m_id)) {
+			checked(next(self, fence, value), "late Signal");
+			mark(q);
+			use(*o, q);
+			inject(entry, "Signal", text.m_text, follows, value, "E_FAIL", "issued", &q);
 			return E_FAIL;
 		}
 		if (const auto* entry = take(fault::unlisted, follows, q.m_id)) {
@@ -1025,6 +1151,10 @@ namespace fgui::tests::standalone {
 		o->m_points[value] = follows;
 		mark(q);
 		use(*o, q);
+		if (const auto* entry = take(fault::signal_removed, follows, q.m_id)) {
+			inject(entry, "Signal", text.m_text, follows, value, "S_OK", "issued", &q);
+			remove_device();
+		}
 		return hr;
 	}
 
@@ -1051,6 +1181,11 @@ namespace fgui::tests::standalone {
 			if (!o.m_tables.empty())
 				if (const auto* entry = take(fault::close, role::frame)) {
 					inject(entry, "Close", name(o).m_text, role::frame, 0, "E_FAIL", "closed", nullptr);
+					return E_FAIL;
+				}
+			if (o.m_copies)
+				if (const auto* entry = take(fault::close, role::upload)) {
+					inject(entry, "Close", name(o).m_text, role::upload, 0, "E_FAIL", "closed", nullptr);
 					return E_FAIL;
 				}
 		}
@@ -1198,8 +1333,10 @@ namespace fgui::tests::standalone {
 		// stays visible for as long as the work is unfinished
 		if (s.m_sentinel == o && value < o->m_signaled)
 			return UINT64_MAX;
-		log("GetCompletedValue %s = %llu", name(*o).m_text, value);
-		return value;
+		if (!s.m_hidden)
+			o->m_shown = value;
+		log("GetCompletedValue %s = %llu", name(*o).m_text, o->m_shown);
+		return o->m_shown;
 	}
 
 	static HRESULT STDMETHODCALLTYPE hk_register(ID3D12Fence* self, UINT64 value, HANDLE handle) {
@@ -1212,9 +1349,13 @@ namespace fgui::tests::standalone {
 		auto& q = *o->m_queue;
 		enter(call::wait, "register", name(*o).m_text, &q);
 		q.m_registrations += q.m_failed;
+		++s.m_counters.m_registrations;
 		const auto text = name("event", entry->second.m_id);
 		if (entry->second.m_unknown)
 			finding("unknown_event_registered", text.m_text, &q);
+		// one handle with two wakes under way: the older one would pass for the newer
+		if (entry->second.m_owed)
+			finding("event_rearmed", text.m_text, &q);
 		// its Signal failed or was never sent, so the wait could last forever
 		if (!o->m_points.contains(value))
 			finding("uncommitted_wait", name(*o).m_text, &q);
@@ -1232,6 +1373,7 @@ namespace fgui::tests::standalone {
 		require(hr == S_OK || q.m_lost, "native registration");
 		entry->second.m_fence = o;
 		entry->second.m_value = value;
+		entry->second.m_owed = true;
 		log("SetEventOnCompletion %s value=%llu event#%u", name(*o).m_text, value, entry->second.m_id);
 		return hr;
 	}
@@ -1325,6 +1467,8 @@ namespace fgui::tests::standalone {
 			return next(self, interval, flags);
 		auto& q = *o->m_queue;
 		enter(call::issue, "present", name(*o).m_text, &q);
+		if (s.m_last == fault::signal_removed && q.m_lost)
+			finding("present", name(*o).m_text, &q);
 		if (s.m_forbidden)
 			finding("present", s.m_forbidden, &q);
 		if (q.m_background && !q.m_closed && !q.m_lost)
@@ -1372,7 +1516,12 @@ namespace fgui::tests::standalone {
 				return DXGI_ERROR_DEVICE_REMOVED;
 			}
 			sweep();
+			++s.m_counters.m_resizes;
 			log("ResizeBuffers %s %ux%u count=%u", name(*o).m_text, width, height, count);
+			const auto hr = next(self, count, width, height, format, flags);
+			if (SUCCEEDED(hr))
+				hold_chain(*o, self);
+			return hr;
 		}
 		return next(self, count, width, height, format, flags);
 	}
@@ -1415,6 +1564,7 @@ namespace fgui::tests::standalone {
 			auto& o = track(kind::chain, *out);
 			o.m_hwnd = hwnd;
 			o.m_queue = &queue_of(queue);
+			hold_chain(o, *out);
 			log("CreateSwapChainForHwnd %s queue#%u window#%u %ux%u count=%u", name(o).m_text, o.m_queue->m_id, windows.at(hwnd).m_id,
 				desc->Width, desc->Height, desc->BufferCount);
 		}
@@ -1516,6 +1666,26 @@ namespace fgui::tests::standalone {
 		q.m_gate_in = execute;
 	}
 
+	void forgive(UINT queue) noexcept {
+		auto& q = queue_at(queue);
+		q.m_failed = false;
+		q.m_signals = q.m_waits = q.m_registrations = q.m_executes = q.m_presents = 0;
+	}
+
+	void withhold() noexcept {
+		s_raw raw;
+		UINT count = 0;
+		for (auto& [handle, event] : events) {
+			if (!event.m_owed || event.m_withheld || static_cast<ID3D12Fence*>(event.m_fence->m_owner)->GetCompletedValue() < event.m_value)
+				continue;
+			require(WaitForSingleObject(handle, 10000) == WAIT_OBJECT_0, "wake to withhold");
+			event.m_withheld = true;
+			log("test: withholds event#%u", event.m_id);
+			++count;
+		}
+		require(count, "no wake to withhold");
+	}
+
 	bool closed(UINT queue) noexcept {
 		return queue_at(queue).m_closed;
 	}
@@ -1537,6 +1707,10 @@ namespace fgui::tests::standalone {
 		s.m_quiet = level;
 	}
 
+	void starve() noexcept {
+		s.m_starved = true;
+	}
+
 	void hold_heaps() noexcept {
 		s.m_hold_heaps = true;
 	}
@@ -1554,6 +1728,7 @@ namespace fgui::tests::standalone {
 	// WARP still runs a queued list after RemoveDevice, although every fence then reads UINT64_MAX. so nothing may be queued
 	void remove_device() noexcept {
 		open();
+		reveal();
 		s_raw raw;
 		for (auto& q : queues) {
 			if (q.m_lost)
@@ -1681,6 +1856,40 @@ namespace fgui::tests::standalone {
 		return watched_block;
 	}
 
+	static BYTE* page = nullptr;
+	static size_t page_request = 0;
+	static constexpr size_t page_size = 4096;
+
+	static LONG CALLBACK page_touched(EXCEPTION_POINTERS* info) noexcept {
+		const auto& record = *info->ExceptionRecord;
+		const auto* at = record.NumberParameters > 1 ? reinterpret_cast<const BYTE*>(record.ExceptionInformation[1]) : nullptr;
+		if (record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && page && at >= page && at < page + page_size)
+			finding("public_result", "window_used_after_free", closed_queue());
+		return EXCEPTION_CONTINUE_SEARCH;
+	}
+
+	void page_block(size_t size) noexcept {
+		require(!page && size <= page_size && AddVectoredExceptionHandler(1, page_touched), "one block with a page");
+		page_request = size;
+	}
+
+	static void* take_page(size_t size) noexcept {
+		if (!page_request || size != page_request || !ours())
+			return nullptr;
+		page_request = 0;
+		page = static_cast<BYTE*>(VirtualAlloc(nullptr, page_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+		require(page, "page");
+		return page;
+	}
+
+	static bool keep_page(void* memory) noexcept {
+		if (!memory || memory != page)
+			return false;
+		DWORD access = 0;
+		require(VirtualProtect(page, page_size, PAGE_NOACCESS, &access), "page access");
+		return true;
+	}
+
 	void state(const char* at) noexcept {
 		s_raw raw;
 		UINT count[size_t(kind::count)]{};
@@ -1757,6 +1966,28 @@ namespace fgui::tests::standalone {
 			const auto event = probe_create_event(nullptr, FALSE, FALSE, nullptr);
 			events.at(event).m_unknown = true;
 			probe_wait(event, 0);
+		} else if (text == "unbounded_wait" || text == "event_rearmed" || text == "close_withheld" || text == "release_owed") {
+			const auto event = probe_create_event(nullptr, FALSE, FALSE, nullptr);
+			auto& fence = last(kind::fence);
+			auto* native_fence = static_cast<ID3D12Fence*>(fence.m_owner);
+			native_fence->SetEventOnCompletion(fence.m_signaled, event);
+			if (text == "unbounded_wait") {
+				arm({ fault::timeout });
+				probe_wait(event, INFINITE);
+			} else if (text == "event_rearmed") {
+				native_fence->SetEventOnCompletion(fence.m_signaled, event);
+			}
+			open();
+			withhold();
+			if (text == "close_withheld")
+				probe_close_handle(event);
+			while (fence.m_refs > 0)
+				native_fence->Release();
+		} else if (text == "freed_page") {
+			page_block(64);
+			auto* const block = static_cast<volatile BYTE*>(::operator new(64));
+			::operator delete(const_cast<BYTE*>(block));
+			(void)block[8];
 		} else if (text == "fence_poll") {
 			auto& fence = last(kind::fence);
 			fence.m_queue->m_failed = true;
@@ -1976,6 +2207,7 @@ extern "C" const PIMAGE_TLS_CALLBACK standalone_detach = fgui::tests::standalone
 #pragma comment(linker, "/EXPORT:probe_destroy_window /EXPORT:probe_show_window /EXPORT:probe_set_window_long")
 #pragma comment(linker, "/EXPORT:probe_get_window_long /EXPORT:probe_post_quit /EXPORT:probe_thread_id /EXPORT:probe_get_module")
 #pragma comment(linker, "/EXPORT:probe_free_library /EXPORT:probe_lock /EXPORT:probe_lock_shared /EXPORT:probe_sleep")
+#pragma comment(linker, "/EXPORT:probe_debug_string")
 
 using namespace fgui::tests::standalone;
 
@@ -2084,6 +2316,9 @@ BOOL probe_close_handle(HANDLE handle) noexcept {
 		}
 		if (event.m_unknown)
 			finding("unknown_event_closed", text.m_text, event.m_fence ? event.m_fence->m_queue : nullptr);
+		// the fence has passed or its device is gone, the wake can still come
+		if (event.m_owed)
+			finding("close_event", text.m_text, event.m_fence->m_queue);
 		log("CloseHandle %s", text.m_text);
 		closed_events[handle] = event.m_id;
 		events.erase(entry);
@@ -2110,10 +2345,14 @@ DWORD probe_wait(HANDLE handle, DWORD timeout) noexcept {
 	if (timeout) {
 		enter(call::wait, "wait", text.m_text, &q);
 		q.m_waits += q.m_failed;
+		++s.m_counters.m_waits;
+		wait_limits.push_back(timeout);
+		log("test: wait limit=%u", UINT(timeout));
 	}
 	const auto follows = event.m_fence->m_points[event.m_value];
 	const auto shown = [&](fault site, const char* result, DWORD code) {
-		const auto* refused = timeout ? take(site, follows, q.m_id) : nullptr;
+		const bool here = site == fault::settle ? !timeout && event.m_owed : timeout != 0;
+		const auto* refused = here ? take(site, follows, q.m_id) : nullptr;
 		if (!refused)
 			return false;
 		inject(refused, "WaitForSingleObject", text.m_text, follows, event.m_value, result, "not_waited", &q);
@@ -2127,10 +2366,58 @@ DWORD probe_wait(HANDLE handle, DWORD timeout) noexcept {
 			SetLastError(ERROR_INVALID_HANDLE);
 		return true;
 	};
-	if (shown(fault::wait, "WAIT_FAILED", WAIT_FAILED) || shown(fault::lost, "WAIT_FAILED", WAIT_FAILED))
+	if (shown(fault::wait, "WAIT_FAILED", WAIT_FAILED) || shown(fault::lost, "WAIT_FAILED", WAIT_FAILED) ||
+		shown(fault::settle, "WAIT_FAILED", WAIT_FAILED))
 		return WAIT_FAILED;
 	if (shown(fault::early, "WAIT_OBJECT_0", WAIT_OBJECT_0))
 		return WAIT_OBJECT_0;
+
+	const auto expired = [&](const s_fault* entry, const char* omitted) {
+		inject(entry, "WaitForSingleObject", text.m_text, follows, event.m_value, "WAIT_TIMEOUT", omitted, &q);
+		if (timeout == INFINITE)
+			finding("unbounded_wait", text.m_text, &q);
+		return WAIT_TIMEOUT;
+	};
+	if (event.m_withheld) {
+		const DWORD after = s.m_deliver_after;
+		const bool comes = s.m_deliver && after <= timeout;
+		if (!comes && !timeout) {
+			log("test: %s is withheld", text.m_text);
+			return WAIT_TIMEOUT;
+		}
+		if (!comes) {
+			// the call is noted before the test changes anything
+			const auto out = expired(nullptr, "withheld");
+			if (const auto inside = std::exchange(wait_call, nullptr))
+				inside();
+			return out;
+		}
+		s.m_deliver = false;
+		if (const auto meanwhile = std::exchange(s.m_meanwhile, nullptr)) {
+			// a little after the limit, as an ordinary late wake. 50 ms after it the wait would count as held by a debugger
+			const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(after + 5);
+			meanwhile();
+			Sleep(after - 100);
+			while (std::chrono::steady_clock::now() < end)
+				YieldProcessor();
+		} else
+			Sleep(after);
+		event.m_withheld = event.m_owed = false;
+		log("test: late %s", text.m_text);
+		return WAIT_OBJECT_0;
+	}
+	if (const auto* entry = timeout ? take(fault::timeout, follows, q.m_id) : nullptr)
+		return expired(entry, "not_waited");
+	if (const auto* entry = timeout ? take(fault::late, follows, q.m_id) : nullptr) {
+		expired(entry, "withheld");
+		open_queue(q);
+		drain(q);
+		require(WaitForSingleObject(handle, 10000) == WAIT_OBJECT_0, "wake to withhold");
+		event.m_withheld = true;
+		if (!wait_call && std::exchange(s.m_wait_again, false))
+			close_queue(q);
+		return WAIT_TIMEOUT;
+	}
 
 	auto result = WaitForSingleObject(handle, 0);
 	if (result == WAIT_TIMEOUT && timeout) {
@@ -2140,12 +2427,19 @@ DWORD probe_wait(HANDLE handle, DWORD timeout) noexcept {
 			// the only way on for an INFINITE wait. the call itself stays counted
 			open_queue(q);
 		}
-		result = WaitForSingleObject(handle, timeout == INFINITE ? 10000 : timeout);
-		require(timeout != INFINITE || result == WAIT_OBJECT_0, "bounded library wait");
+		if (const auto inside = std::exchange(wait_call, nullptr))
+			inside();
+		// a finite wait gets the same time here, only a fault lets one run out
+		result = WaitForSingleObject(handle, 10000);
+		require(result == WAIT_OBJECT_0, "bounded library wait");
 	}
+	if (result == WAIT_OBJECT_0)
+		event.m_owed = false;
 	// the library's value can pass a moment before the test's own later one
 	if (result == WAIT_OBJECT_0 && !q.m_closed && !q.m_lost)
 		drain(q);
+	if (timeout && result == WAIT_OBJECT_0 && !wait_call && std::exchange(s.m_wait_again, false))
+		close_queue(q);
 	if (const auto* entry = timeout && result == WAIT_OBJECT_0 ? take(fault::device_wake, follows, q.m_id) : nullptr) {
 		s.m_reason = DXGI_ERROR_DEVICE_HUNG;
 		inject(entry, "WaitForSingleObject", text.m_text, follows, event.m_value, "DEVICE_HUNG", "device_ok", &q);
@@ -2263,6 +2557,9 @@ BOOL probe_get_module(DWORD flags, const wchar_t* text, HMODULE* out) noexcept {
 	const bool pin = flags & GET_MODULE_HANDLE_EX_FLAG_PIN;
 	if (counted) {
 		enter(call::other, "get_module");
+		if (pin)
+			if (const auto call = std::exchange(pin_call, nullptr))
+				call();
 		if (const auto* refused = take(pin ? fault::pin : fault::module)) {
 			inject(refused, "GetModuleHandleEx", pin ? "pin" : "module", role::any, 0, "FALSE", "not_referenced", nullptr);
 			SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -2284,7 +2581,36 @@ BOOL probe_free_library(HMODULE module) noexcept {
 		require(s.m_modules, "module reference count");
 		--s.m_modules;
 	}
-	return FreeLibrary(module);
+	const auto result = FreeLibrary(module);
+	if (library_call(__func__))
+		if (const auto call = std::exchange(free_call, nullptr))
+			call();
+	return result;
+}
+
+// written right after an entry was detached. from then on the thread of its window can finish it, so nothing may be left to do
+static void check_handover() noexcept {
+#if __has_include("dx12_custody.h")
+	if (std::string_view(s.m_scope) == "initialize")
+		return; // that scope outlives what it unwinds
+	const auto check = [](const auto& entry) {
+		if constexpr (requires { entry.m_budget; })
+			if (entry.m_phase == fgui::custody_phase::detached && entry.m_budget)
+				finding("handover_inside_a_wait_scope", "entry", nullptr);
+	};
+	for (size_t slot = 1; slot <= fgui::custody_capacity; ++slot)
+		check(*fgui::custody_entry(slot));
+#endif
+}
+
+void probe_debug_string(const char* text) noexcept {
+	if (ours())
+		++s.m_counters.m_messages;
+	if (ours() && std::strstr(text, "unproven at shutdown, retaining"))
+		check_handover();
+	OutputDebugStringA(text);
+	if (ours() && message_call.second && std::strstr(text, message_call.first.c_str()))
+		std::exchange(message_call.second, nullptr)();
 }
 
 void probe_lock(SRWLOCK* lock) noexcept {
@@ -2320,6 +2646,8 @@ void* operator new(size_t size) {
 	}
 	if (void* memory = reuse_block(size))
 		return memory;
+	if (void* memory = take_page(size))
+		return memory;
 	for (;;) {
 		if (void* memory = std::malloc(size ? size : 1)) {
 			if (recording_allocations && ours() && allocation_count < std::size(allocations))
@@ -2334,11 +2662,11 @@ void* operator new(size_t size) {
 }
 
 void operator delete(void* memory) noexcept {
-	if (!keep_block(memory))
+	if (!keep_block(memory) && !keep_page(memory))
 		std::free(memory);
 }
 
 void operator delete(void* memory, size_t) noexcept {
-	if (!keep_block(memory))
+	if (!keep_block(memory) && !keep_page(memory))
 		std::free(memory);
 }

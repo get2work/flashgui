@@ -28,14 +28,7 @@ namespace fgui {
 		bool per_pixel_alpha = false; // composition swapchain with premultiplied alpha, bound to hwnd through directcomposition
 	};
 
-	// why a contained context stopped, a later one outranks those before it. everything above recording_failed leaves gpu
-	// work uncertain or moot. wait_setup_failed, completion_unknown and signal_failed never meet, the first stops the calls
-	// the others come from
-	enum class context_failure : uint8_t {
-		none, recording_failed, wait_setup_failed, completion_unknown, signal_failed, counter_exhausted, event_unknown,
-		device_unconfirmed, device_lost
-	};
-
+	// why a contained context stopped. everything above recording_failed leaves gpu work uncertain or moot
 	struct s_context_failure {
 		context_failure m_failure = context_failure::none;
 		HRESULT m_error = S_OK; // a win32 code for event_unknown after a failed wait
@@ -120,16 +113,22 @@ namespace fgui {
 		void post_present() override;
 		texture_handle create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) override;
 		void destroy_texture(texture_handle texture) override;
-		uint32_t texture_free_count() const override { return freed_textures; }
+		uint32_t texture_free_count() const override { return freed_textures + retries(); }
 		void release_resources() override;
 		void resize(uint32_t width, uint32_t height) override;
+		c_wait_budget share_waits() noexcept override {
+			return m_custody ? c_wait_budget(m_custody->m_budget, m_config.m_wait_timeout_ms) : c_wait_budget();
+		}
 		void wait_for_gpu() override;
 		void shutdown() override;
 		uint32_t get_width() const override { return width; }
 		uint32_t get_height() const override { return height; }
 		bool is_device_lost() const override { return device_lost; }
+		bool recover() noexcept override;
+		s_context_status status() const noexcept override;
 		void set_vsync(bool enabled) override { sync_interval = enabled ? 1 : 0; }
 		bool process_exiting() const noexcept override { return m_custody && m_custody->exiting(); }
+		bool window_gone() const noexcept override { return m_custody && !m_custody->m_record.m_window; }
 
 		bool host_window_alive();
 		void create_device_and_swapchain();
@@ -154,6 +153,7 @@ namespace fgui {
 		bool end_upload();
 		bool wait_for_upload();
 
+		texture_handle add_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels);
 		bool upload_texture(texture_handle slot, uint32_t width, uint32_t height, const uint8_t* rgba_pixels);
 
 		// a fresh signal after everything queued so far (the last Present included), then waits for it
@@ -177,8 +177,8 @@ namespace fgui {
 			return handle;
 		}
 
-		c_dx12_backend(c_window& target, D3D_FEATURE_LEVEL feature_lvl, UINT buffer_count, const s_backend_desc& desc = {})
-			: backend_desc(desc), buffer_count(buffer_count), feature_level(feature_lvl), m_window(target) {}
+		c_dx12_backend(c_window& target, D3D_FEATURE_LEVEL feature_lvl, UINT buffer_count, const s_context_config& config, const s_backend_desc& desc = {})
+			: backend_desc(desc), buffer_count(buffer_count), feature_level(feature_lvl), m_window(target), m_config(config) {}
 
 		~c_dx12_backend() override {
 			shutdown();
@@ -190,7 +190,8 @@ namespace fgui {
 		D3D12_INDEX_BUFFER_VIEW quad_ibv{};
 
 	private:
-		c_window& m_window; // borrowed in all modes; backend_desc.hwnd selects host window polling
+		c_window& m_window; // borrowed in all modes, not to be touched once window_gone(); backend_desc.hwnd selects host window polling
+		const s_context_config m_config;
 
 		enum class upload_failure { none, allocator_reset, list_reset, normal_close, cleanup_close };
 		upload_failure m_upload_failure = upload_failure::none;
@@ -203,14 +204,31 @@ namespace fgui {
 		s_custody_entry* m_custody = nullptr; // until shutdown
 		void shutdown_contained() noexcept;
 
-		// the user closed the window, it is only kept for what was already queued
-		bool window_closed() const noexcept { return m_custody && m_custody->m_record.m_closed; }
+		// the user closed the window or it is gone, it is only kept for what was already queued
+		bool window_closed() const noexcept { return m_custody && (m_custody->m_record.m_closed || window_gone()); }
 
 		context_failure m_failure = context_failure::none;
+		HRESULT m_error = S_OK; // of m_failure. outside contained contexts only for a lost device
 		s_context_failure m_first_failure;
+		uint32_t m_attempts_left = m_config.m_recovery_attempts; // for this stop
+		bool m_thread_reported = false;
 
-		// gpu work may never be proven complete, or its device is gone. nothing is issued, waited for or released any more
+		// what a stop tells the caller to do while there is no context to call anything on: until initialize succeeded and
+		// from shutdown on
+		const char* m_advice = "This setup failed, initialize again";
+
+		// gpu work may never be proven complete, or its device is gone. nothing is issued, waited for or released until recover
+		// has proof
 		bool uncertain() const noexcept { return m_failure > context_failure::recording_failed; }
+
+		// no later proof could bring the context back
+		static bool is_final(context_failure failure) noexcept { return failure >= context_failure::recovery_exhausted; }
+		bool recoverable() const noexcept { return uncertain() && !is_final(m_failure); }
+
+		// the steps of recover once everything that was issued is proven and every event is settled
+		void discharge() noexcept;
+		void restore_targets() noexcept;
+		void reopen_latch() noexcept;
 
 		// stops the context and keeps its inventory. the device's removal reason, read here, outranks what the caller saw
 		void close_latch(s_context_failure failure) noexcept;
@@ -221,10 +239,23 @@ namespace fgui {
 		// throws when hr failed. a contained context asks latch_removal first, or unwinding would drain a queue it may not trust
 		void latch_and_throw(HRESULT hr, const char* what);
 
+		// one wait for what is left of the call's budget
+		DWORD wait_once(const s_fence_event& event, HRESULT& error) noexcept;
+
+		/*
+		* @param failure - the stage and the point for the diagnostic.
+		* @brief For a registered event whose point is proven: its wait ran out just before. Consumes the wake that is still
+		* owed, within the budget.
+		* @return The wait's result. After WAIT_TIMEOUT the wake is still owed and the latch untouched, any failure closes it.
+		*/
+		DWORD await_wake(s_fence_event& event, s_context_failure failure) noexcept;
+		bool await_wakes() noexcept; // of every event, before a healthy context goes
+
 		/*
 		* @param value - a point whose Signal returned S_OK.
 		* @param slot - the frame slot, for the diagnostic.
-		* @brief Waits at most once, and only when completion could still be ahead. Without proof the latch closes.
+		* @brief Waits for this point at most once, and only when completion could still be ahead. A wait that runs out proves
+		* nothing. Without proof the latch closes.
 		*/
 		bool prove(ID3D12Fence* fence, UINT64 value, s_fence_event& event, const char* what, uint32_t slot = UINT32_MAX) noexcept;
 
@@ -237,9 +268,12 @@ namespace fgui {
 
 		void count_issue() noexcept;
 		UINT64 next_upload_value() const noexcept { return (std::max)(upload_fence_value, m_upload_reserved) + 1; }
-		bool signal_upload(const char* what);
+		bool signal_upload(const char* what, HRESULT* error = nullptr); // error: why it failed, also if the latch keeps an earlier one
 
 		bool resource_failed(HRESULT hr, const char* what);
+
+		// contained contexts only, once nothing reads the texture any more
+		void release_texture(size_t slot) noexcept;
 
 		// executes the recorded copy and waits for it. an issued copy that fails keeps its pair pinned in a contained context
 		bool submit_copy(const ComPtr<ID3D12Resource>& destination, const ComPtr<ID3D12Resource>& staging);
@@ -247,7 +281,10 @@ namespace fgui {
 		// 0 when nothing is accounted
 		UINT64 resource_size(const D3D12_RESOURCE_DESC& desc) const;
 		UINT64 swapchain_size(UINT buffer_width, UINT buffer_height) const;
-		void charge_descriptors(D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) noexcept;
+		void charge_descriptors(D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count);
+
+		// setup only: throws if a limit refuses what it creates next
+		void require_room(UINT64 bytes);
 
 		s_gpu_sample* m_recording_sample = nullptr;
 

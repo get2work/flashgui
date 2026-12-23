@@ -66,19 +66,19 @@ namespace fgui::ab {
 @@ 351:351
 		ab::probe.m_post_present = ab::ticks();
 		ab::probe.m_present_hr = hr;
-@@ flashgui/dx12_backend.cpp af031e84d0370cffa3286eaed399bac94a04750ec72d4250577b3e1205b6aba2 32ab3d2e4f6c6c7bb5dee85506a7116f3428fba9866f977ce9cc584325d2aa6e
+@@ flashgui/dx12_backend.cpp c21e056cc1641f8970623edce0b1bf2b9b249a6648fdd5381019acdee572949e e4daea54f08e033480846d1c097b9d9310261f4440fc635c457028014f6056f8
 @@ 2:2
 #include "ab_probe.h"
-@@ 773:774
+@@ 1002:1003
 		if (sample.m_frame_id) {
 			ab::raw_gpu(sample.m_frame_id, sample.m_ticks[0], sample.m_ticks[1], sample.m_frequency, false);
-@@ 775:775
+@@ 1004:1004
 		}
-@@ 1204:1204
+@@ 1445:1445
 		ab::delay();
-@@ 1206:1206
+@@ 1447:1447
 			ab::probe.m_pre_present = ab::ticks();
-@@ 1207:1207
+@@ 1448:1448
 			ab::probe.m_post_present = ab::ticks();
 			ab::probe.m_present_hr = hr;
 @@ benchmarks/main.cpp 4731a1bf3d93cef196fa74f4b80ca174efcb16615ca180b126cf8836730a1238 16717128fb5578123d126b192a421f7f76543bdcc89baf4ab66d8d657905dedc

@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "dx12_custody.h"
+#include "backend.h"
 #include "dx12_hosted_inventory.h"
+#include "include/flashgui.h"
 
 using namespace fgui;
 
@@ -15,6 +17,82 @@ struct s_entries_guard {
 	s_entries_guard() { AcquireSRWLockExclusive(&entries_lock); }
 	~s_entries_guard() { ReleaseSRWLockExclusive(&entries_lock); }
 };
+
+// of this linked copy, under the same lock
+static UINT64 retained_limit = 1024ull * 1024 * 1024;
+static UINT64 peak_retained_bytes = 0;
+static UINT64 rejections = 0;
+static capacity_limit last_rejection = capacity_limit::none;
+static context_failure last_failure = context_failure::none;
+
+static bool is_retained(const s_custody_entry& entry) noexcept {
+	return entry.m_phase == custody_phase::detached || entry.m_phase == custody_phase::retained || entry.m_phase == custody_phase::disposing;
+}
+
+// the caller holds the lock, as for the next two. summed up whenever it is needed, so no counter can run away
+static UINT64 retained_bytes() noexcept {
+	UINT64 bytes = 0;
+	for (const s_custody_entry& entry : entries) {
+		if (is_retained(entry))
+			bytes = entry.m_bytes > UINT64_MAX - bytes ? UINT64_MAX : bytes + entry.m_bytes;
+	}
+	return bytes;
+}
+
+static bool retained_full() noexcept {
+	return retained_bytes() >= retained_limit;
+}
+
+static void count_rejection(capacity_limit limit) noexcept {
+	++rejections;
+	last_rejection = limit;
+}
+
+bool s_byte_account::admit(UINT64 bytes) noexcept {
+	if (!m_limit)
+		return true;
+
+	auto limit = capacity_limit::none;
+	{
+		s_entries_guard guard;
+		if (retained_full())
+			limit = capacity_limit::retained_bytes;
+		else if (m_bytes > m_limit || bytes > m_limit - m_bytes)
+			limit = capacity_limit::context_bytes;
+		if (limit == capacity_limit::none)
+			return true;
+		count_rejection(limit);
+	}
+
+	++m_rejections;
+	m_last_rejection = limit;
+	if (!std::exchange(m_refusal_logged, true)) {
+		char message[240];
+		sprintf_s(message, "[flashgui] DX12: refused %llu bytes of new memory, %s. The context holds %llu of %llu bytes (logged once)\n", bytes,
+			limit == capacity_limit::retained_bytes ? "earlier contexts retain too much" : "over m_memory_limit", m_bytes, m_limit);
+		OutputDebugStringA(message);
+	}
+	return false;
+}
+
+UINT64 s_byte_account::room() const noexcept {
+	s_entries_guard guard;
+	return retained_full() || m_bytes > m_limit ? 0 : m_limit - m_bytes;
+}
+
+void s_byte_account::await_room(UINT64 bytes) noexcept {
+	// never the room at this moment, another thread can have raised the limit since the refusal
+	bytes = (std::max)(bytes, UINT64(1));
+	m_awaited = m_awaited ? (std::min)(m_awaited, bytes) : bytes;
+}
+
+uint32_t s_byte_account::retries() const noexcept {
+	if (m_awaited && room() >= m_awaited) {
+		m_awaited = 0;
+		++m_retries;
+	}
+	return m_retries;
+}
 
 // windows reuses thread ids, this value is unique until it restarts
 static thread_local uint64_t thread_identity = 0;
@@ -39,8 +117,8 @@ bool fgui::fence_proven(ID3D12Device* device, ID3D12Fence* fence, UINT64 value, 
 	return value && value <= completed && completed != UINT64_MAX && device->GetDeviceRemovedReason() == S_OK;
 }
 
-bool fgui::loss_confirmed(ID3D12Device* device) noexcept {
-	switch (device->GetDeviceRemovedReason()) {
+bool fgui::removal_documented(int32_t reason) noexcept {
+	switch (reason) {
 	case DXGI_ERROR_DEVICE_HUNG:
 	case DXGI_ERROR_DEVICE_REMOVED:
 	case DXGI_ERROR_DEVICE_RESET:
@@ -50,6 +128,10 @@ bool fgui::loss_confirmed(ID3D12Device* device) noexcept {
 	default:
 		return false;
 	}
+}
+
+bool fgui::loss_confirmed(ID3D12Device* device) noexcept {
+	return removal_documented(device->GetDeviceRemovedReason());
 }
 
 void s_fence_event::registered(HRESULT hr) noexcept {
@@ -62,9 +144,11 @@ void s_fence_event::woken(bool delivered) noexcept {
 		m_delivery = delivered ? delivery::idle : delivery::unknown;
 }
 
-bool s_fence_event::settle() noexcept {
+bool s_fence_event::settle(HRESULT* error) noexcept {
 	if (m_delivery == delivery::registered) {
 		const DWORD result = WaitForSingleObject(m_handle, 0);
+		if (result == WAIT_FAILED && error)
+			*error = HRESULT(GetLastError());
 		if (result != WAIT_TIMEOUT)
 			m_delivery = result == WAIT_OBJECT_0 ? delivery::idle : delivery::unknown;
 	}
@@ -78,10 +162,38 @@ void s_fence_event::close() noexcept {
 	m_delivery = delivery::idle;
 }
 
-bool s_dx12_inventory::settle_events() noexcept {
+bool s_dx12_inventory::settle_events(HRESULT* error) noexcept {
 	bool settled = true;
-	each_event([&](s_fence_event& event) { settled = event.settle() && settled; });
+	each_event([&](s_fence_event& event) { settled = event.settle(error) && settled; });
 	return settled;
+}
+
+uint32_t s_dx12_inventory::event_count() const noexcept {
+	uint32_t count = upload_event.m_handle != nullptr;
+	for (const s_frame_resource& fr : frame_resources)
+		count += fr.fence_event.m_handle != nullptr;
+	return count;
+}
+
+uint32_t s_dx12_inventory::resource_count() const noexcept {
+	uint32_t count = 0;
+	const auto add = [&count](const ComPtr<ID3D12Resource>& resource) { count += resource != nullptr; };
+	add(quad_vb);
+	add(quad_ib);
+	add(m_copy.m_staging);
+	if (m_copy.m_destination != quad_vb && m_copy.m_destination != quad_ib)
+		add(m_copy.m_destination);
+	for (const auto& buffer : back_buffers)
+		add(buffer);
+	for (const auto& texture : textures)
+		add(texture);
+	for (const s_gpu_sample& sample : m_gpu_samples)
+		add(sample.m_readback);
+	for (const s_frame_resource& fr : frame_resources) {
+		add(fr.upload_heap);
+		count += static_cast<uint32_t>(fr.retired_heaps.size());
+	}
+	return count;
 }
 
 void s_dx12_inventory::release_all() noexcept {
@@ -125,6 +237,18 @@ bool s_hosted_inventory::settle() noexcept {
 	return !m_listed;
 }
 
+uint32_t s_hosted_inventory::resource_count() const noexcept {
+	uint32_t count = m_quad != nullptr;
+	for (const s_texture& texture : m_textures)
+		count += (texture.m_resource != nullptr) + (texture.m_staging != nullptr);
+	for (const s_slot& slot : m_slots) {
+		count += slot.m_instances.upload_heap != nullptr;
+		for (const auto& copy : slot.m_copies)
+			count += copy != nullptr;
+	}
+	return count;
+}
+
 void s_hosted_inventory::release_all() noexcept {
 	m_slots.clear();
 	m_textures.clear();
@@ -157,6 +281,31 @@ static void close_settled_events(s_custody_entry& entry) noexcept {
 	for (s_fence_event& event : entry.m_events)
 		if (event.m_handle && event.settle())
 			event.close();
+}
+
+static uint32_t count_events(const s_custody_entry& entry) noexcept {
+	return static_cast<uint32_t>(std::count_if(std::begin(entry.m_events), std::end(entry.m_events), [](const s_fence_event& event) { return event.m_handle; }));
+}
+
+// changes the phase and what the statistics know about the entry in one step. from then on another thread can finish the entry.
+// returns whether its window went first
+static bool enter_phase(s_custody_entry& entry, custody_phase phase) noexcept {
+	const UINT64 bytes = entry.m_inventory ? entry.m_inventory->m_bytes : entry.m_hosted ? entry.m_hosted->m_bytes : 0;
+	const uint32_t events = count_events(entry) + (entry.m_inventory ? entry.m_inventory->event_count() : 0);
+	const uint32_t resources = entry.m_inventory ? entry.m_inventory->resource_count() : entry.m_hosted ? entry.m_hosted->resource_count() : 0;
+
+	s_entries_guard guard;
+	entry.m_bytes = bytes;
+	entry.m_event_count = events;
+	entry.m_resource_count = resources;
+	entry.m_phase = phase;
+	peak_retained_bytes = (std::max)(peak_retained_bytes, retained_bytes());
+	return entry.m_window_left;
+}
+
+static void remember_failure(context_failure failure) noexcept {
+	s_entries_guard guard;
+	last_failure = failure;
 }
 
 static bool holds_objects(const s_custody_entry& entry) noexcept {
@@ -197,11 +346,14 @@ static void release_window(s_custody_entry& entry) noexcept {
 
 // ends a handover or a collection pass
 static void publish(s_custody_entry& entry) noexcept {
-	const bool empty = entry.owned_here() && !holds_objects(entry) && !entry.m_record.m_hwnd &&
-		std::none_of(std::begin(entry.m_events), std::end(entry.m_events), [](const s_fence_event& event) { return event.m_handle; });
+	const bool empty = entry.owned_here() && !holds_objects(entry) && !entry.m_record.m_hwnd && !count_events(entry);
 
 	HMODULE module = nullptr;
 	if (empty) {
+		// a setup that failed still has its scope open, and another thread can take the entry before it ends
+		if (entry.m_budget)
+			entry.m_budget->close();
+
 		delete std::exchange(entry.m_inventory, nullptr);
 		delete std::exchange(entry.m_hosted, nullptr);
 		module = std::exchange(entry.m_module, nullptr);
@@ -214,11 +366,7 @@ static void publish(s_custody_entry& entry) noexcept {
 			module = nullptr;
 	}
 
-	{
-		s_entries_guard guard;
-		entry.m_bytes = entry.m_inventory ? entry.m_inventory->m_bytes : entry.m_hosted ? entry.m_hosted->m_bytes : 0;
-		entry.m_phase = empty ? custody_phase::free : custody_phase::retained;
-	}
+	enter_phase(entry, empty ? custody_phase::free : custody_phase::retained);
 
 	// last, the host has to hold its own reference until the flashgui call returned
 	if (module)
@@ -275,7 +423,7 @@ void s_custody_entry::activate() noexcept {
 	m_phase = custody_phase::active;
 }
 
-void s_custody_entry::detach_backend(s_dx12_inventory& inventory, bool transfer) noexcept {
+void s_custody_entry::detach_backend(s_dx12_inventory& inventory, bool transfer, context_failure failure) noexcept {
 	if (transfer) {
 		*m_inventory = std::move(inventory);
 	}
@@ -283,15 +431,12 @@ void s_custody_entry::detach_backend(s_dx12_inventory& inventory, bool transfer)
 		release_objects(*this, inventory);
 	}
 
+	if (transfer || count_events(*this))
+		remember_failure(failure);
+
 	// once detached, the window's half can finish the entry on its own thread
 	const UINT64 bytes = m_inventory->m_bytes;
-	bool window_left = false;
-	{
-		s_entries_guard guard;
-		m_bytes = bytes;
-		m_phase = custody_phase::detached;
-		window_left = m_window_left;
-	}
+	const bool window_left = enter_phase(*this, custody_phase::detached);
 
 	if (transfer) {
 		char message[160];
@@ -304,10 +449,13 @@ void s_custody_entry::detach_backend(s_dx12_inventory& inventory, bool transfer)
 }
 
 void s_custody_entry::detach_hosted(s_hosted_inventory& inventory, bool transfer) noexcept {
-	if (transfer)
+	if (transfer) {
 		*m_hosted = std::move(inventory);
-	else
+		remember_failure(context_failure::none);
+	}
+	else {
 		inventory.release_all();
+	}
 
 	// once retained, a setup on another thread can collect it
 	const UINT64 bytes = m_hosted->m_bytes;
@@ -344,7 +492,7 @@ c_custody_guard::~c_custody_guard() {
 }
 
 bool c_custody_guard::reserve(custody_kind kind) {
-	m_full = false;
+	m_limited = false;
 	if (!acquire_thread_identity()) {
 		std::cerr << "[flashgui] Could not identify the owner thread" << std::endl;
 		return false;
@@ -352,10 +500,22 @@ bool c_custody_guard::reserve(custody_kind kind) {
 
 	collect_retained(kind);
 
+	auto limit = capacity_limit::none;
+	UINT64 bytes = 0;
 	{
 		s_entries_guard guard;
 		const auto entry = std::find_if(std::begin(entries), std::end(entries), [](const s_custody_entry& e) { return e.m_phase == custody_phase::free; });
-		if (entry != std::end(entries)) {
+		if (retained_full()) {
+			limit = capacity_limit::retained_bytes;
+			bytes = retained_bytes();
+		}
+		else if (entry == std::end(entries))
+			limit = capacity_limit::contexts;
+
+		if (limit != capacity_limit::none) {
+			count_rejection(limit);
+		}
+		else {
 			m_entry = entry;
 			m_entry->m_phase = custody_phase::reserved;
 			m_entry->m_kind = kind;
@@ -364,8 +524,11 @@ bool c_custody_guard::reserve(custody_kind kind) {
 		}
 	}
 	if (!m_entry) {
-		m_full = true;
-		std::cerr << "[flashgui] All " << custody_capacity << " D3D12 contexts of this library copy are in use or retained" << std::endl;
+		m_limited = true;
+		if (limit == capacity_limit::contexts)
+			std::cerr << "[flashgui] All " << custody_capacity << " D3D12 contexts of this library copy are in use or retained" << std::endl;
+		else
+			std::cerr << "[flashgui] Earlier D3D12 contexts of this library copy still retain " << bytes << " bytes, see set_retention_limit" << std::endl;
 		return false;
 	}
 
@@ -405,17 +568,34 @@ s_custody_entry* fgui::custody_entry(size_t slot) noexcept {
 	return slot ? &entries[slot - 1] : nullptr;
 }
 
-s_custody_stats fgui::get_custody_stats() noexcept {
-	s_custody_stats stats{};
+s_retention_stats fgui::get_retention_stats() noexcept {
+	s_retention_stats stats;
+	stats.m_entry_limit = custody_capacity;
+
+	// only what the entries themselves hold, see s_custody_entry
 	s_entries_guard guard;
 	for (const s_custody_entry& entry : entries) {
-		if (entry.m_phase == custody_phase::free)
-			continue;
-
-		++stats.m_entries;
-		stats.m_retained += entry.m_phase == custody_phase::retained;
-		if (entry.m_phase == custody_phase::detached || entry.m_phase == custody_phase::retained || entry.m_phase == custody_phase::disposing)
-			stats.m_retained_bytes = entry.m_bytes > UINT64_MAX - stats.m_retained_bytes ? UINT64_MAX : stats.m_retained_bytes + entry.m_bytes;
+		stats.m_entries += entry.m_phase != custody_phase::free;
+		if (is_retained(entry)) {
+			++stats.m_retained_entries;
+			stats.m_retained_events += entry.m_event_count;
+			stats.m_retained_resources += entry.m_resource_count;
+		}
 	}
+	stats.m_retained_bytes = retained_bytes();
+	stats.m_peak_retained_bytes = peak_retained_bytes;
+	stats.m_retained_limit = retained_limit;
+	stats.m_rejections = rejections;
+	stats.m_last_rejection = last_rejection;
+	stats.m_last_failure = last_failure;
 	return stats;
+}
+
+bool fgui::set_retention_limit(uint64_t bytes) noexcept {
+	if (!bytes)
+		return false;
+
+	s_entries_guard guard;
+	retained_limit = bytes;
+	return true;
 }

@@ -334,7 +334,7 @@ FGUI_DX12_TEST(hosted_beside_window_dx12) {
 		FGUI_CHECK(gate->Signal(value) == S_OK && queues.back()->Signal(passed.Get(), value) == S_OK && passed->SetEventOnCompletion(value, nullptr) == S_OK);
 	};
 	const auto check_untouched = [&](UINT windows, bool proven) {
-		const auto bytes = get_custody_stats().m_retained_bytes;
+		const auto bytes = get_retention_stats().m_retained_bytes;
 		check_custody(windows, windows);
 		if (windows < 8) {
 			c_dx12_ui ui(host);
@@ -358,7 +358,7 @@ FGUI_DX12_TEST(hosted_beside_window_dx12) {
 		}
 		watch.check(); // no window and no wait call
 		check_custody(windows, windows);
-		FGUI_CHECK(count_windows() == windows && get_custody_stats().m_retained_bytes == bytes && bytes);
+		FGUI_CHECK(count_windows() == windows && get_retention_stats().m_retained_bytes == bytes && bytes);
 	};
 	leave_window(1);
 	check_untouched(1, false);

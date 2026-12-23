@@ -16,7 +16,7 @@ With no mode the scheduler prints JSON only, even with binary paths. Tests run t
 
 ## Build the two private variants
 
-**2026-12-22:** `variant.delta` pins the DX12 backend after hosted slice D ([review below](#hosted-slice-d-overlay-build-only)). Any later change to that file makes `prepare.py` refuse the tree (`flashgui/dx12_backend.cpp changed`) until the next reviewed re-pin.
+**2026-12-23:** `variant.delta` pins the DX12 backend after slice 1b ([review below](#slice-1b-overlay-build-only)). Any later change to that file makes `prepare.py` refuse the tree (`flashgui/dx12_backend.cpp changed`) until the next reviewed re-pin.
 
 Use a new directory under `_scratch` for each preparation. `prepare.py` without `--build` stages only. For compilation use an x64 Native Tools prompt with [the project's prerequisites](../../docs/build.md), including `vcpkg_installed\x64-windows-static` (DirectX-Headers/Guids), and a trusted compiler PATH. No solution outputs or ignored study inputs are used. Example:
 
@@ -155,6 +155,19 @@ Release-style x64 build only, neither program was started. New identity: do not 
 | `sources.sha256` (64 files) | `0d00ccc99c8e757ad8d13abc30e969c9f6002e71945218261a4a6dd55b91306f` |
 | `bin/ab_control.exe` | `ce491ecb774fbebb939d0a6a6b3c643568492801950003992614fe2f55b00c67` |
 | `bin/ab_ticks.exe` | `75b468066ad077ed2f3c816f0b24ed5570730612c0d601ded4f47bede3af78af` |
+
+<a id="slice-1b-overlay-build-only"></a>
+### Slice 1b overlay (build only)
+
+Only the DX12 hash pair and span starts changed in `variant.delta`: `773:774,775` to `1002:1003,1004` and `1204,1206,1207` to `1445,1447,1448`. The overlay adds and removes the same lines as before. The pair was renewed the same day after a last fix in the backend; an independent review checked its hashes and positions. Release-style x64 build only, neither program was started. New identity: do not pool or resume across builds.
+
+| `_scratch/slice1b-tests/bench/_scratch/ab` | SHA-256 |
+|---|---|
+| DX12 before overlay (LF) | `c21e056cc1641f8970623edce0b1bf2b9b249a6648fdd5381019acdee572949e` |
+| DX12 after overlay (LF) | `e4daea54f08e033480846d1c097b9d9310261f4440fc635c457028014f6056f8` |
+| `sources.sha256` (68 files) | `a58c6c001bce4a66a928c60329d7505a77b2a84773f8f615348f8f1ae1041736` |
+| `bin/ab_control.exe` | `b395a9d652cdf84b4dc18fc6559853b4902e5170cddc7fd275ec7fc534e63936` |
+| `bin/ab_ticks.exe` | `565d77d9e2d19bd57d8a6187e7bc695d8a525eb30388fecf04ca8ad71e4c6bb5` |
 
 ## Collection (GPU, explicit opt-in only)
 

@@ -60,10 +60,10 @@ namespace fgui::tests {
 	inline constexpr rgba yellow{ 255, 255, 0, 255 };
 
 	inline void check_custody(uint32_t entries, uint32_t retained) {
-		const auto stats = get_custody_stats();
-		if (stats.m_entries != entries || stats.m_retained != retained)
-			std::printf("custody %u entries, %u retained instead of %u and %u\n", stats.m_entries, stats.m_retained, entries, retained);
-		FGUI_CHECK(stats.m_entries == entries && stats.m_retained == retained);
+		const auto stats = get_retention_stats();
+		if (stats.m_entries != entries || stats.m_retained_entries != retained)
+			std::printf("custody %u entries, %u retained instead of %u and %u\n", stats.m_entries, stats.m_retained_entries, entries, retained);
+		FGUI_CHECK(stats.m_entries == entries && stats.m_retained_entries == retained);
 	}
 
 	// a whole frame: background, ui, a copy of the target, submission and report. returns what the gpu made of it

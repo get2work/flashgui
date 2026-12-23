@@ -17,19 +17,46 @@
 using Microsoft::WRL::ComPtr;
 
 namespace fgui {
+	class c_wait_budget;
 	class c_window;
 	struct s_hosted_inventory;
 
-	// recorded but not limited
 	struct s_byte_account {
 		UINT64 m_bytes = 0;
 		UINT64 m_peak_bytes = 0;
+		UINT64 m_limit = 0; // 0 while no limit applies, in every mode that has no custody entry
+		UINT64 m_rejections = 0;
+		capacity_limit m_last_rejection = capacity_limit::none;
+
+		// asked before anything is created, flushed or released for it. charges nothing, and is the only comparison with a limit
+		bool admit(UINT64 bytes) noexcept;
+
+		// admit refused these bytes for an image or font: the smallest such request is worth another try once it fits
+		void await_room(UINT64 bytes) noexcept;
+
+		// a texture failed for another reason, a full table or an error: worth another try once one is freed
+		void await_free() noexcept { m_free_awaited = true; }
+
+		// whether a freed texture advances texture_free_count. not while only room is awaited, a program that replaces an image
+		// in every frame would rebuild the refused font each time
+		bool counts_free() noexcept { return std::exchange(m_free_awaited, false) || !m_awaited; }
+
+		// how often that was the case, part of texture_free_count. takes the table lock only while a refusal is remembered
+		uint32_t retries() const noexcept;
 
 		void charge(UINT64 bytes) noexcept {
 			m_bytes += bytes;
 			m_peak_bytes = (std::max)(m_peak_bytes, m_bytes);
 		}
 		void credit(UINT64 bytes) noexcept { m_bytes -= bytes; }
+
+	private:
+		UINT64 room() const noexcept;
+
+		bool m_refusal_logged = false;
+		bool m_free_awaited = false;
+		mutable UINT64 m_awaited = 0; // 0 for none
+		mutable uint32_t m_retries = 0;
 	};
 
 	// every native object the gpu, a fence or the window system may still use for one context. move-only, nothing the gpu
@@ -109,8 +136,11 @@ namespace fgui {
 			visit(upload_event);
 		}
 
-		// false while any handle may still be signalled. settles all it can without waiting
-		bool settle_events() noexcept;
+		// false while any handle may still be signalled. settles all it can without waiting, error as in s_fence_event::settle
+		bool settle_events(HRESULT* error = nullptr) noexcept;
+
+		uint32_t event_count() const noexcept;
+		uint32_t resource_count() const noexcept; // buffers and textures
 
 		// releases everything it still holds, users before what they use
 		void release_all() noexcept;
@@ -169,7 +199,14 @@ namespace fgui {
 		BOOLEAN (NTAPI* m_exiting)() = nullptr; // set in a dll only
 		s_dx12_inventory* m_inventory = nullptr; // empty until a transfer, as is the next one. an entry has one of them
 		s_hosted_inventory* m_hosted = nullptr;
+		c_wait_budget* m_budget = nullptr; // on the stack of the call that uses this context now
+
+		// what it holds since a handover or collection pass, 0 before. copied in with the phase, because its owner takes the
+		// inventory apart without the table lock
 		UINT64 m_bytes = 0;
+		uint32_t m_event_count = 0;
+		uint32_t m_resource_count = 0;
+
 		s_window_record m_record;
 		s_fence_event m_events[custody_events]; // handles that outlived the objects they were registered with, after device loss only
 
@@ -189,10 +226,11 @@ namespace fgui {
 		/*
 		* @param inventory - left empty.
 		* @param transfer - keep it here instead of releasing it, without any native call.
+		* @param failure - why the context stopped, for the statistics if anything stays.
 		* @brief The backend's half of the handover, exactly once. Releasing needs proof that nothing runs any more; a handle
 		* that is not settled then, which only a lost device leaves, stays here.
 		*/
-		void detach_backend(s_dx12_inventory& inventory, bool transfer) noexcept;
+		void detach_backend(s_dx12_inventory& inventory, bool transfer, context_failure failure) noexcept;
 
 		// the window's half, exactly once. frees the entry when nothing remains
 		void detach_window() noexcept;
@@ -213,29 +251,21 @@ namespace fgui {
 		c_custody_guard& operator=(c_custody_guard&&) = delete;
 		~c_custody_guard();
 
-		// collects what a hosted context and, for a window, this thread retained earlier, then takes an entry. before any
-		// window, window class or hosted resource exists
+		// collects what a hosted context and, for a window, this thread retained earlier, then takes an entry unless too much is
+		// still retained. before any window, window class or hosted resource exists
 		bool reserve(custody_kind kind = custody_kind::window);
 
-		// why reserve failed
-		bool full() const noexcept { return m_full; }
+		// whether reserve failed because of a limit, not of an error
+		bool limited() const noexcept { return m_limited; }
 
 		s_custody_entry* get() const noexcept { return m_entry; }
 		s_custody_entry* release() noexcept { return std::exchange(m_entry, nullptr); }
 
 	private:
 		s_custody_entry* m_entry = nullptr;
-		bool m_full = false;
+		bool m_limited = false;
 	};
 
 	// nullptr for slot 0
 	s_custody_entry* custody_entry(size_t slot) noexcept;
-
-	// this linked copy, for tests and the measured defaults
-	struct s_custody_stats {
-		uint32_t m_entries = 0; // every phase except free
-		uint32_t m_retained = 0;
-		uint64_t m_retained_bytes = 0; // detached, retained and disposing entries
-	};
-	s_custody_stats get_custody_stats() noexcept;
 }

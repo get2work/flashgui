@@ -1,6 +1,6 @@
 # Hosted rendering design (P17)
 
-**Status (2026-12-21): revised after three independent reviews and their re-checks. Slices A, B and C (DX11 hosted) were accepted on 2026-12-22 (local evidence, WARP only); slice D (DX12 seams) was accepted on 2026-12-22. Slices E and F (DX12 hosted) are implemented, reviewed, accepted on 2026-12-22 for local evidence, WARP only; the null-descriptor check on hardware is open.** DX11 and DX12 evidence is from WARP only: no hardware adapter or performance was tested. Points that slice A and the DX11 tests found unclear were settled that day ([§17](#clarifications-of-2026-12-22)). The contract is the [owner requirements](hosted_rendering_requirements.md) (H1-H23); [§15](#15-requirements-coverage) maps each one to a section and [§17](#17-review-findings) each finding to its resolution.
+**Status (2026-12-21): revised after three independent reviews and their re-checks. Slices A, B and C (DX11 hosted) were accepted on 2026-12-22 (local evidence, WARP only); slice D (DX12 seams) was accepted on 2026-12-22. Slices E and F (DX12 hosted) are implemented, reviewed, accepted on 2026-12-22 for local evidence, WARP only; the null-descriptor check on hardware passed on 2026-12-23.** Acceptance evidence is from WARP. Two later runs on one graphics card passed the `hosted_hardware_*` cases, the null descriptor check among them: Debug, then Debug and Release with slice 1b installed ([handoff](handoff.md#first-graphics-card-run)). No performance was tested. Points that slice A and the DX11 tests found unclear were settled that day ([§17](#clarifications-of-2026-12-22)). The contract is the [owner requirements](hosted_rendering_requirements.md) (H1-H23); [§15](#15-requirements-coverage) maps each one to a section and [§17](#17-review-findings) each finding to its resolution.
 
 | Review | Slices A to C | DX12 slices D to F |
 | --- | --- | --- |
@@ -209,7 +209,7 @@ namespace fgui {
 		no_frame,
 		invalid_ticket,      // from another context or an earlier initialization
 		already_reported,
-		limit_reached,       // D3D12 contexts or retained memory of this library copy
+		limit_reached,       // D3D12 setup: too many contexts or too much retained in this library copy, or m_memory_limit is too small
 		device_lost,
 		failed               // see m_error and the debug output
 	};
@@ -245,7 +245,7 @@ namespace fgui {
 		explicit operator bool() const noexcept { return m_status == hosted_status::ok; }
 	};
 
-	struct s_hosted_info { // D3D12, zero on D3D11. as of the last begin, report or shutdown
+	struct s_hosted_info { // D3D12, zero on D3D11. asks no fence: one that passed since the last begin, report or shutdown can still count
 		uint32_t m_frame_slots = 0;
 		uint32_t m_unreported = 0;        // ended or abandoned, waiting for a report
 		uint32_t m_in_flight = 0;         // submitted with a fence value
@@ -316,7 +316,7 @@ namespace fgui {
 
 `flashgui.h` adds `render_mode` ([§2.1](#21-render-mode)), `render_mode get_render_mode() noexcept` and `render_mode get_render_mode(const c_context& context) noexcept` (slice D).
 
-The comment on `s_hosted_info` above is narrower than the behavior. Counts follow every call on the context at once; only a fence that has passed shows at the next begin, report, shutdown or load into a full texture table.
+Counts follow every call on the context at once; only a fence that has passed shows at the next begin, report, shutdown or load into a full texture table.
 
 ### 4.2 Backend headers
 
@@ -689,7 +689,7 @@ This needs no fence per resource and no queue wait. It is also a small, separate
 
 Handles are valid and text can be measured at once, because atlas metrics are CPU data. Only pixels are deferred.
 
-**Initialization uploads nothing.** The quad buffers live in an upload heap. Slots 0 and 1 hold [null descriptors](https://learn.microsoft.com/en-us/windows/win32/direct3d12/descriptors-overview#null-descriptors) of the `R8G8B8A8_UNORM` 2D view the shaders use. Slot 0 is never sampled; slot 1 is today's transparent texture. A review probe with the shipped shaders confirmed transparent black on WARP. Hardware is untested and must be checked first in slice E; otherwise both become ordinary uploads.
+**Initialization uploads nothing.** The quad buffers live in an upload heap. Slots 0 and 1 hold [null descriptors](https://learn.microsoft.com/en-us/windows/win32/direct3d12/descriptors-overview#null-descriptors) of the `R8G8B8A8_UNORM` 2D view the shaders use. Slot 0 is never sampled; slot 1 is today's transparent texture. A review probe with the shipped shaders confirmed transparent black on WARP. The hardware check passed on 2026-12-23 on one graphics card, in Debug and Release builds ([handoff](handoff.md#first-graphics-card-run)). Other cards are untested. Where null descriptors do not sample as transparent, both have to become ordinary uploads.
 
 ### 6.2 One copy per unreported frame
 
@@ -875,7 +875,7 @@ The shaders write premultiplied values that are blended with `ONE, INV_SRC_ALPHA
 - **DX12** cannot inspect a descriptor. The host states format and samples, and the format has no default so that a mismatch cannot hide behind one. A wrong statement is a host error that the debug layer reports.
 - **DX12 pipelines** sit in a fixed table of 3 formats x 4 counts. Each is created at first use in begin, or at initialization for the configured pair, and lives until shutdown. A format change can therefore never release a pipeline in flight, and returning to an earlier format costs nothing. The first frame with a new pair pays for creating it.
 
-The hosted format cases have rendered the accepted formats on WARP, not on hardware.
+The hosted format cases have rendered the accepted formats on WARP. On hardware, only the three DX12 format cases ran, on one graphics card in Debug and Release builds on 2026-12-23 ([handoff](handoff.md#first-graphics-card-run)).
 
 **Sizes** go up to 16384. Zero skips. Size, target, format and samples may change with every frame. Fractional positions, DPI, snapping and clips behave as documented in [rendering contracts](rendering_contracts.md), since nothing before `submit` changes.
 
@@ -909,15 +909,15 @@ Additions to `dx12_custody.*`:
 | `detach_hosted(inventory, transfer)` | both halves of the handover in one call, as there is no window |
 | `owned_here()` is true for a hosted entry | no window or event ties it to a thread, and D3D12 objects may be released anywhere. The table lock and the `disposing` phase already allow only one collector. |
 | disposal test for hosted entries | every unresolved frame is `submitted` with a proven point, or device loss is confirmed. `recorded` frames that reached a host list and `unknown` frames can never be proven once the context is gone, so they stay until confirmed loss or process exit. |
-| `reserve` tells a full table from other failures | `limit_reached` or `failed`; its message no longer says "with their own window" |
+| `reserve` tells a full table, and from Phase 3 slice 1b too much retained memory, from other failures | `limit_reached` or `failed`; its message no longer says "with their own window" |
 
 Consequences, all consistent with the [completion design](dx12_completion_design.md):
 
 - Hosted DX12 contexts count towards the **eight entries** per library copy, together with standalone and later caller-window contexts. When all are taken, hosted initialization returns `limit_reached` and the others `false`.
 - A retained hosted entry also holds the host's **device**. After **any** loss `D3D12CreateDevice` then fails on that adapter (`887a0005` on WARP) until the entry is gone, even if its frames had finished long before. After a confirmed reason one more hosted setup frees it ([§10.3](#103-device-loss)); after any other it stays until the process ends.
-- Bytes are charged by its §3.1 rules from slice E on, and only recorded at first. Phase 3 slice 1b turns them into limits for hosted entries too, and whoever lands second, 1b or E and F, adds the checks in the hosted files ([completion design](dx12_completion_design.md#1b-deadlines-recovery-and-public-diagnostics)): a refused load returns an empty handle, a refused extra destination leaves the draw missing, refused growth draws the prefix. Existing frames and reports are never refused.
+- Bytes are charged by its §3.1 rules from slice E on, and are limits since Phase 3 slice 1b ([completion design](dx12_completion_design.md#1b-deadlines-recovery-and-public-diagnostics)): a refused load returns an empty handle, a refused extra destination leaves the draw missing, refused growth draws the prefix. Existing frames and reports are never refused.
 - A DLL with a live hosted DX12 context stays loaded, and process exit inside a DLL makes no native call (`process_exiting`). Both come with the reservation.
-- **A hosted setup collects hosted entries only.** Entries with a window belong to a standalone context, and disposing of them needs window calls and a look at their events, which [§13.3](#133-ownership-enforcement) forbids here. They are collected by the next standalone D3D12 setup on their own thread, as before. **The price:** if such entries fill the table, `initialize_hosted` returns `limit_reached` even though a standalone setup could free some of them.
+- **A hosted setup collects hosted entries only.** Entries with a window belong to a standalone context, and disposing of them needs window calls and a look at their events, which [§13.3](#133-ownership-enforcement) forbids here. They are collected by the next standalone D3D12 setup on their own thread, as before. **The price:** if such entries fill the table, or hold the retained total at its limit, `initialize_hosted` returns `limit_reached` even though a standalone setup could free some of them.
 - An `s_hosted_inventory` contains no fence, event, allocator, list or queue of its own, only retained host fences.
 
 ### 10.3 Device loss
@@ -1218,7 +1218,7 @@ After acceptance: ADR-011 in [decisions](decisions.md), extending ADR-002 to fou
 
 **Decided:** hosted DX12 contexts share the eight custody entries; D and F go before Phase 3 slice 1b (both Core). No overloads for the global `fgui::render` (API review).
 
-**To verify first in slice E:** null descriptors sample as transparent on hardware (confirmed on WARP only), and the cost of a pipeline's first use is acceptable.
+**To verify first in slice E:** null descriptors sample as transparent on hardware (confirmed on WARP, and on one graphics card on 2026-12-23), and the cost of a pipeline's first use is acceptable.
 
 **Limits:** single GPU node; one DIRECT queue per context; sample quality 0; no bundles, deferred contexts or protected resources; D3D11On12 is not claimed; no FlashGUI GPU timing in hosted mode.
 

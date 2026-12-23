@@ -47,9 +47,19 @@ _merged = {
 }
 
 
+# since slice 1b the library's own window releases a texture in a function of its own
+_freed = 'if (!flush_queue() && m_contained)\n\t\treturn;\n\n\tif (m_contained)\n\t\treturn release_texture(texture);'
+_budget = {
+	'flush_queue();\n\ttextures[texture].Reset();': [(_freed, _begin.format('destroy', 'texture') + 'if (m_contained)\n\t\treturn release_texture(texture);')],
+	'targets_ready = true;': [('target_desc = desc;\n\ttargets_ready = true;', 'target_desc = desc;\n\ttargets_ready = true;\n\t@targets(*this);')],
+	'++freed_textures;': [('textures[texture].Reset();\n\t++freed_textures;', 'textures[texture].Reset();\n\t@credit(*this, texture); ++freed_textures;')],
+}
+
+
 def _edit(text, edits, merged=False):
 	if merged:
-		edits = [change for old, new in edits for change in _merged.get(old, [(old, new)])]
+		anchors = _merged | _budget if _freed in text else _merged
+		edits = [change for old, new in edits for change in anchors.get(old, [(old, new)])]
 	for old, new in edits:
 		if text.count(old) != 1:
 			raise ValueError(f'expected one owned completion anchor: {old!r}')
@@ -89,6 +99,10 @@ def _backend(text, merged, pipeline):
 		CloseHandle Reset Reset Reset'''
 	if pipeline:
 		expected = ' '.join(expected.split()).replace(_draws + ' ', '')
+	if _freed in text:
+		# the wait moved in front of prove(), the texture's Reset for the library's own window into a function of its own
+		expected = ' '.join(expected.split()).replace('ResizeBuffers clear SetEventOnCompletion WaitForSingleObject', 'ResizeBuffers clear WaitForSingleObject SetEventOnCompletion')
+		expected = expected.replace('Present flush_queue Reset ', 'Present flush_queue Reset Reset ')
 	_census(text, expected)
 	resize = 'swapchain->ResizeBuffers(buffer_count, new_width, new_height, dxgiformat, swapchain_flags)'
 	signal = 'cmd_queue->Signal(upload_fence.Get(), upload_fence_value + 1)'

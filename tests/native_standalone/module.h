@@ -12,6 +12,7 @@ struct s_copy_calls {
 	HWND (*m_window)(bool legacy);
 	void (*m_close)(bool legacy);
 	void (*m_abort)();
+	bool (*m_recover)(bool legacy); // null before the library can
 };
 
 // exit code 4 like the shared runner, but without detach code: copy.dll's destructors would meet the test's guards and turn

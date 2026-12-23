@@ -86,7 +86,7 @@ def judge(case, step, code, lines):
 	queues = []
 	while notes and notes[-1].startswith('DRAINED'):
 		match = drained.fullmatch(notes.pop())
-		if not match or (match[2] and case not in ('lost_wake', 'removed', 'removed_signal', 'latched_removed', 'latched_removed_late')):
+		if not match or (match[2] and case not in expected.removing):
 			raise c_malformed('proof')
 		queues.insert(0, int(match[1]))
 	if queues != list(range(1, len(queues) + 1)) or (not queues and case not in ('window_creation', 'window_binding')):
@@ -196,6 +196,16 @@ def baseline_problem(case, status, code, text, recorded):
 # the fonts still with the renderer, so where DirectWrite is released is free. that it is released, every STATE line checks
 free = re.compile(r'(GetDeviceRemovedReason|DestroyWindow|ShowWindow|RegisterClassEx|UnregisterClass|GetModuleHandleEx|FreeLibrary|'
 	r'PostQuitMessage|GetCompletedValue fence#\d+ = 0$|Release dwrite#\d+$|STATE |DRAINED |VERDICT |test: )')
+
+
+def unbounded_wait(data):
+	"""From step 3 on no wait of a standalone context may last forever (5.4)."""
+	return 'a wait without a limit' if re.search(rb'^test: wait limit=4294967295\r?$', data, re.M) else None
+
+
+def without_limits(data):
+	"""The recorded traces are older than these lines."""
+	return re.sub(rb'^test: wait limit=\d+\r?\n', b'', data, flags=re.M)
 
 
 def native_order(data):

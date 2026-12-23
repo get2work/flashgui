@@ -2,6 +2,8 @@
 #include <Windows.h>
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <vector>
 
 namespace fgui::tests::standalone {
 	using rgba = std::array<uint8_t, 4>;
@@ -11,9 +13,13 @@ namespace fgui::tests::standalone {
 	// device_read and device_wake let the fence pass and report a removed device right after that read or wake.
 	// everything from growth to query makes one call report removal while the device stays healthy: a large or a small upload
 	// heap, a buffer, a texture, a timestamp readback or query heap, Present, ResizeBuffers, GetBuffer, GetDesc1,
-	// mapping a small upload heap. counter is the library's own issue counter at its limit, which exhaust reports
+	// mapping a small upload heap. counter is the library's own issue counter at its limit, which exhaust reports.
+	// timeout lets a wait run out at once with the gate still closed. late finishes the work and lets the wait run out all the
+	// same, its wake is withheld until deliver. signal_late sends the Signal and reports E_FAIL. signal_removed lets it arrive
+	// and then removes the device. settle fails a zero-time wait
 	enum class fault { none, signal, registration, memory, wait, early, sentinel, lost, unlisted, removed, device_read, device_wake, growth,
-		staging, buffer, texture, readback, query, present, resize, target, desc, map, close, window, user_data, module, pin, destroy, counter };
+		staging, buffer, texture, readback, query, present, resize, target, desc, map, close, window, user_data, module, pin, destroy, counter,
+		timeout, late, signal_late, signal_removed, settle };
 	// what a Signal follows: a copy, a draw, or nothing issued since the last one. waits and reads take the role of their value
 	enum class role { any, upload, frame, flush };
 	// transfer allows no issue, wait, window call or inventory release, stopped also no ResizeBuffers and no rasterized
@@ -40,6 +46,13 @@ namespace fgui::tests::standalone {
 		UINT m_faults = 0;
 		UINT m_glyphs = 0; // rasterized by the library
 		UINT m_resets = 0; // of command allocators
+		UINT m_signals = 0;
+		UINT m_waits = 0; // with a limit above 0
+		UINT m_registrations = 0;
+		UINT m_resources = 0; // created
+		UINT m_resizes = 0;
+		UINT m_messages = 0; // lines the library wrote to the debug output
+		UINT64 m_held = 0; // bytes of the buffers, textures, descriptors and swapchains that the library has now
 	};
 
 	struct s_allocation {
@@ -74,6 +87,34 @@ namespace fgui::tests::standalone {
 
 	void arm(const s_fault& entry) noexcept;
 	bool fired() noexcept;
+	fault last_fault() noexcept;
+	void disarm() noexcept; // makes room for the next faults
+	// the context works again, so its calls are no longer those after a failure
+	void forgive(UINT queue) noexcept;
+	// ends the case: the library does not have this public call yet
+	[[noreturn]] void missing(const char* api) noexcept;
+
+	// what the library held after each creation, in order
+	const std::vector<UINT64>& creations() noexcept;
+
+	// what the library allowed each of its waits, in order
+	const std::vector<DWORD>& limits() noexcept;
+	// runs inside the next wait that has to block, once its gate is open. again closes the gate before that wait returns
+	void on_wait(std::function<void()> call, bool again = false); // without a call: a late wait only closes it again
+	// after the library gave back its module reference, which it does last
+	void on_free_library(std::function<void()> call);
+	// just before the library pins its module for good
+	void on_pin(std::function<void()> call);
+	void starve() noexcept; // the next texture of the library does not fit into real memory, the device stays
+	// right after the library wrote its next line with that text, inside its call
+	void on_message(const char* text, std::function<void()> call);
+	// every wake that is still owed, although its fence has passed, stays away until deliver
+	void withhold() noexcept;
+	void deliver() noexcept;
+	void deliver_in(DWORD time, void (*meanwhile)() = nullptr) noexcept; // during the next wait for it
+	// fences go on showing what the library saw last, until reveal or remove_device
+	void hide() noexcept;
+	void reveal() noexcept;
 	// the test brought the counter to its limit: from here on nothing on that queue can be signaled any more
 	void exhaust(UINT queue) noexcept;
 	// ends the case: the library never made the call that was to fail
@@ -90,6 +131,9 @@ namespace fgui::tests::standalone {
 	bool block_freed() noexcept;
 	bool block_reused() noexcept;
 	bool block_written() noexcept; // after it was freed
+
+	// the next object of that size gets a page of its own. once the library has freed it, reading it is a finding too
+	void page_block(size_t size) noexcept;
 
 	void forbid_frames(const char* why) noexcept; // Execute and Present, null to allow
 	void set_quiet(quiet level) noexcept;

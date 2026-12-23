@@ -64,13 +64,14 @@ def disposition(case, step, code, lines):
 
 class c_table(unittest.TestCase):
 	def test_shape(self):
-		self.assertEqual(len(expected.cases), 164)
-		self.assertEqual({today: sum(case.today == today for case in expected.cases.values()) for today in ('passed', 'red', 'unreached', 'guarded')},
+		first = {name: case for name, case in expected.cases.items() if case.step <= 2}
+		self.assertEqual(len(first), 164)
+		self.assertEqual({today: sum(case.today == today for case in first.values()) for today in ('passed', 'red', 'unreached', 'guarded')},
 			dict(passed=20, red=119, unreached=3, guarded=22))
 		self.assertEqual([sum(expected.cases[name].step == step for name in judged) for step in (1, 2)], [55, 87])
 		self.assertEqual([len(expected.selected(step)) for step in (1, 2)], [80, 164])
 		for name, case in expected.cases.items():
-			for step in (1, 2):
+			for step in expected.steps:
 				states = case.expected_states(step)
 				self.assertEqual(len({want.at for want in states}), len(states), name)
 				# every judged case says what is left at process exit, by kind and count
@@ -83,7 +84,7 @@ class c_table(unittest.TestCase):
 
 	def test_worker_cases(self):
 		source = (run.here / 'cases.cpp').read_text()
-		names = re.findall(r'^STANDALONE(?:_EXIT)?_CASE\((\w+),', source, re.M)
+		names = re.findall(r'^STANDALONE(?:_EXIT|_RECOVERY|_LIMIT|_RETENTION)?_CASE\((\w+),', source, re.M)
 		for group in re.findall(r'^STANDALONE_FAULTS\((\w+),', source, re.M):
 			names += [f'{group}_{fault}' for fault in ('register', 'wait', 'early', 'sentinel')]
 		self.assertEqual(sorted(names), sorted([*expected.cases, *run.rescues]))
@@ -91,7 +92,7 @@ class c_table(unittest.TestCase):
 
 class c_judge(unittest.TestCase):
 	def test_safe_implementation(self):
-		for step in (1, 2):
+		for step in expected.steps:
 			for case in expected.selected(step):
 				if case in judged:
 					with self.subTest(case=case, step=step):
@@ -153,7 +154,7 @@ class c_judge(unittest.TestCase):
 					self.assertIn(disposition(case, 2, 0, lines[:i + 1] + lines[i:]), ('error', 'red'))
 
 	def test_unsafe_end(self):
-		for case in expected.cases:
+		for case in recorded:
 			lines = recorded[case]['lines']
 			code = recorded[case]['exit']
 			for bad_code, output, result in [(43, lines, 'unsafe'), (code, [*lines, f'UNSAFE case={case} site=device'], 'unsafe'),
@@ -172,7 +173,7 @@ class c_judge(unittest.TestCase):
 			self.assertEqual(judge.classify(case, 1, code, text(lines)[:-1])[0], 'error')
 
 	def test_guards_never_pass(self):
-		for name in expected.cases:
+		for name in recorded:
 			if name not in judged:
 				lines = recorded[name]['lines']
 				self.assertEqual(disposition(name, 1, 42, lines), 'guarded')
@@ -282,8 +283,8 @@ class c_judge(unittest.TestCase):
 
 class c_baseline(unittest.TestCase):
 	def test_recorded(self):
-		self.assertEqual(set(recorded), set(expected.cases))
-		for case, entry in expected.cases.items():
+		self.assertEqual(set(recorded), set(expected.selected(2)))
+		for case, entry in ((name, expected.cases[name]) for name in recorded):
 			log = text(recorded[case]['lines'])
 			code = recorded[case]['exit']
 			status, _ = judge.classify(case, entry.step, code, log)
@@ -424,7 +425,7 @@ class c_launch(unittest.TestCase):
 			log.write_text(text(recorded[case]['lines']), encoding='ascii')
 			code = recorded[case]['exit']
 		trace = self.m_trace.get(case, b'x\n')
-		if self.m_control and self.m_step == 2 and self.m_asks:
+		if self.m_control and self.m_step >= 2 and self.m_asks:
 			trace = re.sub(rb'(GetCompletedValue .*\n)', rb'\1GetDeviceRemovedReason = 0x00000000\n', trace)
 		(folder / f'{case}.trace').write_bytes(trace)
 		return code
@@ -481,7 +482,7 @@ class c_launch(unittest.TestCase):
 				return code
 
 			code, summary, _ = self.launch(worker, f'missing-{name}', step=step)
-			self.assertEqual((code, summary['error'], summary['passed'], summary['red']), (2, len(expected.cases) - (len(expected.counted) if name else 0), 0, 0))
+			self.assertEqual((code, summary['error'], summary['passed'], summary['red']), (2, len(recorded) - (len(expected.counted) if name else 0), 0, 0))
 
 	def test_unnoticed_stand_in(self):
 		self.prepare('thread')

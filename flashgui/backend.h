@@ -1,5 +1,8 @@
 #pragma once
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <utility>
 
 #include "frame_stats.h"
 #include "include/flashgui/draw_list.h"
@@ -27,6 +30,51 @@ namespace fgui {
 		int32_t m_reset_error = 0;
 
 		bool terminal() const noexcept { return m_quarantined; }
+	};
+
+	// whether d3d12 documents this removal reason. any other one does not prove that the device stopped, see loss_confirmed
+	bool removal_documented(int32_t reason) noexcept;
+
+	// what one outermost call may still wait for the gpu. lives on that call's stack, because the window and the backend can be
+	// gone before it ends. whatever it calls finds it through the slot
+	class c_wait_budget {
+	public:
+		c_wait_budget() noexcept = default; // no limit, and nothing finds it
+
+		// does nothing if one is open in the slot
+		c_wait_budget(c_wait_budget*& slot, uint32_t milliseconds) noexcept : m_left(std::chrono::milliseconds(milliseconds)) {
+			if (slot)
+				return;
+			m_slot = &slot;
+			slot = this;
+		}
+		~c_wait_budget() { close(); }
+		c_wait_budget(const c_wait_budget&) = delete;
+		c_wait_budget& operator=(const c_wait_budget&) = delete;
+
+		uint32_t left() const noexcept {
+			return static_cast<uint32_t>(std::chrono::ceil<std::chrono::milliseconds>(m_left).count());
+		}
+
+		// windows stops a wait's timeout while a debugger holds the process, the clock goes on. a wait that was delivered long
+		// after its limit was held, and costs nothing. a little later is an ordinary wake, timer ticks are up to 16 ms apart
+		void charge(std::chrono::nanoseconds elapsed, bool delivered) noexcept {
+			constexpr std::chrono::milliseconds late_wake(50);
+			if (!delivered)
+				m_left = {};
+			else if (elapsed <= std::chrono::milliseconds(left()) + late_wake)
+				m_left -= (std::min)(m_left, elapsed);
+		}
+
+		// before the slot can belong to someone else
+		void close() noexcept {
+			if (m_slot)
+				*std::exchange(m_slot, nullptr) = nullptr;
+		}
+
+	private:
+		c_wait_budget** m_slot = nullptr;
+		std::chrono::nanoseconds m_left{};
 	};
 
 	// what c_renderer needs from a graphics api
@@ -82,6 +130,10 @@ namespace fgui {
 		*/
 		virtual void resize(uint32_t width, uint32_t height) = 0;
 
+		// for a call that can wait more than once: keep the result until it returns, then all its waits share one limit. only a
+		// contained d3d12 context has one
+		virtual c_wait_budget share_waits() noexcept { return {}; }
+
 		// a fresh signal on the queue, then waits for it
 		virtual void wait_for_gpu() = 0;
 
@@ -91,6 +143,10 @@ namespace fgui {
 		// true when a dll's statics are destroyed at process exit and the backend may not make a native call. nothing else may
 		// be called on it then, its owner gives it up without destroying it
 		virtual bool process_exiting() const noexcept { return false; }
+
+		// true once the window was destroyed before the renderer, which the globals allow. nobody may touch it then. only a
+		// contained d3d12 context knows
+		virtual bool window_gone() const noexcept { return false; }
 
 		// render target size in pixels
 		virtual uint32_t get_width() const = 0;
@@ -110,15 +166,37 @@ namespace fgui {
 		render_mode mode() const noexcept { return m_mode; }
 		void set_mode(render_mode mode) noexcept { m_mode = mode; }
 
-		// no frame is drawn any more, only a new context helps
+		// no frame is drawn any more, unless recover can still bring the context back
 		bool stopped() const noexcept { return m_stopped || m_frame_result.terminal(); }
 
-		// false once no upload can succeed any more, so nothing has to be prepared for one
+		/*
+		* @brief Outside an open frame only. Never waits for the gpu. Brings back what can come back.
+		* @return whether the context is healthy.
+		*/
+		virtual bool recover() noexcept { return !stopped() && !is_device_lost(); }
+
+		// asks nothing outside this object, a program may call it in every frame
+		virtual s_context_status status() const noexcept {
+			s_context_status result;
+			result.m_failure = is_device_lost() ? context_failure::device_lost : stopped() ? context_failure::recording_failed : context_failure::none;
+			result.m_first_failure = result.m_failure;
+			result.m_state = result.m_failure == context_failure::none ? context_state::healthy : context_state::terminal;
+			result.m_uploads_stopped = !accepts_uploads();
+			result.m_recording_failed = m_frame_result.terminal();
+			if (result.m_failure == context_failure::recording_failed)
+				result.m_error = recording_error();
+			return result;
+		}
+
+		// false while no upload can succeed, so nothing has to be prepared for one
 		bool accepts_uploads() const noexcept { return !m_uploads_stopped; }
 
 	protected:
 		s_frame_result m_frame_result{};
 		s_frame_result m_last_finish_failure{};
+
+		// what quarantined the recording
+		int32_t recording_error() const noexcept { return m_frame_result.m_finish_error ? m_frame_result.m_finish_error : m_frame_result.m_reset_error; }
 
 		// set by contained d3d12 contexts only, every other one keeps going after what does not lose the device
 		bool m_stopped = false;

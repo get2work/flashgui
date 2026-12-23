@@ -1,12 +1,13 @@
 """DX12 standalone fault controls. Run from the repository root with x64 vcvars64.
 
 build SOURCE --configuration Debug|Release [--control NAME] --out DIR   (tool lock msbuild)
-run DIR [--step 1|2] [--case NAME] --out RESULTS                        (about 1 min)
+run DIR [--step 1..5] [--case NAME] --out RESULTS                       (about 1 min)
 watchdog DIR --out RESULTS                                              (about 75 s, also provokes three crashes)
 
 SOURCE is the preserved _scratch/upload-candidate/source. The library sources are compiled unchanged from a private
 copy; seam.h is force-included instead of editing call sites. For a candidate give another _scratch/<label>/source copy
-and the independently reviewed SHA-256 of its inputs.tsv with --reviewed-inputs, and run it with --step.
+and the independently reviewed SHA-256 of its inputs.tsv with --reviewed-inputs, and run it with --step: 1 and 2 are the
+steps of slice 1a, 3, 4 and 5 mean after that step of slice 1b. Each one includes the cases before it.
 --control patches the private copy with a stand-in from control.py.
 """
 
@@ -148,7 +149,13 @@ def personal(data):
 		for code in ('ascii', 'utf-16-le'))
 
 
-def commands(debug, units, defines):
+def abilities(text):
+	"""Compile switches for the cases, from the public calls that the candidate's flashgui.h declares."""
+	calls = dict(FGUI_HAS_RECOVERY='try_recover', FGUI_HAS_LIMITS='set_retention_limit')
+	return [f'/D{switch}' for switch, call in calls.items() if re.search(fr'\b{call}\s*\(', re.sub(r'//.*|/\*[\s\S]*?\*/', '', text))]
+
+
+def commands(debug, units, defines, switches=()):
 	"""Library objects with the seam, harness objects without it, then the worker and the second linked copy."""
 	deps = root / 'vcpkg_installed/x64-windows-static'
 	mode = ['/MTd', '/Od', '/D_DEBUG'] if debug else ['/MT', '/O2', '/Gy', '/DNDEBUG']
@@ -160,8 +167,8 @@ def commands(debug, units, defines):
 	libraries = [f'{name}.lib' for name in ('DirectX-Guids', 'd3d11', 'd3d12', 'dxgi', 'dxguid', 'dcomp', 'd3dcompiler', 'dwrite',
 		'user32', 'gdi32', 'advapi32')]
 	return [
-		[*flags, '/Foworker/', '/I', 'support', *(f'harness/{name}' for name in worker_units), 'support/runner.cpp'],
-		[*flags, '/Fomodule/', 'harness/module.cpp'],
+		[*flags, *switches, '/Foworker/', '/I', 'support', *(f'harness/{name}' for name in worker_units), 'support/runner.cpp'],
+		[*flags, *switches, '/Fomodule/', 'harness/module.cpp'],
 		[*flags, '/Folibrary/', 'source/flashgui/shaders/quad_vs.c', 'source/flashgui/shaders/quad_ps.c'],
 		[*flags, *defines, '/Folibrary/', '/I', '.', '/FI', 'harness/seam.h', *units],
 		[*link, '/OUT:worker.exe', '/IMPLIB:worker.lib', 'worker/*.obj', 'library/*.obj', *libraries],
@@ -214,7 +221,8 @@ def build(args):
 		log = out / 'compiler.log'
 		for folder in ('library', 'worker', 'module'):
 			(out / folder).mkdir()
-		for command in commands(args.configuration == 'Debug', units, control.defines[args.control] if args.control else []):
+		switches = abilities(read(out / 'source/flashgui/include/flashgui.h').decode('utf-8-sig'))
+		for command in commands(args.configuration == 'Debug', units, control.defines[args.control] if args.control else [], switches):
 			if invoke(command, out, log, 300) != 0:
 				if left_out and re.search(rb'\bLNK(2001|2019)\b', read(log)):
 					raise ValueError(f'the library window needs {" or ".join(left_out)}; see compiler.log')
@@ -256,8 +264,8 @@ def load(folder):
 def trace_problem(trace, name, pinned, step):
 	reference = read(here / f'{name}.trace')
 	if pinned:
-		return judge.order_problem(trace.decode('ascii').splitlines(), reference.decode('ascii').splitlines())
-	return judge.order_problem(judge.native_order(trace), judge.native_order(reference)) or (judge.unasked_proof(trace) if step == 2 else None)
+		return judge.order_problem(judge.without_limits(trace).decode('ascii').splitlines(), reference.decode('ascii').splitlines())
+	return judge.order_problem(judge.native_order(trace), judge.native_order(reference)) or (judge.unasked_proof(trace) if step >= 2 else None)
 
 
 def run(args):
@@ -266,7 +274,7 @@ def run(args):
 	pinned = built['baseline']
 	if pinned == (args.step is not None):
 		raise ValueError('--step is for a candidate or a stand-in: the pinned library is judged case by case' if pinned else
-			'a candidate needs --step 1 or --step 2')
+			'a candidate needs --step')
 	possible = [name for name in expected.selected(args.step or 2) if not built['control'] or name not in expected.counted]
 	matrix = [args.case] if args.case else possible
 	if not set(matrix) <= set(possible):
@@ -289,6 +297,9 @@ def run(args):
 				problem = trace_problem(read(trace), case, pinned, step) if case in traced and status == 'passed' else None
 				if problem:
 					status, reasons = 'error' if pinned else 'red', [f'native call order: {problem}']
+				problem = judge.unbounded_wait(read(trace)) if status == 'passed' and step >= 3 else None
+				if problem:
+					status, reasons = 'red', [problem]
 			elif status not in ('unsafe', 'timeout', 'crash', 'error', 'skipped'):
 				status, reasons = 'error', ['no call trace']
 			if pinned and status not in ('unsafe', 'timeout', 'crash', 'error', 'skipped'):
@@ -360,7 +371,7 @@ def main(argv=None):
 	builder.add_argument('--out', type=Path, required=True)
 	runner = actions.add_parser('run', allow_abbrev=False)
 	runner.add_argument('build', type=Path)
-	runner.add_argument('--step', type=int, choices=(1, 2))
+	runner.add_argument('--step', type=int, choices=expected.steps)
 	runner.add_argument('--case')
 	runner.add_argument('--out', type=Path, required=True)
 	rescuer = actions.add_parser('watchdog', allow_abbrev=False)

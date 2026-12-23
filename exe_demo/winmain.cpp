@@ -118,6 +118,48 @@ static void report_stats(bool dx11, const fgui::s_frame_stats& stats) {
 	}
 }
 
+struct s_shown_status {
+	fgui::context_state m_state = fgui::context_state::healthy;
+	fgui::context_failure m_failure = fgui::context_failure::none;
+	char m_title[512] = {}; // from before the stop
+};
+
+// after end_frame. a stopped context draws nothing, so the title and the console say why. false: it cannot come back
+static bool keep_running(s_shown_status& shown) {
+	const HWND hwnd = fgui::window->handle;
+
+	// after a long wait for the gpu, standalone dx12 draws again only through this call
+	if (fgui::try_recover()) {
+		if (shown.m_state != fgui::context_state::healthy) {
+			std::cout << "[context] healthy again\n";
+			SetWindowTextA(hwnd, shown.m_title);
+			shown = {};
+		}
+		return true;
+	}
+
+	const auto status = fgui::get_context_status();
+	if (status.m_state != shown.m_state || status.m_failure != shown.m_failure) {
+		if (shown.m_state == fgui::context_state::healthy)
+			GetWindowTextA(hwnd, shown.m_title, static_cast<int>(std::size(shown.m_title)));
+		shown.m_state = status.m_state;
+		shown.m_failure = status.m_failure;
+
+		// in the order of the enums
+		const char* const states[] = { "inactive", "healthy", "recoverable", "recovering", "terminal" };
+		const char* const failures[] = { "none", "recording_failed", "wait_setup_failed", "wait_timeout", "completion_unknown", "signal_failed",
+			"recovery_exhausted", "counter_exhausted", "event_unknown", "device_unconfirmed", "device_lost" };
+		const std::string text = std::string(states[static_cast<size_t>(status.m_state)]) + ", " + failures[static_cast<size_t>(status.m_failure)];
+		std::cout << "[context] " << text << '\n';
+		SetWindowTextA(hwnd, ("FlashGUI stopped: " + text).c_str());
+	}
+	if (status.m_state == fgui::context_state::terminal)
+		return false;
+
+	Sleep(10); // nothing is presented, so nothing else slows the loop down
+	return true;
+}
+
 int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR cmd_line, _In_ int) {
 
 	init_console();
@@ -188,6 +230,7 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 			"[stats] Fourth submitted frame only; binds include initial sets. Not GPU completion or a capture ID.\n";
 	}
 
+	s_shown_status shown;
 	while (running) {
 		while (PeekMessage(&msg, NULL, NULL, NULL, PM_REMOVE)) {
 			if (msg.message == WM_QUIT) { running = false; break; }
@@ -305,7 +348,14 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 			if (fgui::render->get_frame_stats(stats) && stats.m_submitted && --submissions_left == 0)
 				report_stats(dx11, stats);
 		}
+
+		if (!keep_running(shown))
+			break;
 	}
+
+	// a software adapter can still run what was queued, and the shutdown frees it. lowers the risk of a crash, proves nothing
+	if (!dx11 && fgui::is_device_lost())
+		Sleep(1000);
 
 	return 0;
 }

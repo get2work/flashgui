@@ -250,14 +250,19 @@ void c_renderer::initialize() {
 	update_target_rect();
 }
 
+c_window* c_renderer::target_window() const noexcept {
+	return m_backend->window_gone() ? nullptr : m_window;
+}
+
 void c_renderer::update_target_rect() {
 	const auto width = m_backend->get_width();
 	const auto height = m_backend->get_height();
 	m_target_rect = { 0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height) };
 
 	// attached windows don't receive WM_SIZE here
-	if (m_window && !m_window->m_owns_window && width && height && (m_window->width != width || m_window->height != height))
-		m_window->set_size(width, height);
+	c_window* const target = target_window();
+	if (target && !target->m_owns_window && width && height && (target->width != width || target->height != height))
+		target->set_size(width, height);
 }
 
 void c_renderer::release_resources() {
@@ -265,7 +270,8 @@ void c_renderer::release_resources() {
 }
 
 void c_renderer::create_resources() {
-	m_backend->resize(m_window ? m_window->width : 0, m_window ? m_window->height : 0);
+	const c_window* const target = target_window();
+	m_backend->resize(target ? target->width : 0, target ? target->height : 0);
 }
 
 int c_renderer::get_fps() const {
@@ -304,7 +310,8 @@ s_pointf c_renderer::client_to_logical(s_pointf client) const noexcept {
 	double x = client.m_x, y = client.m_y;
 	// attached windows cache the target dimensions, not necessarily the client size
 	RECT rect{};
-	if (m_window && m_window->handle && !m_target_rect.empty() && GetClientRect(m_window->handle, &rect) && rect.right > 0 && rect.bottom > 0) {
+	const c_window* const target = target_window();
+	if (target && target->handle && !m_target_rect.empty() && GetClientRect(target->handle, &rect) && rect.right > 0 && rect.bottom > 0) {
 		x = x * m_target_rect.right / rect.right;
 		y = y * m_target_rect.bottom / rect.bottom;
 	}
@@ -394,13 +401,16 @@ void c_renderer::wait_for_gpu() {
 }
 
 void c_renderer::begin_frame() {
+	const auto waits = m_backend->share_waits();
+
 	// backend begin discards any unfinished recording after the cpu drain
 	if (m_frame_open)
 		finish_frame(drain::forgotten);
 
 	m_backend->begin_stats();
 	try {
-		m_dpi_scale = m_requested_scale != 0.f ? m_requested_scale : window_scale(m_window ? m_window->handle : nullptr);
+		const c_window* const target = target_window();
+		m_dpi_scale = m_requested_scale != 0.f ? m_requested_scale : window_scale(target ? target->handle : nullptr);
 		m_input.begin_frame();
 	} catch (...) {
 		// backend begin won't get to discard the previous recording
@@ -421,14 +431,16 @@ void c_renderer::begin_frame() {
 	}
 
 	// latch WM_SIZE before begin_frame so a later message cannot change which frame is skipped
-	m_skip_frame = m_window && m_window->needs_resize();
+	const c_window* const target = target_window();
+	m_skip_frame = target && target->needs_resize();
 
 	m_backend->begin_frame();
 
 	// a size change after this point is handled next frame
 	if (m_skip_frame) {
 		m_backend->abandon_frame();
-		m_window->resize_complete();
+		if (c_window* const resized = target_window())
+			resized->resize_complete();
 	}
 	m_skip_frame = m_skip_frame || m_backend->stopped();
 
@@ -451,6 +463,7 @@ void c_renderer::finish_frame(drain action) {
 	if (!m_frame_open)
 		return;
 
+	const auto waits = m_backend->share_waits();
 	if (m_drain == drain::none) {
 		const auto& result = m_backend->frame_result();
 		if (result.m_issued)

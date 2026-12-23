@@ -1,6 +1,6 @@
 # FlashGUI public API
 
-**2026-12-21 · `5886689` plus the pre-existing README and integration-demo edits; updated 2026-12-22 for the merged slice 1a, DX11 hosted and required DX12 queue changes.**
+**2026-12-21 · `5886689` plus the pre-existing README and integration-demo edits; updated 2026-12-22 for the merged slice 1a, DX11 hosted and required DX12 queue changes, 2026-12-23 for the DX12 time and memory limits.**
 This is a source reference, not a runtime or compilation report. Signatures below
 are in `fgui` or the indicated class; `text` blocks show declarations, not code
 to redeclare. Only the [last section](#proposals-and-migration) describes future APIs.
@@ -17,7 +17,7 @@ language mode. See [build](build.md) and [architecture](architecture.md).
 | [flashgui_dx12.h](../flashgui/include/flashgui_dx12.h) | Includes the umbrella and `flashgui/hosted.h`; adds external DX12 initialization and the DX12 hosted calls `initialize_hosted`, `begin_frame_hosted`, `record_uploads_hosted` and `report_submitted`. |
 | [flashgui_dx11.h](../flashgui/include/flashgui_dx11.h) | Includes the umbrella and `flashgui/hosted.h`; adds the three DX11 entry points and the DX11 hosted calls `initialize_hosted` and `begin_frame_hosted`. |
 | [flashgui/renderer.h](../flashgui/include/flashgui/renderer.h), [flashgui/window.h](../flashgui/include/flashgui/window.h) | `c_renderer`, `c_window`. |
-| [flashgui/vec2.h](../flashgui/include/flashgui/vec2.h), [flashgui/handles.h](../flashgui/include/flashgui/handles.h), [flashgui/draw_list.h](../flashgui/include/flashgui/draw_list.h) | Vectors, numeric aliases, rectangle and exposed command data. |
+| [flashgui/vec2.h](../flashgui/include/flashgui/vec2.h), [flashgui/handles.h](../flashgui/include/flashgui/handles.h), [flashgui/draw_list.h](../flashgui/include/flashgui/draw_list.h) | Vectors, handles, `s_context_config`, context status and retention statistics, rectangle and exposed command data. |
 | [flashgui/drawing.h](../flashgui/include/flashgui/drawing.h) | Float `s_pointf`, `s_rectf`, `s_color`, `pixel_snap` and the `s_*_desc` records; see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented). |
 | [flashgui/input.h](../flashgui/include/flashgui/input.h), [flashgui/win32_input.h](../flashgui/include/flashgui/win32_input.h) | `c_input`, `s_input_state`, `input`, message translation and `c_win32_input`. |
 | [flashgui/frame_stats.h](../flashgui/include/flashgui/frame_stats.h) | Experimental opt-in `s_frame_stats`; see [Frame statistics](#frame-statistics-flashguiframe_statsh-experimental). |
@@ -74,8 +74,17 @@ int main() {
 			fgui::render->draw_text("Press Escape to close", { 24, 24 }, font, { 1.f, 1.f, 1.f, 1.f });
 			fgui::render->pop_clip_rect();
 			fgui::render->end_frame();
+
+			// after a long wait for the GPU, standalone DX12 draws again only through this call
+			if (!fgui::try_recover()) {
+				if (fgui::get_context_status().m_state == fgui::context_state::terminal)
+					break;
+				Sleep(10);
+			}
 		}
 		if (fgui::is_device_lost())
+			Sleep(1000); // software adapter: queued work may still run
+		if (fgui::get_context_status().m_state != fgui::context_state::healthy)
 			result = 1;
 	} catch (...) {
 		fgui::render->abandon_frame();
@@ -149,7 +158,8 @@ successful `initialize` call. Shut down first, then reinitialize and reload asse
 
 **Explicit contexts (P03, implemented).** Each of the six initializers above (DX12 and DX11 standalone, HWND and
 external chain) has an overload with a leading `c_context&` and otherwise identical arguments; so do
-`release_swapchain_buffers`, `recreate_swapchain_buffers`, `is_window_alive`, `is_device_lost` and `set_vsync`.
+`release_swapchain_buffers`, `recreate_swapchain_buffers`, `is_window_alive`, `is_device_lost`, `get_context_status`,
+`try_recover` and `set_vsync`.
 A context owns one input, window and renderer, is neither copyable nor movable, and takes an optional
 `s_context_config`. Status and resize act on that context only. Use `get_input()` (never null), and
 `get_window()` / `get_renderer()` (null before initialization or after `shutdown()`). `shutdown()` releases the
@@ -157,7 +167,8 @@ renderer then the window; stop input sources and check `c_win32_input::capture_i
 objects alive until it returns. Pending input and frame count survive it. Serialize lifecycle and rendering per
 context and use distinct targets. The library never calls `EnableDebugLayer`; see [Debug layer](#debug-layer). An explicit
 context requires a determinable HWND; failure leaves sibling contexts untouched. Legacy globals keep their
-signatures and `render.reset()` then `window.reset()`. No native fault recovery is claimed. The snippet is illustrative, not compiled here.
+signatures and `render.reset()` then `window.reset()`. Only standalone DX12 can recover, see
+[Status and recovery](#status-and-recovery). The snippet is illustrative, not compiled here.
 
 ```cpp
 fgui::c_context ctx(fgui::s_context_config{ 64 }); // 64 shared images and fonts
@@ -189,43 +200,150 @@ A refused or repeated `initialize` on an active context does not change the mode
 
 ### Hosted rendering
 
-Implemented, reviewed, accepted on 2026-12-22 for local evidence, WARP only; the null-descriptor check on hardware is
-open. The [README](../README.md#hosted-rendering) has one example per API and the host's rules,
+Implemented, reviewed, accepted on 2026-12-22 for local evidence, WARP only; the null-descriptor check on hardware passed
+on one graphics card on 2026-12-23 ([first graphics card run](handoff.md#first-graphics-card-run)). The [README](../README.md#hosted-rendering) has one example per API and the host's rules,
 [hosted.h](../flashgui/include/flashgui/hosted.h) the contract of each call, and
 [design section 4](hosted_rendering_design.md#4-public-api) the statuses and examples. The integration guide
 (P17 slice J) and a demo (slice H) do not exist yet. No overload takes the global `fgui::render`.
+
+**DX12 memory limits (accepted on 2026-12-23; refusals while running and hosted refusals tested on WARP only).** `m_memory_limit` (512 MiB
+per context) and the retained limit (1 GiB, `set_retention_limit`) apply here too. Over one of them `initialize_hosted`
+returns `limit_reached`, new images and fonts return empty handles, and a frame can miss draws: `m_missing_draws` counts
+those whose texture got no copy, `m_dropped_instances` those that did not fit the instance buffer. Begin, end, reports and
+shutdown are never refused. Hosted contexts never wait, so `m_wait_timeout_ms` and `m_recovery_attempts` do nothing, but a
+value out of range still fails the setup with `invalid_argument`.
 
 <a id="standalone-dx12-lifetime"></a>
 
 ### Standalone DX12: close, stop and unload
 
-**Phase 3 slice 1a, accepted on 2026-12-22.** Applies only when FlashGUI creates the window *and* uses D3D12;
-[the design](dx12_completion_design.md) has the reasons. No call was added for it. All evidence is from WARP: no hardware
-adapter, real device removal, visible window or performance was tested.
+**Phase 3 slice 1a, accepted on 2026-12-22. The time and memory limits, recovery and status: accepted on 2026-12-23.** Applies only when FlashGUI creates the window *and* uses D3D12;
+[the design](dx12_completion_design.md) has the reasons. The evidence is mainly from WARP: the time limit, recovery and status had a short [run on one graphics card](handoff.md#first-graphics-card-run),
+and no real device removal or visible window was tested. The only performance figure is the [CPU cost](handoff.md#slice-1b-cpu-cost).
 
-- **Count.** One linked copy of FlashGUI has at most eight such contexts, including those whose GPU work is still
-  retained after shutdown. The ninth `initialize` returns `false`.
+- **Count.** One linked copy of FlashGUI has at most eight such contexts, including hosted DX12 ones and those whose GPU
+  work or window is still retained after shutdown. The ninth `initialize` returns `false`.
 - **Close.** Once something was submitted, `WM_CLOSE` hides the window at once instead of destroying it:
   `window->handle` becomes null, `is_window_alive()` returns `false` and an open frame is discarded. The window is
   destroyed when the context shuts down and its GPU work is finished, so an `HWND` you saved stays valid until then.
   DX11 windows are still destroyed at once.
-- **Stop.** When FlashGUI can no longer prove that the GPU finished, the context stops for good. Frames are skipped, draws
-  ignored, new images and fonts return empty handles, cached fonts still measure, `wait_for_gpu` returns at once and
-  `recreate_swapchain_buffers` and `initialize` return `false`. `is_device_lost()` is true only if the device itself
-  reports removal. The cause goes to the debugger output only. Shut down and initialize again; what the GPU may still
-  use stays allocated, possibly until the process exits.
-- **Removal (known limit).** A confirmed device loss releases memory although queued work may still run. On WARP that
-  can crash the process, here and in [hosted mode](hosted_rendering_design.md#103-device-loss); whether hardware does is
-  unknown. The owner has not decided the policy ([design section 16](hosted_rendering_design.md#16-open-questions-and-limits), question 4).
+- **Stop.** When FlashGUI can no longer prove that the GPU finished, or one call has waited `m_wait_timeout_ms` in total,
+  the context stops. Frames are skipped, draws ignored, new images and fonts return empty handles, cached fonts still
+  measure, `wait_for_gpu` returns at once and `recreate_swapchain_buffers` and `initialize` return `false`.
+  [`get_context_status`](#status-and-recovery) names the state and the cause. `is_device_lost()` is true only if the device
+  itself reports removal.
+- **Recover.** In the states `recoverable` and `recovering`, call `try_recover` after each `end_frame` until it returns
+  true. It never waits for the GPU. In the state `terminal`, shut down and initialize again. Shutting down before it
+  returned true keeps what the GPU may still use. After `recovering`, a later `initialize` on the same thread frees that
+  once the GPU is done; after `recoverable` it usually stays until the process exits. So call `try_recover` at least once
+  before you give up.
+- **Time.** The limit covers FlashGUI's own waits, not the time inside `Present`, `ResizeBuffers` or a driver. On a stuck
+  GPU `Present` itself can block for about 2 s per frame first (measured on WARP), so the stop comes later than 5 s. Each
+  context has its own limit. A GPU capture or a slow software adapter uses it up. Holding the process in a debugger
+  normally does not use it up.
+- **Memory.** New memory above `m_memory_limit` is refused, and so is all new memory while earlier contexts hold the
+  retained limit or more (`set_retention_limit`). A refused image or font is an empty handle. A refused resize keeps the old
+  buffers, stretched to the window, until the next size change. A frame whose draws need a larger instance buffer loses the
+  last ones (`s_frame_stats::m_dropped_instances`). Shutdown and `try_recover` are never refused. Counted is what FlashGUI
+  asked D3D12 for: on WARP, DXGI reported one more set of swapchain buffers.
+- **Removal (known limit).** A confirmed device loss releases memory although queued work may still run. On WARP that can
+  crash the process: at the shutdown of a stopped or a healthy context, in a later `initialize` that frees what an earlier
+  one left, and in [hosted mode](hosted_rendering_design.md#103-device-loss). Whether hardware does is unknown. On a software
+  adapter wait about a second first. A frame is not enough, and no delay is proof. The owner has not decided the policy
+  ([design section 16](hosted_rendering_design.md#16-open-questions-and-limits), question 4).
 - **Threads.** Run `context.shutdown()`, or `window.reset()` with the globals, on the thread that called `initialize`.
   Only `render.reset()` may run elsewhere. Otherwise the window stays visible until that thread initializes again.
-- **DLLs.** A DLL that contains FlashGUI stays loaded while it has such a context, even after `FreeLibrary`, and until
-  the process exits once a context has stopped because GPU work could not be proven finished or the device was lost. A
-  context that stopped only because recording a frame failed can still finish its work and does not keep the DLL. Keep
+- **DLLs.** A DLL that contains FlashGUI stays loaded while it has such a context, even after `FreeLibrary`. It stays
+  loaded until the process exits once a shutdown or a failed `initialize` left unproven work behind, the device was lost,
+  or a context became `terminal` for any reason but `recording_failed`. A context that recovered before its shutdown, or
+  that could still finish its work after `recording_failed`, does not keep the DLL. Keep
   your own module reference until the FlashGUI call, and any code of that DLL that made it, has returned: shutdown can
   release the last other one. Do not initialize or shut down in
   `DllMain`, under the loader lock or in a `thread_local` destructor, and do not make a context `thread_local`. If the
   process exits first, cleanup is left to Windows.
+
+<a id="status-and-recovery"></a>
+
+### Status and recovery
+
+**DX12 time and memory limits: accepted on 2026-12-23, mainly on WARP evidence. The time limit, recovery and a setup refused at the memory limit have run on one graphics card; other refusals on WARP only. See the [CPU cost and its limits](handoff.md#slice-1b-cpu-cost).** The types are in
+[handles.h](../flashgui/include/flashgui/handles.h), the calls in [flashgui.h](../flashgui/include/flashgui.h).
+
+```text
+s_context_status get_context_status() noexcept;      // also (const c_context&). on the thread that renders
+bool try_recover() noexcept;                         // also (c_context&). after end_frame, on the thread that called initialize
+s_retention_stats get_retention_stats() noexcept;    // every context of this library copy, from any thread
+bool set_retention_limit(uint64_t bytes) noexcept;   // 1 GiB by default, from any thread. false for 0
+```
+
+| State | What to do |
+| --- | --- |
+| `inactive` | not initialized, or the setup failed |
+| `healthy` | nothing. A closed window does not change it: ask `is_window_alive` |
+| `recoverable`, `recovering` | go on with frames and call `try_recover` after each `end_frame`, or give up and shut down |
+| `terminal` | shut down, then initialize again |
+
+After `end_frame`, with an explicit context (leave the argument out for the globals):
+
+```cpp
+// false: leave the loop and shut down
+bool go_on(fgui::c_context& ui) {
+	if (fgui::try_recover(ui))
+		return true;
+	const auto state = fgui::get_context_status(ui).m_state;
+	if (state == fgui::context_state::terminal || state == fgui::context_state::inactive)
+		return false;
+	Sleep(10); // nothing is presented while stopped, so nothing else slows the loop down
+	return true;
+}
+```
+
+- **Do not stop calling `begin_frame` and `end_frame`** while stopped: input goes on, draws are ignored. Leave the loop
+  when the window is closed, and decide how long you want to wait: a GPU that never finishes keeps `try_recover` at `false`.
+- **`false` does not always mean stopped.** It is also returned inside an open frame, before initialization, and on another
+  thread than the one that called `initialize` (standalone DX12; the debug output says so once).
+- **Attempts.** `try_recover` may try `m_recovery_attempts` times per stop, 3 by default. Asking again while the state is
+  `recovering` does not count. If the last one fails, the state is `terminal` with `recovery_exhausted`.
+- **Cause.** `m_first_failure` is what stopped the context, `m_failure` what decides its state now. The second can change
+  during a recovery.
+- **What is left.** `get_retention_stats` counts earlier contexts that still take one of the eight places,
+  `m_retained_entries`, also if only their window is left.
+
+What each kind of context reports:
+
+| Context | States | Bytes and counts | `try_recover` |
+| --- | --- | --- | --- |
+| Standalone DX12 | all | yes | recovers |
+| Your window or swapchain, DX12 | `healthy`, or `terminal` with `device_lost` or `recording_failed`. **A failed wait or Signal goes unnoticed** | 0 | tells whether it is healthy, asks nobody |
+| DX11, not hosted | `healthy`, or `terminal` with `device_lost`; `m_error` stays 0 | 0 | the same |
+| Hosted DX11 and DX12 | `healthy`, or `terminal` with `device_lost`, or with `device_unconfirmed` if the reason is undocumented or only a call reported the loss. A later check can turn that into `device_lost` | DX12 only, no events | asks the device, then the same |
+
+**Was it a limit?** An empty handle can have other reasons, so compare the counter:
+
+```cpp
+fgui::image_handle load(fgui::c_context& ui, const uint8_t* rgba, uint32_t w, uint32_t h) {
+	const auto before = fgui::get_context_status(ui).m_rejections;
+	const auto image = ui.get_renderer()->load_image(rgba, w, h);
+	const auto now = fgui::get_context_status(ui);
+	if (!image && now.m_rejections != before)
+		OutputDebugStringA(now.m_last_rejection == fgui::capacity_limit::retained_bytes ?
+			"earlier contexts still hold too much\n" : "over m_memory_limit, unload something first\n");
+	return image;
+}
+```
+
+- Load a refused image again yourself. Text drawn by family name tries its font again once there is more room.
+- A resize shows in the same counter. After a failed `initialize` there is no context to ask: compare
+  `get_retention_stats().m_rejections` instead, its `m_last_rejection` also knows `contexts`.
+- **The globals always use the default limits.** They can ask, recover and call `set_retention_limit`, but another time or
+  memory limit needs a `c_context`.
+
+```cpp
+fgui::s_context_config config;
+config.m_wait_timeout_ms = 15000;              // 1..600000, there is no value for "forever"
+config.m_memory_limit = 1024ull * 1024 * 1024; // not 0
+fgui::c_context ui(config);
+```
 
 ### Debug layer
 
@@ -241,7 +359,10 @@ their first device. Hosts with external swapchains manage their own devices as b
 | Current call | Meaning |
 | --- | --- |
 | `bool fgui::is_window_alive()` | Requires active globals and `IsWindow(window->handle)` (overload takes `const c_context&`). A minimized window may be alive, and a live window does not imply a working device. |
-| `bool fgui::is_device_lost()` | Reports latched backend loss, not a fresh diagnostic. False without a backend. Stop rendering on loss; there is no automatic reconstruction. |
+| `bool fgui::is_device_lost()` | Reports latched backend loss, not a fresh diagnostic. False without a backend. Stop rendering on loss; there is no automatic reconstruction. A standalone DX12 context can also stop without a loss, so this alone does not tell whether it draws. |
+| `s_context_status fgui::get_context_status() noexcept` | State, cause, memory (overload takes `const c_context&`). Never waits, never asks the device. See [Status and recovery](#status-and-recovery). |
+| `bool fgui::try_recover() noexcept` | Standalone DX12: brings a stopped context back (overload takes `c_context&`). Elsewhere it only tells whether the context is healthy. |
+| `s_retention_stats fgui::get_retention_stats() noexcept`, `bool fgui::set_retention_limit(uint64_t bytes) noexcept` | What earlier standalone and hosted DX12 contexts of this library copy left, and from how many bytes on new memory is refused. |
 | `fgui::render_mode fgui::get_render_mode() noexcept` | How the globals were initialized (overload takes `const c_context&`); values [below](#render-mode). |
 | `void fgui::set_vsync(bool enabled)` | Owned chains: interval 1 by default, 0 when disabled. Tearing only when supported and eligible, never with composition. No backend means no change. |
 | `void c_renderer::begin_frame()` | Publishes input, starts backend recording if possible, refreshes the target and resets clips. No readiness result. A skipped frame still needs an end or abandon. |
@@ -496,7 +617,7 @@ vec2f measure_text(std::string_view text, const wchar_t* font_family, int px_siz
   layout/draw loops. Coordinate unloading across callers.
 - A missing family, invalid size or raster/packing failure (maximum atlas edge
   4096) caches failure for the font cache lifetime. Texture creation failures
-  retry after a backend texture free; exhausting font IDs alone is not permanently
+  retry after a backend texture free, and after a refusal by a memory limit once there is more room; exhausting font IDs alone is not permanently
   cached. Mid-frame unload normally frees the texture only after submit or abandon.
 
 **Typed handles.** `image_handle` and `font_handle` are distinct opaque `c_handle<kind>` types
@@ -624,6 +745,16 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
   `recreate_swapchain_buffers`, and a DLL can stay loaded after `FreeLibrary`. **Migration:** do not expect a saved
   `HWND` to be destroyed at close; shut down on the initializing thread, and before initializing again after a stop; do
   not rely on `FreeLibrary` alone to unload.
+- **DX12 time and memory limits (accepted on 2026-12-23; tested mainly on WARP):** rebuild every
+  consumer. `s_context_config` and `c_context` grow, and the linker does not notice an old object file. A structured binding
+  of `s_context_config` stops compiling. **Check lists that leave out inner braces, they compile and mean something else:**
+  `s_context_config configs[] = { 64, 32 };` was two capacities and is now one context with a time limit of 32 ms. Write
+  `{ { 64 }, { 32 } }`.
+  **Behavior, standalone:** waits end after 5 s instead of never, and the context then skips frames until `try_recover`
+  returns true. **Behavior, standalone and hosted:** memory above 512 MiB per context is refused, and so is new memory
+  while earlier contexts hold 1 GiB. **Migration:** call `try_recover` after `end_frame` and leave the loop on
+  `context_state::terminal`; `is_device_lost()` alone does not cover every stop. Programs that need more than a limit use a
+  `c_context` with their own `s_context_config`. No value waits forever, `m_wait_timeout_ms = 600000` comes closest.
 - **Context (P03, implemented):** see Explicit contexts above and
   [resource lifetime](resource_lifetime.md#p03-lifetime-freeze). The default path
   and `render.reset()` then `window.reset()` are preserved.

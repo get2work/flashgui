@@ -46,9 +46,15 @@ _merged = {
 }
 
 
+# since slice 1b the library's own window releases a texture in a function of its own
+_freed = 'if (!flush_queue() && m_contained)\n\t\treturn;\n\n\tif (m_contained)\n\t\treturn release_texture(texture);'
+_budget = {'flush_queue();\n\ttextures[texture].Reset();': [(_freed, '@stop("destroy_texture");\n\tif (m_contained)\n\t\treturn release_texture(texture);')]}
+
+
 def _edit(text, name, edits, merged=False):
 	if merged:
-		edits = [change for old, new in edits for change in _merged.get(old, [(old, new)])]
+		anchors = _merged | _budget if _freed in text else _merged
+		edits = [change for old, new in edits for change in anchors.get(old, [(old, new)])]
 	for old, new in edits:
 		if text.count(old) != 1:
 			raise ValueError(f'{name}: expected one {old!r}')

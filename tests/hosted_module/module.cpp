@@ -147,7 +147,7 @@ namespace fgui_module {
 		queue->ExecuteCommandLists(1, lists);
 		FGUI_CHECK(queue->Signal(fence.Get(), 1) == S_OK && fence->SetEventOnCompletion(1, nullptr) == S_OK);
 		FGUI_CHECK(report_submitted(context, begun.m_ticket, fence.Get(), 1) && shutdown_hosted(context));
-		FGUI_CHECK(get_custody_stats().m_entries == 0);
+		FGUI_CHECK(get_retention_stats().m_entries == 0);
 	}
 }
 
@@ -172,7 +172,7 @@ extern "C" __declspec(dllexport) void run(const char* name) {
 		for (int i = 0; i < 4; ++i)
 			contexts()[i].shutdown();
 		// the open one had reached no list
-		FGUI_CHECK(get_custody_stats().m_retained == 3);
+		FGUI_CHECK(get_retention_stats().m_retained_entries == 3);
 	} else if (!std::strcmp(name, "unload_after_shutdown")) {
 		use_and_shut_down();
 	} else {

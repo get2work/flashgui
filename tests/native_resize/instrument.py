@@ -74,6 +74,10 @@ _pipeline_calls = _merged_calls | {
 		Reset Reset SetEventOnCompletion WaitForSingleObject Signal''',
 	'dx12_pipeline.h': 'DrawIndexedInstanced',
 }
+# since slice 1b one function waits for the library's own window, and it stands before prove()
+_budget_calls = _pipeline_calls | {
+	'dx12_backend.cpp': _pipeline_calls['dx12_backend.cpp'].replace('ResizeBuffers SetEventOnCompletion WaitForSingleObject', 'ResizeBuffers WaitForSingleObject SetEventOnCompletion'),
+}
 _replay = '''IASetPrimitiveTopology IASetIndexBuffer IASetVertexBuffers SetGraphicsRootDescriptorTable RSSetScissorRects
 	DrawIndexedInstanced'''.split()
 _flush_signal = 'cmd_queue->Signal(upload_fence.Get(), upload_fence_value + 1), "signal the {} fence"))\n\t\treturn false;\n\n\t++upload_fence_value;\n\treturn wait_for_upload();'
@@ -114,7 +118,8 @@ def _load(source):
 	texts = {}
 	merged = _is_merged(source)
 	pipeline = [name for name in ('dx12_pipeline.h', 'dx12_pipeline.cpp') if (source / 'flashgui' / name).is_file()]
-	counts = _pipeline_calls if pipeline else _merged_calls if merged else _calls
+	budget = 'class c_wait_budget' in (source / 'flashgui/backend.h').read_text(encoding='utf-8-sig')
+	counts = _budget_calls if budget else _pipeline_calls if pipeline else _merged_calls if merged else _calls
 	methods = sorted({word for words in _calls.values() for word in words.split()} | {'Present1'})
 	pattern = re.compile(r'(?<![\w.])(' + '|'.join(methods) + r')\s*\(')
 	for name in [*_pins, *pipeline]:

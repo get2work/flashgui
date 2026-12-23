@@ -107,6 +107,7 @@
     <ClCompile Include="hosted_dx11_tests.cpp" />
     <ClCompile Include="hosted_dx12_fixture.cpp" />
     <ClCompile Include="hosted_dx12_lifetime_tests.cpp" />
+    <ClCompile Include="hosted_dx12_limit_tests.cpp" />
     <ClCompile Include="hosted_dx12_recovery_tests.cpp" />
     <ClCompile Include="hosted_dx12_tests.cpp" />
     <ClCompile Include="hosted_dx12_watch.cpp" />

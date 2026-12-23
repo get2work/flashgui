@@ -24,7 +24,7 @@ namespace fgui {
 		no_frame,
 		invalid_ticket,      // from another context or an earlier initialization
 		already_reported,
-		limit_reached,       // D3D12 contexts or retained memory of this library copy
+		limit_reached,       // D3D12 setup: too many contexts or too much retained in this library copy, or m_memory_limit is too small
 		device_lost,
 		failed               // see m_error and the debug output
 	};
@@ -60,7 +60,7 @@ namespace fgui {
 		explicit operator bool() const noexcept { return m_status == hosted_status::ok; }
 	};
 
-	struct s_hosted_info { // D3D12, zero on D3D11. as of the last begin, report or shutdown
+	struct s_hosted_info { // D3D12, zero on D3D11. asks no fence: one that passed since the last begin, report or shutdown can still count
 		uint32_t m_frame_slots = 0;
 		uint32_t m_unreported = 0;        // ended or abandoned, waiting for a report
 		uint32_t m_in_flight = 0;         // submitted with a fence value

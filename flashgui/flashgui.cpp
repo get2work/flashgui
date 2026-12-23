@@ -34,10 +34,10 @@ namespace fgui {
 		}
 
 		bool valid_config() const {
-			if (m_config.m_resource_capacity && m_config.m_resource_capacity <= texture_capacity)
+			if (fgui::valid_config(m_config))
 				return true;
 
-			std::cerr << "[flashgui] Invalid resource capacity" << std::endl;
+			std::cerr << "[flashgui] Invalid context configuration" << std::endl;
 			return false;
 		}
 
@@ -87,6 +87,9 @@ namespace fgui {
 			if (contained && !custody.reserve())
 				return false;
 
+			// outlives the window and the renderer, so that the unwinding of a failed setup gets what its uploads left
+			const auto waits = contained ? c_wait_budget(custody.get()->m_budget, binding.m_config.m_wait_timeout_ms) : c_wait_budget();
+
 			auto target = binding.make_window(create_window, hwnd, custody);
 			auto renderer = std::make_unique<c_renderer>(make_backend(*target), *target, binding.m_input, binding.m_config);
 			renderer->initialize();
@@ -115,7 +118,7 @@ namespace fgui {
 
 		return initialize_renderer<c_dx12_backend>(binding, create_window, hwnd, [&](c_window& target) {
 			// only caller-HWND mode needs client size polling
-			auto backend = std::make_unique<c_dx12_backend>(target, D3D_FEATURE_LEVEL_12_1, buffer_count, s_backend_desc{ hwnd, per_pixel_alpha });
+			auto backend = std::make_unique<c_dx12_backend>(target, D3D_FEATURE_LEVEL_12_1, buffer_count, binding.m_config, s_backend_desc{ hwnd, per_pixel_alpha });
 			backend->set_mode(create_window ? render_mode::standalone : render_mode::caller_window);
 			backend->initialize();
 			return backend;
@@ -146,7 +149,7 @@ namespace fgui {
 		}
 
 		return initialize_renderer<c_dx12_backend>(binding, false, hwnd, [&](c_window& target) {
-			auto backend = std::make_unique<c_dx12_backend>(target, D3D_FEATURE_LEVEL_12_1, buffer_count);
+			auto backend = std::make_unique<c_dx12_backend>(target, D3D_FEATURE_LEVEL_12_1, buffer_count, binding.m_config);
 			backend->set_mode(render_mode::external);
 			backend->initialize(swapchain, cmd_queue);
 			return backend;
@@ -284,6 +287,32 @@ namespace fgui {
 	bool is_device_lost(const c_context& context) {
 		c_backend* backend = s_backend_access::get(context.get_renderer());
 		return backend && backend->is_device_lost();
+	}
+
+	static s_context_status status(c_renderer* renderer) noexcept {
+		const c_backend* backend = s_backend_access::get(renderer);
+		return backend ? backend->status() : s_context_status{};
+	}
+
+	s_context_status get_context_status() noexcept {
+		return status(render.get());
+	}
+
+	s_context_status get_context_status(const c_context& context) noexcept {
+		return status(context.get_renderer());
+	}
+
+	static bool recover(c_renderer* renderer) noexcept {
+		c_backend* backend = s_backend_access::get(renderer);
+		return backend && !s_backend_access::frame_open(*renderer) && backend->recover();
+	}
+
+	bool try_recover() noexcept {
+		return recover(render.get());
+	}
+
+	bool try_recover(c_context& context) noexcept {
+		return recover(context.get_renderer());
 	}
 
 	render_mode get_render_mode() noexcept {

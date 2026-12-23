@@ -31,6 +31,7 @@ extern "C" {
 	void probe_lock(SRWLOCK* lock) noexcept;
 	void probe_lock_shared(SRWLOCK* lock) noexcept;
 	void probe_sleep(DWORD time) noexcept;
+	void probe_debug_string(const char* text) noexcept;
 }
 
 #ifndef FGUI_PROBES
@@ -55,4 +56,6 @@ extern "C" {
 #define AcquireSRWLockExclusive probe_lock
 #define AcquireSRWLockShared probe_lock_shared
 #define Sleep probe_sleep
+#undef OutputDebugStringA
+#define OutputDebugStringA probe_debug_string
 #endif

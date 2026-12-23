@@ -77,7 +77,8 @@ Usage
   For a D3D11 composition swapchain that has no HWND, pass the window as the third argument (`initialize_dx11(4, swapchain, hwnd)`). Keep the external swapchain alive until flashgui shuts down.
 - These calls fill the globals `fgui::render` (`c_renderer`) and `fgui::window` (`c_window`). Each also has an overload with a leading `fgui::c_context&`, which owns its own renderer, window and input, see [explicit contexts](docs/public_api.md#choose-one-initialization-mode). `fgui::get_render_mode()` tells which mode is active. Every frame:
   - `render->begin_frame()`, draw calls, `render->end_frame()`. When flashgui owns the swapchain, `end_frame` presents. For external swapchains, the caller presents and then calls `render->post_present()`.
-  - shut down with `render->wait_for_gpu()`, then `render.reset()`, then `window.reset()`.
+  - own window with D3D12: also call `fgui::try_recover()` after `end_frame`, see [status and recovery](docs/public_api.md#status-and-recovery).
+  - shut down with `render->wait_for_gpu()`, then `render.reset()`, then `window.reset()`. Keep this order: after `window.reset()` the renderer would use a destroyed window. Only the own-window D3D12 mode notices that and skips the frame.
 - Rendering into your own window: you already have a window (an overlay you made, a layered popup, anything) and want flashgui to draw into it.
 
   | | own window | your HWND | your swapchain |
@@ -123,7 +124,7 @@ Usage
 <a id="hosted-rendering"></a>
 
 Hosted rendering
-FlashGUI can draw inside a frame you record yourself. You own the device, the command list or context, the targets, submission and presentation; `end_frame_hosted` only adds the UI's draws, and FlashGUI never executes, signals, waits or presents. Status: new, and so far **tested only on WARP, Microsoft's software renderer, not on a graphics card**. One hardware check is open: that D3D12 null descriptors sample as transparent. Real GPU removal with D3D11 and performance are untested too.
+FlashGUI can draw inside a frame you record yourself. You own the device, the command list or context, the targets, submission and presentation; `end_frame_hosted` only adds the UI's draws, and FlashGUI never executes, signals, waits or presents. Status: new, and tested mainly on **WARP, Microsoft's software renderer**. On a graphics card there were only short offscreen tests, on one NVIDIA RTX 4070 Ti. Real GPU removal with D3D11 and performance are untested too.
 
 Which mode to use:
 
@@ -237,6 +238,7 @@ Rules that are easy to get wrong (D3D12):
 - Run a frame's lists again only if `m_uploads` from `end_frame_hosted` is 0. If one frame uses several lists, execute all of them in recording order, or none.
 - All frames of a context go to one DIRECT queue. The device needs shader model 6.0.
 - `context.shutdown()` and the destructor do not check: work that cannot be proven finished stays allocated, with a reference to your device. Hosted and standalone D3D12 contexts share a limit of eight per linked copy of FlashGUI (`limit_reached`).
+- One hosted context may use 512 MiB (`s_context_config::m_memory_limit`), and nothing new is allocated while earlier contexts still hold 1 GiB (`fgui::set_retention_limit`). Over a limit `initialize_hosted` returns `limit_reached`, new images and fonts are empty, and a frame can miss draws (`m_missing_draws`, `m_dropped_instances`).
 - With frame statistics on, `m_presented` is always false in hosted mode, and `m_gpu_missing` grows with every recorded frame, on both APIs: there is no GPU timing.
 
 Linking: one static library holds both backends, so **a host that uses only D3D11 still links `d3d12`, `dxgi`, `dwrite`, `d3dcompiler` and `dxguid`**. In your own Visual Studio project add those five; `d3d11`, `dcomp` and `advapi32` come with the MSBuild library. The CMake target brings all of them.
@@ -247,11 +249,18 @@ Standalone D3D12 lifetime
 - This applies when FlashGUI creates the window and uses D3D12, details in [public API](docs/public_api.md#standalone-dx12-lifetime).
 - At most eight such contexts exist per linked copy, including ones whose GPU work is still retained; the next `initialize` returns `false`.
 - `WM_CLOSE` hides the window at once after something was drawn; it is destroyed when the context shuts down and the GPU is done.
-- If FlashGUI cannot prove that the GPU finished, the context stops: frames are skipped and new images and fonts fail until you shut down and initialize again.
+- **If one FlashGUI call has waited 5 seconds for the GPU, drawing stops until `fgui::try_recover()` returns true.** Frames are skipped, the window keeps its last picture and new images and fonts are empty, even if the GPU is fine again a moment later. A program that never calls `try_recover` stays that way until it shuts down. Call it after `end_frame`, on the thread that called `initialize`; when it returns false, sleep a little, because nothing is presented and your loop is not slowed down ([example](docs/public_api.md#status-and-recovery)). The limit is `s_context_config::m_wait_timeout_ms`; time inside `Present` or a driver does not count.
+- Some failures are final. `fgui::get_context_status()` then says `context_state::terminal`: shut down and initialize again.
+- The time limit also applies in `initialize`, which then returns `false`, and in shutdown. Both then keep what the GPU may still use, possibly until the process exits, and a DLL that contains FlashGUI stays loaded until then.
+- One context may use 512 MiB of GPU memory (`m_memory_limit`). An 8192x8192 image or 16 swapchain buffers at 4K do not fit: the image comes back empty, `initialize` returns `false`.
+- `fgui::initialize()` without a context always uses these defaults. For a slow software adapter or large images use a `c_context` with your own `s_context_config`.
+- **Your window and your swapchain (D3D12) have no time limit:** a GPU that never finishes can block the call forever.
+- The time limit and recovery were tested mainly on WARP, Microsoft's software adapter, with only a short run on one graphics card. There, the only refusal at a memory limit was one during setup.
 - Shut down on the thread that initialized. A DLL containing FlashGUI can stay loaded after `FreeLibrary`; do not initialize or shut down in `DllMain`.
 
 Known limit: GPU removal
 - If the GPU is removed while work is queued, releasing FlashGUI's memory can crash the process. This was reproduced on WARP, also with standalone D3D12; whether hardware does it is unknown, and the retention policy is not decided yet. Hosted hosts avoid it in most cases by releasing their command queue first; standalone mode owns its queue and has no such workaround.
+- On a software adapter, wait about a second after a device loss before you shut down, and before a later `initialize` if you shut a context down while it was stopped. That lowers the risk. No delay is proof that the queued work has ended.
 
 Draw API (`c_renderer`)
 - Colours are straight alpha `XMFLOAT4`, positions and sizes are integer pixels. The `*_desc` calls (`<flashgui/drawing.h>`) take float logical units with a DPI scale, see [descriptors and DPI](docs/public_api.md#descriptors-and-dpi-p04-implemented).

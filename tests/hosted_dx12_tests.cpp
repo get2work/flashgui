@@ -915,7 +915,7 @@ FGUI_DX12_TEST(hosted_wrong_mode_dx12) {
 	auto first = host.record();
 	const auto refuse = [&] {
 		auto* const renderer = context.get_renderer();
-		const auto entries = get_custody_stats().m_entries;
+		const auto entries = get_retention_stats().m_entries;
 		{
 			const c_quiet quiet;
 			FGUI_RESULT(begin_frame_hosted(context, far_target.frame()), wrong_mode);
@@ -924,7 +924,7 @@ FGUI_DX12_TEST(hosted_wrong_mode_dx12) {
 			FGUI_CHECK(!initialize(context, 2) && !initialize_dx11(context, 2) && !initialize_dx11(context, 2, other.swapchain()));
 			FGUI_CHECK(!initialize(context, 2, chain.Get(), host.queue()) && !initialize(context, 2, chain.Get(), nullptr));
 		}
-		FGUI_CHECK(context.get_renderer() == renderer && !context.get_window() && get_custody_stats().m_entries == entries);
+		FGUI_CHECK(context.get_renderer() == renderer && !context.get_window() && get_retention_stats().m_entries == entries);
 		FGUI_CHECK(ui.renderer().is_valid(ui.handle(image)));
 		c_dx12_watch::get().check();
 	};

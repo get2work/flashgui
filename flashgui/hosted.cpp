@@ -13,9 +13,7 @@ namespace fgui {
 	struct s_hosted_access {
 		static bool active(const c_context& context) noexcept { return context.m_render || context.m_window; }
 
-		static bool valid_config(const c_context& context) noexcept {
-			return context.m_config.m_resource_capacity && context.m_config.m_resource_capacity <= texture_capacity;
-		}
+		static const s_context_config& config(const c_context& context) noexcept { return context.m_config; }
 
 		static void start(c_context& context, std::unique_ptr<c_backend> backend) {
 			auto renderer = s_backend_access::make_renderer(std::move(backend), context.m_input, context.m_config);
@@ -51,6 +49,9 @@ namespace fgui {
 		} catch (const s_dx12_failure& ex) {
 			result.m_error = ex.m_error;
 			log_failure(what, ex.what());
+		} catch (const s_dx12_refusal& ex) {
+			result = { hosted_status::limit_reached };
+			log_failure(what, ex.what());
 		} catch (const std::bad_alloc& ex) {
 			result.m_error = E_OUTOFMEMORY;
 			log_failure(what, ex.what());
@@ -66,11 +67,15 @@ namespace fgui {
 	static s_hosted_result initialize_backend(c_context& context, const t_config& config) noexcept {
 		if (s_hosted_access::active(context))
 			return { hosted_status::already_initialized };
-		if (!s_hosted_access::valid_config(context))
+		if (!valid_config(s_hosted_access::config(context)))
 			return { hosted_status::invalid_argument };
 
 		try {
-			auto backend = std::make_unique<t_backend>();
+			std::unique_ptr<t_backend> backend;
+			if constexpr (std::is_constructible_v<t_backend, const s_context_config&>)
+				backend = std::make_unique<t_backend>(s_hosted_access::config(context));
+			else
+				backend = std::make_unique<t_backend>();
 			const auto result = backend->initialize(config);
 			if (result)
 				s_hosted_access::start(context, std::move(backend));

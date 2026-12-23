@@ -28,8 +28,7 @@ namespace fgui {
 		explicit c_context() = default;
 
 		/*
-		* @param config - retained across shutdown; initialization fails for capacities outside 1..texture_capacity.
-		* @brief Selects the logical resource limit for each renderer created on this context.
+		* @param config - kept across shutdown and used by every initialization on this context, which fails for a value out of range.
 		*/
 		explicit c_context(s_context_config config) : m_config(config) {}
 
@@ -70,7 +69,8 @@ namespace fgui {
 
 	/*
 	* @brief Standalone D3D12 mode: creates the library's own window, device and swapchain.
-	* @return true on success or if D3D12 is already active, false otherwise.
+	* @return true on success or if D3D12 is already active, false otherwise. Also false while the context is stopped, and
+	* over a limit, which get_retention_stats counts.
 	*/
 	bool initialize(UINT buffer_count = 4);
 	bool initialize(c_context& context, UINT buffer_count = 4);
@@ -112,10 +112,45 @@ namespace fgui {
 	bool is_window_alive(const c_context& context);
 
 	/*
-	* @brief True once the device was removed or reset. Frames are then skipped; the device is not recreated.
+	* @brief True once the device was removed or reset. Frames are then skipped; the device is not recreated. A standalone
+	* D3D12 context can also stop without a loss, see get_context_status.
 	*/
 	bool is_device_lost();
 	bool is_device_lost(const c_context& context);
+
+	/*
+	* @brief Never waits and never asks the device. Call it on the thread that renders.
+	*/
+	s_context_status get_context_status() noexcept;
+	s_context_status get_context_status(const c_context& context) noexcept;
+
+	/*
+	* @brief Brings a stopped standalone D3D12 context back once the gpu has finished what was queued. Never waits for it. Call it
+	* after end_frame on the thread that called initialize, until it returns true, the state is terminal or you do not want to
+	* wait any longer: a gpu that never finishes keeps it false for good. Go on calling begin_frame and end_frame meanwhile,
+	* and sleep a little: nothing is presented then, so nothing slows the loop down.
+	* Images, fonts and handles stay valid, only an upload that was interrupted is lost. A closed window stays closed.
+	* Shutting down before it returned true keeps the memory until a later initialize can free it, possibly until exit.
+	* @return true if the context is healthy, also when it was before. Always false inside an open frame, and for standalone
+	* D3D12 on another thread, which the debug output reports once. No other mode comes back, there it only tells whether
+	* the context is healthy.
+	*/
+	bool try_recover() noexcept;
+	bool try_recover(c_context& context) noexcept;
+
+	/*
+	* @brief For every context of this library copy, from any thread.
+	*/
+	s_retention_stats get_retention_stats() noexcept;
+
+	/*
+	* @param bytes - 1 GiB by default.
+	* @brief New D3D12 memory of standalone and hosted contexts is refused while retained ones hold this much or more. Not
+	* a ceiling: retention always succeeds, and shutdown and try_recover are never refused. Existing frames go on, but draws
+	* that need a larger instance buffer can be missing. From any thread.
+	* @return false for 0. A lower value frees nothing.
+	*/
+	bool set_retention_limit(uint64_t bytes) noexcept;
 
 	/*
 	* @return How the context was initialized, none before initialization and after shutdown. A stopped context and one whose

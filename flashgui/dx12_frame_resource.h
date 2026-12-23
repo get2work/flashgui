@@ -44,8 +44,8 @@ namespace fgui {
 		// an early or failed wake says nothing about the one that is still owed, the handle is never touched again
 		void woken(bool delivered) noexcept;
 
-		// consumes an owed wake without waiting. false while the handle may not be closed
-		bool settle() noexcept;
+		// consumes an owed wake without waiting. false while the handle may not be closed. a wait that fails leaves its code in error
+		bool settle(HRESULT* error = nullptr) noexcept;
 		void close() noexcept;
 	};
 
@@ -124,6 +124,7 @@ namespace fgui {
 		ComPtr<ID3D12Fence> fence;
 		UINT64 fence_value = 0;
 		UINT64 m_fence_reserved = 0; // highest value ever offered to Signal, contained contexts only
+		UINT64 m_fence_done = 0; // work up to this value is known to be done, whatever the fence shows. set by a recovery
 		s_fence_event fence_event;
 
 		// heaps a grow replaced, this frame's list may still read them, so they live until the next reset
@@ -155,6 +156,8 @@ namespace fgui {
 			}
 
 			fence_value = 0;
+			m_fence_reserved = 0;
+			m_fence_done = 0;
 			fence_event.m_handle = CreateEvent(nullptr, FALSE, FALSE, nullptr);
 
 			if (!fence_event.m_handle) {
@@ -194,6 +197,7 @@ namespace fgui {
 			fence.Reset();
 			fence_value = 0;
 			m_fence_reserved = 0;
+			m_fence_done = 0;
 			fence_event.close();
 		}
 

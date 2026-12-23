@@ -24,13 +24,30 @@ namespace fgui {
 		uint32_t get_height() const override { return m_height; }
 		bool is_device_lost() const override { return m_device_error != 0; }
 
-		// asks the device until it was lost once, that is final
+		// a loss is final. the device is asked until it names a documented reason itself, a call can report removal before it does
 		bool lost() noexcept {
-			if (!m_device_error)
-				lose(removed_reason());
+			if (!m_loss_confirmed) {
+				const int32_t reason = removed_reason();
+				m_loss_confirmed = removal_documented(reason);
+				if (m_loss_confirmed || !m_device_error)
+					lose(reason);
+			}
 			return m_device_error != 0;
 		}
 		int32_t device_error() const noexcept { return m_device_error; }
+
+		// nothing here ever comes back, but the device is asked
+		bool recover() noexcept override { return !lost() && !stopped(); }
+
+		s_context_status status() const noexcept override {
+			s_context_status result = c_backend::status();
+			if (m_device_error) {
+				result.m_failure = m_loss_confirmed ? context_failure::device_lost : context_failure::device_unconfirmed;
+				result.m_first_failure = result.m_failure;
+				result.m_error = m_device_error;
+			}
+			return result;
+		}
 
 		bool recording() const noexcept { return m_recording; }
 
@@ -74,5 +91,6 @@ namespace fgui {
 		uint32_t m_width = 0;
 		uint32_t m_height = 0;
 		int32_t m_device_error = 0;
+		bool m_loss_confirmed = false; // by the device, as shutdown_hosted needs it
 	};
 }

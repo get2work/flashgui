@@ -4,7 +4,7 @@
 
 ## Current source (2026-12-22)
 
-They run on `_scratch/merge1/source` (`inputs.tsv` `3dc354ed…`), the source after Phase 3 slice 1a, and still on `night2` as history: use the commands below with either source. Another frozen `_scratch/<label>/source` with the same layout needs `--reviewed-inputs SHA256` (digest of its `inputs.tsv`). Slice 1a changed only windows the library owns, so the external and caller-window results had to stay the same, and did, case by case, in Debug and Release:
+They run on `_scratch/merge1/source` (`inputs.tsv` `3dc354ed…`), the source after Phase 3 slice 1a, and still on `night2` as history: use the commands below with either source. Another frozen `_scratch/<label>/source` with the same layout needs `--reviewed-inputs SHA256` (digest of its `inputs.tsv`). Slice 1b (`_scratch/slice1b-work/step7c`, `e1be345d…`) moved the wait of the library's own window in front of `prove()` and its texture release into a function; the anchors take the source before and after it, with the same results in Debug and Release on Windows build 26300.10251. Slice 1a changed only windows the library owns, so the external and caller-window results had to stay the same, and did, case by case, in Debug and Release:
 
 | Mode | Passed | Expected red | Belongs to |
 | --- | ---: | ---: | --- |

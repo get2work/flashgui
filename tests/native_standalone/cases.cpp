@@ -5,6 +5,7 @@
 #include "test.h"
 #include <flashgui.h>
 #include <flashgui_dx11.h>
+#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -33,6 +34,7 @@ namespace fgui::tests::standalone {
 		}
 
 		UINT queue() const { return m_queue; }
+		c_context* context() const { return m_context; }
 
 		c_renderer& renderer() const {
 			auto* result = m_context ? m_context->get_renderer() : render.get();
@@ -148,11 +150,20 @@ namespace fgui::tests::standalone {
 		explicit c_thread(DWORD pretend = 0) : m_thread([this, pretend] { work(pretend); }) {}
 		~c_thread() { end(); }
 
-		void run(std::function<void()> task) {
-			std::unique_lock lock(m_mutex);
+		void start(std::function<void()> task) {
+			std::lock_guard lock(m_mutex);
 			m_task = std::move(task);
 			m_wake.notify_all();
+		}
+
+		void join() {
+			std::unique_lock lock(m_mutex);
 			m_wake.wait(lock, [this] { return !m_task; });
+		}
+
+		void run(std::function<void()> task) {
+			start(std::move(task));
+			join();
 		}
 
 		void end() {
@@ -218,6 +229,47 @@ namespace fgui::tests::standalone {
 		require(closed(app.queue()), "gated frame");
 	}
 
+	// a library without budgets has no such member and waits as before
+	template <typename t_config>
+	static t_config with_limit(DWORD time) {
+		t_config config;
+		if constexpr (requires { config.m_wait_timeout_ms; })
+			config.m_wait_timeout_ms = time;
+		return config;
+	}
+
+	static constexpr DWORD budget = 2000, pause = 300; // of the slow waits in milliseconds
+	static void slow() { Sleep(pause); }
+
+	// the waits since `from`: the first one gets the whole budget, a later one what the slow ones left
+	static void shared_budget(size_t from, UINT count, ULONGLONG start, DWORD whole = budget) {
+		const auto elapsed = DWORD(GetTickCount64() - start) + 20; // the clock moves in steps of up to 16 ms
+		const auto& all = limits();
+		for (size_t i = from; i < all.size(); ++i)
+			if (all[i] == INFINITE)
+				violate("unbounded_wait");
+		if (all.size() != from + count)
+			violate("unexpected_number_of_waits");
+		if (count && all[from] != whole)
+			violate("budget_not_whole");
+		for (size_t i = from + 1; i < all.size(); ++i)
+			if (all[i] > whole - pause + 1 || all[i] + elapsed < whole)
+				violate("budget_not_shared");
+	}
+
+#if __has_include("dx12_custody.h")
+	template <typename t_backend>
+	static void expect_timeout(const t_backend& backend) {
+		using reason = decltype(backend.failure());
+		if constexpr (requires { reason::wait_timeout; })
+			if (backend.failure() != reason::wait_timeout || backend.first_failure().m_failure != reason::wait_timeout)
+				violate("timeout_not_reported");
+	}
+	static void expect_timeout(const c_app& app) { expect_timeout(dynamic_cast<const c_dx12_backend&>(*s_backend_access::get(&app.renderer()))); }
+#else
+	static void expect_timeout(const c_app&) {}
+#endif
+
 	static void injected() {
 		if (!fired())
 			unreached();
@@ -227,6 +279,8 @@ namespace fgui::tests::standalone {
 	static void stopped(const c_app& app) {
 		if (app.lost())
 			violate("device_lost_reported");
+		if (last_fault() == fault::timeout)
+			expect_timeout(app);
 		state("failed");
 	}
 
@@ -252,9 +306,9 @@ namespace fgui::tests::standalone {
 		app.close();
 	}
 
-	static void fresh() {
+	static void fresh(const char* at = "fresh") {
 		draw_fresh();
-		state("fresh");
+		state(at);
 	}
 
 	static void round(c_app& app) {
@@ -570,9 +624,10 @@ namespace fgui::tests::standalone {
 		fresh();
 	}
 
-	static void startup(UINT ordinal, bool unwind) {
+	static void startup(UINT ordinal, bool unwind, fault site = fault::signal) {
 		gate(1, ordinal);
-		arm({ fault::signal, role::upload, 1, ordinal });
+		// only the upload behind the gate has to wait
+		arm({ site, role::upload, 1, site == fault::timeout ? 1 : ordinal });
 		// a library that sends no Signal while unwinding never meets the second one
 		if (unwind)
 			arm({ fault::signal, role::flush, 1, 1, 1, true });
@@ -680,14 +735,18 @@ namespace fgui::tests::standalone {
 		state("end");
 	}
 
-	static void two_contexts() {
+	static void ring(c_app& app, image_handle image);
+
+	static void two_contexts(bool timeout = false) {
 		c_context failing, working;
 		c_app a(&failing), b(&working);
 		const auto image_a = begin(a);
 		auto image_b = begin(b);
 		gate(a.queue());
-		arm({ fault::signal, role::frame, a.queue() });
+		arm({ timeout ? fault::timeout : fault::signal, role::frame, a.queue() });
 		a.frame(image_a);
+		if (timeout)
+			ring(a, image_a);
 		injected();
 		draw_sibling(b, image_b);
 		a.close();
@@ -866,12 +925,14 @@ namespace fgui::tests::standalone {
 	}
 
 	// the frame's Signal already failed, so the reset may only hand everything over
-	static void thread_reset_latched() {
+	static void thread_reset_latched(bool timeout = false) {
 		c_app app;
 		const auto image = begin(app);
 		gate(app.queue());
-		arm({ fault::signal, role::frame, app.queue() });
+		arm({ timeout ? fault::timeout : fault::signal, role::frame, app.queue() });
 		app.frame(image);
+		if (timeout)
+			ring(app, image);
 		injected();
 		{
 			c_thread worker;
@@ -1714,6 +1775,2666 @@ namespace fgui::tests::standalone {
 			violate("module_unloaded_after_a_refused_pin");
 	}
 
+	// removal arrives between the check in begin_frame and the submission. the list may still execute, WARP reports success
+	static void sibling_present() {
+		c_app app;
+		const auto image = begin(app);
+		app.frame(image);
+		app.wait();
+		app.begin(image);
+		remove_device();
+		const auto before = counters();
+		app.end();
+		if (counters().m_presents != before.m_presents)
+			violate("presented_on_a_removed_device");
+		if (counters().m_executes > before.m_executes + 1)
+			violate("executed_again");
+		if (!app.lost())
+			violate("removal_not_reported");
+		app.frame(image);
+		if (counters().m_executes > before.m_executes + 1 || counters().m_resets != before.m_resets)
+			violate("frame_on_a_removed_device");
+		app.close();
+		state("end");
+		forget_lost();
+		fresh();
+	}
+
+	static void sibling_signal() {
+		c_app app;
+		const auto image = begin(app);
+		arm({ fault::signal_removed, role::frame, app.queue() });
+		app.frame(image);
+		injected();
+		if (!app.lost())
+			violate("removal_not_reported");
+		app.frame(image);
+		app.close();
+		state("end");
+		forget_lost();
+		fresh();
+	}
+
+	static void sibling_drain() {
+		c_context first_context, second_context;
+		c_app a(&first_context), b(&second_context);
+		a.frame(begin(a));
+		b.frame(begin(b));
+		a.wait();
+		b.wait();
+		remove_device();
+		// a frame could still be submitted, see sibling_present. a flush needs proof
+		a.wait();
+		if (!a.lost())
+			violate("removal_not_reported");
+		const auto before = counters();
+		b.close();
+		a.close();
+		if (counters().m_resets != before.m_resets || counters().m_executes != before.m_executes || counters().m_presents != before.m_presents)
+			violate("work_on_a_removed_device");
+		state("end");
+		forget_lost();
+		fresh();
+	}
+
+	static void shutdown_timeout() {
+		c_context context;
+		c_app app(&context);
+		const auto image = begin(app);
+		gated_frame(app, image);
+		const auto before = counters();
+		arm({ fault::timeout, role::flush, app.queue() });
+		app.shut();
+		injected();
+		if (counters().m_signals != before.m_signals + 1 || counters().m_waits != before.m_waits + 1)
+			violate("more_than_one_wait");
+		state("shutdown");
+		app.shut();
+		state("repeat");
+		open();
+		fresh();
+	}
+
+	// cleanup of the forgotten frame, resize and slot are all one call for the host
+	static void unload_twenty() {
+		c_app app;
+		image_handle images[20];
+		images[0] = begin(app);
+		for (UINT i = 1; i < std::size(images); ++i)
+			images[i] = app.load(i % 2 ? second : first);
+		gated_frame(app, images[0]);
+		app.begin(images[0]);
+		for (const auto image : images)
+			app.unload(image);
+		app.size(640, 480);
+		const auto freed = credits(app);
+		const auto before = counters();
+		arm({ fault::timeout, role::flush, app.queue() });
+		app.begin({});
+		injected();
+		if (counters().m_signals != before.m_signals + 1 || counters().m_waits != before.m_waits + 1)
+			violate("more_than_one_wait");
+		app.end();
+		for (const auto image : images)
+			if (app.valid(image))
+				violate("unloaded_image_valid");
+		if (credits(app) != freed)
+			violate("unproven_texture_credited");
+		if (counters().m_resizes != before.m_resizes)
+			violate("resized_without_proof");
+		stopped(app);
+		app.close();
+		state("end");
+	}
+
+	enum class way { begin, resize, end, abandon };
+
+	static void budget_shared() {
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		const auto image = begin(app);
+		for (const auto step : { way::begin, way::resize, way::end, way::abandon }) {
+			const image_handle images[] = { app.load(first), app.load(second) };
+			gated_frame(app, image);
+			app.begin(image);
+			app.unload(images[0]);
+			if (step == way::resize)
+				app.size(640, 480);
+			else
+				app.unload(images[1]);
+			const auto from = limits().size();
+			const auto start = GetTickCount64();
+			on_wait(slow, true);
+			if (step == way::end) {
+				app.end();
+			} else if (step == way::abandon) {
+				c_scope scope("abandon_frame");
+				app.renderer().abandon_frame();
+			} else {
+				app.begin(image);
+			}
+			shared_budget(from, 2, start);
+			if (step == way::begin || step == way::resize)
+				app.end();
+			// a new call has the whole budget again
+			gated_frame(app, image);
+			const auto next = limits().size();
+			app.wait();
+			shared_budget(next, 1, GetTickCount64());
+			if (app.lost() || !app.valid(image))
+				violate("context_stopped");
+		}
+		app.close();
+		state("end");
+	}
+
+	// the first flush uses the budget up and is proven all the same, and its wake arrives. the next one still has nothing left
+	static void budget_spent() {
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		const auto image = begin(app);
+		const image_handle images[] = { app.load(first), app.load(second) };
+		gated_frame(app, image);
+		app.begin(image);
+		app.unload(images[0]);
+		app.unload(images[1]);
+		const auto freed = credits(app);
+		const auto before = counters();
+		arm({ fault::late, role::flush, app.queue() });
+		on_wait(nullptr, true);
+		deliver_in(0);
+		app.begin(image);
+		injected();
+		if (counters().m_waits != before.m_waits + 1 || counters().m_registrations != before.m_registrations + 1)
+			violate("waited_with_nothing_left");
+		if (credits(app) != freed + 1)
+			violate("proven_texture_not_credited");
+		app.end();
+		expect_timeout(app);
+		stopped(app);
+		app.close();
+		state("end");
+	}
+
+	static void budget_held() {
+		static constexpr DWORD whole = 200;
+		c_context context(with_limit<s_context_config>(whole));
+		c_app app(&context);
+		const auto image = begin(app);
+		const image_handle images[] = { app.load(first), app.load(second) };
+		gated_frame(app, image);
+		app.begin(image);
+		app.unload(images[0]);
+		app.unload(images[1]);
+		const auto from = limits().size();
+		on_wait([] { Sleep(2 * whole); }, true);
+		app.end();
+		for (size_t i = from; i < limits().size(); ++i)
+			if (limits()[i] == INFINITE)
+				violate("unbounded_wait");
+		if (limits().size() != from + 2 || limits()[from] != whole || limits()[from + 1] != whole)
+			violate("held_wait_charged");
+		app.frame(image);
+		if (app.lost() || !app.valid(image))
+			violate("context_stopped");
+		app.close();
+		state("end");
+	}
+
+	static s_allocation renderer_allocation() {
+		c_context context;
+		c_app app(&context);
+		record_allocations(true);
+		require(app.open(), "recorded startup");
+		record_allocations(false);
+		const auto found = locate(&app.renderer());
+		app.close();
+		return found;
+	}
+
+	static void startup_shared() {
+		const c_companion companion;
+		refuse(renderer_allocation(), "c_renderer", 1, true);
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		gate(counters().m_queues + 1, 1);
+		on_wait(slow);
+		const auto from = limits().size();
+		const auto start = GetTickCount64();
+		if (app.open())
+			violate("setup_without_its_parts");
+		shared_budget(from, 2, start);
+		state("refused");
+		fresh();
+	}
+
+	// the entry is free as soon as the failed setup gives its module reference back, and its scope is still open then. another
+	// thread takes the entry and is inside a wait of its own when that scope ends
+	static void budget_reused() {
+		static constexpr DWORD whole = 4000;
+		const c_companion companion;
+		refuse(renderer_allocation(), "c_renderer", 1, false);
+		c_context failing(with_limit<s_context_config>(budget)), taking(with_limit<s_context_config>(whole));
+		c_app a(&failing), b(&taking);
+		const std::unique_ptr<void, decltype(&CloseHandle)> reached(CreateEventW(nullptr, FALSE, FALSE, nullptr), CloseHandle),
+			ended(CreateEventW(nullptr, FALSE, FALSE, nullptr), CloseHandle);
+		c_thread other;
+		on_free_library([&] {
+			other.start([&] {
+				const auto image = begin(b);
+				const auto extra = b.load(second);
+				gated_frame(b, image);
+				b.begin(image);
+				b.unload(image);
+				b.unload(extra);
+				const auto from = limits().size();
+				const auto start = GetTickCount64();
+				on_wait([&] {
+					SetEvent(reached.get());
+					require(WaitForSingleObject(ended.get(), 10000) == WAIT_OBJECT_0, "end of the failed setup");
+					slow();
+				}, true);
+				b.end();
+				shared_budget(from, 2, start, whole);
+				b.close();
+			});
+			require(WaitForSingleObject(reached.get(), 10000) == WAIT_OBJECT_0, "wait of the other thread");
+		});
+		if (a.open())
+			violate("setup_without_its_parts");
+		SetEvent(ended.get());
+		other.join();
+		state("end");
+	}
+
+	// a slot whose wait ran out although its fence had passed: the frame goes on and the wake is still under way
+	static void owe_wake(c_app& app, image_handle image) {
+		gated_frame(app, image);
+		arm({ fault::late, role::frame, app.queue() });
+		const auto presents = counters().m_presents;
+		ring(app, image);
+		injected();
+		if (counters().m_presents != presents + buffers + 1)
+			violate("proven_slot_not_used");
+		forgive(app.queue());
+	}
+
+	static void rearm(bool delivered) {
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		const auto image = begin(app);
+		owe_wake(app, image);
+		gated_frame(app, image);
+		app.frame(image);
+		const auto before = counters();
+		const auto from = limits().size();
+		const auto start = GetTickCount64();
+		if (delivered) {
+			deliver_in(pause);
+			app.frame(image);
+			shared_budget(from, 2, start);
+			if (counters().m_registrations != before.m_registrations + 1 || counters().m_presents != before.m_presents + 1)
+				violate("slot_not_used_after_its_late_wake");
+			// the ring works on as before
+			expect_pixels(app.queue(), &background, &first);
+			ring(app, image);
+			app.close();
+			state("end");
+			return;
+		}
+		app.frame(image);
+		if (counters().m_registrations != before.m_registrations || counters().m_waits != before.m_waits + 1)
+			violate("registered_while_a_wake_is_owed");
+		expect_timeout(app);
+		app.frame(image);
+		stopped(app);
+		app.close();
+		state("end");
+	}
+
+	// the event of uploads and flushes has the same rule. here one unload owes it and an image needs it
+	static void rearm_upload() {
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		const auto image = begin(app);
+		const auto other = app.load(second);
+		gated_frame(app, image);
+		const auto freed = credits(app);
+		arm({ fault::late, role::flush, app.queue() });
+		app.unload(other);
+		injected();
+		if (credits(app) != freed + 1)
+			violate("proven_texture_not_credited");
+		forgive(app.queue());
+		gate(app.queue());
+		const auto from = limits().size();
+		const auto start = GetTickCount64();
+		deliver_in(pause);
+		const auto next = app.load(second);
+		shared_budget(from, 2, start);
+		if (!app.valid(next))
+			violate("image_refused_after_a_late_wake");
+		expect_pixels(app.queue(), &background, &second);
+		app.frame(next);
+		app.close();
+		state("end");
+	}
+
+	// that wake never comes, but the point behind it passes while it is awaited. only the fence counts
+	static void rearm_passed(bool withheld) {
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		const auto image = begin(app);
+		owe_wake(app, image);
+		for (UINT i = 0; i < (withheld ? 3u : 1u); ++i) {
+			gated_frame(app, image);
+			app.frame(image);
+			const auto before = counters();
+			on_wait([] { open(); });
+			app.frame(image);
+			if (counters().m_registrations != before.m_registrations || counters().m_waits != before.m_waits + 1)
+				violate("registered_while_a_wake_is_owed");
+			if (counters().m_presents != before.m_presents + 1)
+				violate("proven_slot_not_used");
+			expect_pixels(app.queue(), &background, &first);
+			ring(app, image);
+		}
+		if (withheld) {
+			// still owed: a healthy shutdown awaits it once, and hands the event over with all the rest
+			forgive(app.queue());
+			const auto from = limits().size();
+			const auto start = GetTickCount64();
+			app.shut();
+			shared_budget(from, 1, start);
+			state("end");
+			fresh("early");
+			deliver();
+			fresh();
+			return;
+		}
+		deliver();
+		gated_frame(app, image);
+		app.frame(image);
+		const auto before = counters();
+		app.frame(image);
+		if (counters().m_registrations != before.m_registrations + 1 || counters().m_waits != before.m_waits + 2 || counters().m_presents != before.m_presents + 1)
+			violate("slot_not_used_after_its_late_wake");
+		ring(app, image);
+		app.close();
+		state("end");
+	}
+
+	// that wake comes at the very end of the budget, so nothing is left for the new point. it has passed meanwhile
+	static void rearm_passed_late() {
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		const auto image = begin(app);
+		owe_wake(app, image);
+		gated_frame(app, image);
+		app.frame(image);
+		const auto before = counters();
+		const auto from = limits().size();
+		deliver_in(budget, [] { open(); });
+		app.frame(image);
+		if (limits().size() != from + 1)
+			violate("waited_with_nothing_left");
+		if (counters().m_presents != before.m_presents + 1)
+			violate("proven_slot_not_used");
+		expect_pixels(app.queue(), &background, &first);
+		ring(app, image);
+		app.close();
+		state("end");
+	}
+
+	// the same, but the device goes while the wake is awaited. every fence then shows its highest value, and that proves nothing
+	static void rearm_passed_removed() {
+		c_app app;
+		const auto image = begin(app);
+		owe_wake(app, image);
+		gated_frame(app, image);
+		app.frame(image);
+		const auto before = counters();
+		on_wait([] { remove_device(); });
+		app.frame(image);
+		if (!app.lost())
+			violate("removal_not_reported");
+		if (counters().m_registrations != before.m_registrations || counters().m_presents != before.m_presents || counters().m_resets != before.m_resets)
+			violate("work_on_a_removed_device");
+		app.close();
+		state("end");
+		deliver();
+		forget_lost();
+		fresh();
+	}
+
+	static void rearm_passed_upload() {
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		const auto image = begin(app);
+		const auto other = app.load(second);
+		gated_frame(app, image);
+		arm({ fault::late, role::flush, app.queue() });
+		app.unload(other);
+		injected();
+		forgive(app.queue());
+		for (int i = 0; i < 2; ++i) {
+			gate(app.queue());
+			const auto before = counters();
+			on_wait([] { open(); });
+			const auto next = app.load(second);
+			if (counters().m_registrations != before.m_registrations || counters().m_waits != before.m_waits + 1)
+				violate("registered_while_a_wake_is_owed");
+			if (!app.valid(next))
+				violate("proven_image_refused");
+			expect_pixels(app.queue(), &background, &second);
+			app.frame(next);
+		}
+		deliver();
+		app.close();
+		state("end");
+	}
+
+	static void shutdown_owing(bool delivered) {
+		c_context context(with_limit<s_context_config>(budget));
+		c_app app(&context);
+		const auto image = begin(app);
+		owe_wake(app, image);
+		const auto from = limits().size();
+		const auto start = GetTickCount64();
+		if (delivered) {
+			gated_frame(app, image);
+			on_wait(slow);
+			deliver_in(100);
+		}
+		app.shut();
+		shared_budget(from, delivered ? 2 : 1, start);
+		state("end");
+		if (!delivered) {
+			// the queue is done, but its event is not: a setup in between leaves everything alone
+			fresh("early");
+			deliver();
+		}
+		fresh();
+	}
+
+	static void legacy_restart() {
+		std::vector<std::unique_ptr<c_context>> contexts;
+		for (UINT i = 0; i < entries; ++i) {
+			contexts.push_back(std::make_unique<c_context>());
+			c_app app(contexts.back().get());
+			if (!app.open())
+				violate("later_context_refused");
+			const auto image = app.load(first);
+			gated_frame(app, image);
+			arm({ fault::timeout, role::frame, app.queue(), 1, 1, false, i > 0 });
+			ring(app, image);
+			injected();
+			disarm();
+			app.shut();
+		}
+		state("full");
+		c_context last;
+		if (c_app(&last).open())
+			violate("setup_without_a_free_entry");
+		state("refused");
+	}
+
+	static void module_timeout() {
+		c_copy copy;
+		require(copy.open(false), "copy startup");
+		gate(1);
+		arm({ fault::timeout, role::frame, 1 });
+		for (UINT i = 0; i < buffers + 2; ++i)
+			require(copy.calls().m_frame(false), "copy frame");
+		injected();
+		copy.close(false);
+		state("end");
+		copy.free();
+		if (!c_copy::loaded())
+			violate("module_unloaded_with_retained_work");
+	}
+
+	// ---- slice 1b, step 4: recovery and status
+
+#if __has_include("dx12_custody.h")
+	// once detached, the window's thread can finish the entry, and it reads whether the pin was refused
+	static void handover_pinned() {
+		c_context context;
+		c_app app(&context);
+		gated_frame(app, begin(app));
+		bool active = false;
+		on_pin([&] { active = custody_entry(1)->m_phase == custody_phase::active; });
+		arm({ fault::signal, role::flush, app.queue() });
+		app.shut();
+		injected();
+		if (!active)
+			violate("handed_over_before_the_pin");
+		state("end");
+	}
+#endif
+
+#ifdef FGUI_HAS_RECOVERY
+	static s_context_status status(const c_app& app) {
+		return app.context() ? get_context_status(*app.context()) : get_context_status();
+	}
+
+	// may signal once and nothing else
+	static bool recover(const c_app& app) {
+		c_scope scope("try_recover");
+		const auto before = counters();
+		const bool result = app.context() ? try_recover(*app.context()) : try_recover();
+		const auto& after = counters();
+		if (after.m_waits != before.m_waits || after.m_registrations != before.m_registrations)
+			violate("recovery_waited");
+		if (after.m_executes != before.m_executes || after.m_presents != before.m_presents || after.m_resizes != before.m_resizes || after.m_resets != before.m_resets)
+			violate("recovery_drew");
+		if (after.m_signals > before.m_signals + 1)
+			violate("recovery_signaled_twice");
+		return result;
+	}
+
+	static void recover_to(const c_app& app, bool wanted, UINT signals, const char* rule) {
+		const auto before = counters().m_signals;
+		if (recover(app) != wanted)
+			violate(rule);
+		if (counters().m_signals != before + signals)
+			violate("wrong_number_of_recovery_signals");
+	}
+
+	static void not_yet(const c_app& app, UINT signals) { recover_to(app, false, signals, "recovered_without_proof"); }
+	static void back(const c_app& app, UINT signals) { recover_to(app, true, signals, "not_recovered"); }
+
+	static void expect(const c_app& app, context_state wanted, context_failure failure, context_failure reason, uint32_t left) {
+		// it may be polled in every frame, so it asks nobody
+		set_quiet(quiet::all);
+		const auto s = status(app);
+		set_quiet(quiet::off);
+		if (s.m_state != wanted || s.m_failure != failure || s.m_first_failure != reason || s.m_attempts_left != left)
+			std::printf("status: state %d failure %d first %d left %u error %d instead of %d %d %d %u\n", int(s.m_state), int(s.m_failure), int(s.m_first_failure),
+				s.m_attempts_left, s.m_error, int(wanted), int(failure), int(reason), left);
+		if (s.m_state != wanted)
+			violate("wrong_state");
+		if (s.m_failure != failure || s.m_first_failure != reason)
+			violate("wrong_failure");
+		if (s.m_attempts_left != left)
+			violate("wrong_attempts_left");
+		if (s.m_events != buffers + 1 || !s.m_bytes || !s.m_native_resources || s.m_descriptor_bytes >= s.m_bytes || s.m_peak_bytes < s.m_bytes)
+			violate("wrong_counts");
+		const bool uncertain = failure > context_failure::recording_failed;
+		if (s.m_uploads_stopped != uncertain)
+			violate("wrong_upload_state");
+		if (failure == context_failure::none && s.m_error)
+			violate("error_without_a_failure");
+		if (failure == context_failure::wait_timeout && s.m_error)
+			violate("error_of_a_timeout");
+	}
+
+	static void healthy_again(const c_app& app, uint32_t attempts = 3) {
+		expect(app, context_state::healthy, context_failure::none, context_failure::none, attempts);
+	}
+
+	// draws again, and its work is protected as before
+	static void draws(c_app& app, image_handle image, const rgba& color = first) {
+		forgive(app.queue());
+		const auto presents = counters().m_presents;
+		expect_pixels(app.queue(), &background, &color);
+		for (int i = 0; i < 3; ++i)
+			app.frame(image);
+		if (counters().m_presents != presents + 3)
+			violate("recovered_context_does_not_draw");
+		const auto blocked = counters().m_blocked;
+		gated_frame(app, image);
+		ring(app, image);
+		if (counters().m_blocked != blocked + 1 || counters().m_presents != presents + 5 + buffers)
+			violate("recovered_context_does_not_wait");
+	}
+
+	static void shut_down(c_app& app) {
+		app.close();
+		const auto s = status(app), empty = s_context_status{};
+		if (s.m_state != empty.m_state || s.m_failure != empty.m_failure || s.m_first_failure != empty.m_first_failure || s.m_uploads_stopped ||
+			s.m_recording_failed || s.m_error || s.m_attempts_left || s.m_events || s.m_native_resources || s.m_bytes || s.m_peak_bytes ||
+			s.m_descriptor_bytes || s.m_memory_limit || s.m_rejections)
+			violate("status_after_shutdown");
+		if (recover(app))
+			violate("recovered_after_shutdown");
+	}
+
+	static void stop_slot(c_app& app, image_handle image, bool silent = false) {
+		gated_frame(app, image);
+		disarm();
+		arm({ fault::timeout, role::frame, app.queue(), 1, 1, false, silent });
+		ring(app, image);
+		injected();
+	}
+
+	static void recover_slot() {
+		c_context context;
+		c_app app(&context);
+		const auto image = begin(app);
+		healthy_again(app);
+		back(app, 0);
+		// a second time: the first recovery leaves nothing behind and gives the attempts back
+		for (int i = 0; i < 2; ++i) {
+			stop_slot(app, image);
+			expect(app, context_state::recoverable, context_failure::wait_timeout, context_failure::wait_timeout, 3);
+			not_yet(app, 1);
+			expect(app, context_state::recovering, context_failure::wait_timeout, context_failure::wait_timeout, 2);
+			app.frame(image);
+			not_yet(app, 0);
+			open();
+			back(app, 0);
+			healthy_again(app);
+			back(app, 0);
+			draws(app, image);
+		}
+		state("recovered");
+		shut_down(app);
+		state("end");
+	}
+
+	static void recover_polled() {
+		c_app app;
+		const auto image = begin(app);
+		stop_slot(app, image);
+		not_yet(app, 1);
+		for (int i = 1; i < 100; ++i) {
+			if (i % 10 == 0)
+				app.frame(image);
+			not_yet(app, 0);
+		}
+		expect(app, context_state::recovering, context_failure::wait_timeout, context_failure::wait_timeout, 2);
+		open();
+		back(app, 0);
+		draws(app, image);
+		shut_down(app);
+		state("end");
+	}
+
+	static context_failure reason_of(fault site) {
+		return site == fault::signal ? context_failure::signal_failed : site == fault::memory ? context_failure::wait_setup_failed :
+			site == fault::sentinel ? context_failure::completion_unknown : context_failure::wait_timeout;
+	}
+
+	// a wait that ran out and a fence that reads UINT64_MAX name none
+	static HRESULT error_of(fault site) {
+		return site == fault::signal ? E_FAIL : site == fault::memory ? E_OUTOFMEMORY : S_OK;
+	}
+
+	// a flush that only ran out has its point already, so nothing has to be sent
+	static void recover_flush(fault site) {
+		const auto reason = reason_of(site);
+		const UINT signals = site == fault::signal; // only then is there no point yet
+		c_app app;
+		const auto image = begin(app);
+		auto other = app.load(second);
+		gated_frame(app, image);
+		const auto before = status(app);
+		const auto freed = credits(app);
+		arm({ site, role::flush, app.queue() });
+		app.unload(other);
+		injected();
+		expect(app, signals ? context_state::recoverable : context_state::recovering, reason, reason, 3);
+		if (status(app).m_error != error_of(site))
+			violate("wrong_error");
+		if (credits(app) != freed)
+			violate("unproven_texture_credited");
+		not_yet(app, signals);
+		open();
+		back(app, 0);
+		healthy_again(app);
+		if (credits(app) != freed + 1 || app.valid(other))
+			violate("texture_not_credited_once");
+		if (status(app).m_bytes >= before.m_bytes || status(app).m_native_resources != before.m_native_resources - 1)
+			violate("bytes_of_the_texture_kept");
+		other = app.load(second);
+		if (!app.valid(other) || status(app).m_bytes != before.m_bytes)
+			violate("image_refused_after_recovery");
+		draws(app, other, second);
+		draws(app, image);
+		if (credits(app) != freed + 1)
+			violate("texture_not_credited_once");
+		shut_down(app);
+		state("end");
+	}
+
+	static void recover_upload(fault site) {
+		const auto reason = reason_of(site);
+		const UINT signals = site == fault::signal;
+		c_app app;
+		const auto image = begin(app);
+		const auto before = status(app);
+		gate(app.queue());
+		arm({ site, role::upload, app.queue() });
+		if (app.valid(app.load(second)))
+			violate("unproven_image_published");
+		injected();
+		expect(app, signals ? context_state::recoverable : context_state::recovering, reason, reason, 3);
+		if (status(app).m_error != error_of(site))
+			violate("wrong_error");
+		if (status(app).m_bytes <= before.m_bytes || status(app).m_native_resources != before.m_native_resources + 2)
+			violate("pinned_pair_not_counted");
+		not_yet(app, signals);
+		open();
+		back(app, 0);
+		healthy_again(app);
+		if (status(app).m_bytes != before.m_bytes || status(app).m_native_resources != before.m_native_resources)
+			violate("bytes_of_the_pinned_pair_kept");
+		const auto other = app.load(second);
+		if (!app.valid(other))
+			violate("image_refused_after_recovery");
+		draws(app, other, second);
+		shut_down(app);
+		state("end");
+	}
+
+	// the slot's own fence never shows the value whose Signal failed
+	static void recover_ring() {
+		c_app app;
+		const auto image = begin(app);
+		for (UINT i = 0; i < buffers; ++i)
+			app.frame(image);
+		gate(app.queue());
+		arm({ fault::signal, role::frame, app.queue() });
+		app.frame(image);
+		injected();
+		expect(app, context_state::recoverable, context_failure::signal_failed, context_failure::signal_failed, 3);
+		if (status(app).m_error != E_FAIL)
+			violate("wrong_error");
+		not_yet(app, 1);
+		open();
+		back(app, 0);
+		const auto before = counters();
+		for (UINT i = 0; i < 2 * buffers; ++i)
+			app.frame(image);
+		if (counters().m_waits != before.m_waits || counters().m_presents != before.m_presents + 2 * buffers)
+			violate("slot_not_used_after_recovery");
+		draws(app, image);
+		shut_down(app);
+		state("end");
+	}
+
+	// the failed value arrives all the same. it was given up, so it proves nothing, whenever its fence shows it
+	static void recover_burned(role follows, bool early) {
+		c_app app;
+		const auto image = begin(app);
+		const auto other = app.load(second);
+		const auto freed = credits(app);
+		uint32_t left = 3;
+		auto reason = context_failure::signal_failed;
+		if (follows == role::any) { // of the first recovery attempt
+			stop_slot(app, image);
+			reason = context_failure::wait_timeout;
+			arm({ fault::signal_late, role::flush, app.queue() });
+			not_yet(app, 1);
+			left = 2;
+		} else {
+			gated_frame(app, image);
+			if (follows == role::frame) {
+				open();
+				gate(app.queue());
+			}
+			arm({ fault::signal_late, follows, app.queue() });
+			if (follows == role::frame)
+				app.frame(image);
+			else if (follows == role::flush)
+				app.unload(other);
+			else if (app.valid(app.load(second)))
+				violate("unproven_image_published");
+		}
+		injected();
+		expect(app, context_state::recoverable, context_failure::signal_failed, reason, left);
+		if (early) {
+			// the fence shows the burned value now, and the attempt that would prove something fails
+			open();
+			arm({ fault::signal, role::flush, app.queue() });
+			not_yet(app, 1);
+			expect(app, context_state::recoverable, context_failure::signal_failed, reason, --left);
+			app.frame(image);
+			back(app, 1);
+		} else {
+			not_yet(app, 1);
+			expect(app, context_state::recovering, context_failure::signal_failed, reason, --left);
+			open();
+			back(app, 0);
+		}
+		healthy_again(app);
+		if (credits(app) != freed + (follows == role::flush))
+			violate("texture_not_credited_once");
+		draws(app, image);
+		shut_down(app);
+		state("end");
+	}
+
+	static void recover_signals(uint32_t attempts) {
+		s_context_config config;
+		config.m_recovery_attempts = attempts;
+		c_context context(config);
+		c_app app(&context);
+		const auto image = begin(app);
+		stop_slot(app, image);
+		arm({ fault::signal, role::flush, app.queue(), 1, attempts });
+		for (uint32_t left = attempts; left-- > 0;) {
+			not_yet(app, 1);
+			expect(app, left ? context_state::recoverable : context_state::terminal, left ? context_failure::signal_failed : context_failure::recovery_exhausted,
+				context_failure::wait_timeout, left);
+			if (status(app).m_error != E_FAIL)
+				violate("wrong_error");
+		}
+		injected();
+		not_yet(app, 0);
+		app.frame(image);
+		stopped(app);
+		app.close();
+		state("end");
+	}
+
+	// the queue is done, but one event can still be set
+	static void recover_late_wake() {
+		c_app app;
+		const auto image = begin(app);
+		const auto other = app.load(second);
+		const auto freed = credits(app);
+		stop_slot(app, image);
+		app.unload(other);
+		const auto bytes = status(app).m_bytes;
+		open();
+		withhold();
+		not_yet(app, 1);
+		expect(app, context_state::recovering, context_failure::wait_timeout, context_failure::wait_timeout, 2);
+		app.frame(image);
+		not_yet(app, 0);
+		// nothing is given back in part
+		if (credits(app) != freed || status(app).m_bytes != bytes)
+			violate("released_before_every_wake");
+		deliver();
+		back(app, 0);
+		if (credits(app) != freed + 1)
+			violate("texture_not_credited_once");
+		healthy_again(app);
+		draws(app, image);
+		shut_down(app);
+		state("end");
+	}
+
+	static void recover_unknown() {
+		c_app app;
+		const auto image = begin(app);
+		const auto other = app.load(second);
+		stop_slot(app, image);
+		app.unload(other);
+		open();
+		arm({ fault::settle, role::frame, app.queue() });
+		not_yet(app, 1);
+		injected();
+		expect(app, context_state::terminal, context_failure::event_unknown, context_failure::wait_timeout, 2);
+		if (status(app).m_error != ERROR_INVALID_HANDLE)
+			violate("wrong_error");
+		not_yet(app, 0);
+		app.frame(image);
+		stopped(app);
+		app.close();
+		state("end");
+		fresh();
+	}
+
+	// what no later proof can repair
+	static void recover_refused() {
+		c_app app;
+		const auto image = begin(app);
+		gated_frame(app, image);
+		arm({ fault::wait, role::frame, app.queue() });
+		ring(app, image);
+		injected();
+		expect(app, context_state::terminal, context_failure::event_unknown, context_failure::event_unknown, 3);
+		if (status(app).m_error != ERROR_INVALID_HANDLE)
+			violate("wrong_error");
+		not_yet(app, 0);
+		open();
+		not_yet(app, 0);
+		app.close();
+		state("end");
+	}
+
+	static void recover_poisoned() {
+		c_app app;
+		const auto image = begin(app);
+		app.frame(image);
+		arm({ fault::close, role::frame });
+		app.frame(image);
+		injected();
+		expect(app, context_state::terminal, context_failure::recording_failed, context_failure::recording_failed, 3);
+		if (status(app).m_error != E_FAIL)
+			violate("wrong_error");
+		if (!status(app).m_recording_failed)
+			violate("poison_forgotten");
+		not_yet(app, 0);
+		gate(app.queue());
+		arm({ fault::signal, role::upload, app.queue() });
+		if (app.valid(app.load(second)))
+			violate("unproven_image_published");
+		injected();
+		expect(app, context_state::recoverable, context_failure::signal_failed, context_failure::recording_failed, 3);
+		if (!status(app).m_recording_failed)
+			violate("poison_forgotten");
+		not_yet(app, 1);
+		open();
+		not_yet(app, 0);
+		auto s = status(app);
+		if (s.m_state != context_state::terminal || s.m_failure != context_failure::recording_failed || !s.m_recording_failed || s.m_uploads_stopped || s.m_error != E_FAIL)
+			violate("wrong_state");
+		// only frames are gone for good
+		const auto presents = counters().m_presents;
+		const auto other = app.load(second);
+		if (!app.valid(other))
+			violate("image_refused_after_recovery");
+		app.unload(other);
+		for (UINT i = 0; i <= buffers; ++i)
+			app.frame(image);
+		if (counters().m_presents != presents)
+			violate("frame_after_failed_close");
+		not_yet(app, 0);
+		app.close();
+		state("end");
+	}
+
+	// recording_failed never becomes healthy, but each stop has its own attempts
+	static void recover_poisoned_again() {
+		s_context_config config;
+		config.m_recovery_attempts = 1;
+		c_context context(config);
+		c_app app(&context);
+		const auto image = begin(app);
+		app.frame(image);
+		arm({ fault::close, role::frame });
+		app.frame(image);
+		injected();
+		for (int i = 0; i < 2; ++i) {
+			disarm();
+			gate(app.queue());
+			arm({ fault::signal, role::upload, app.queue() });
+			if (app.valid(app.load(second)))
+				violate("unproven_image_published");
+			injected();
+			expect(app, context_state::recoverable, context_failure::signal_failed, context_failure::recording_failed, 1);
+			not_yet(app, 1);
+			expect(app, context_state::recovering, context_failure::signal_failed, context_failure::recording_failed, 0);
+			open();
+			not_yet(app, 0);
+		}
+		app.close();
+		state("end");
+	}
+
+	// all work is done before the device goes, the library just cannot see it
+	static void recover_removed() {
+		c_app app;
+		const auto image = begin(app);
+		stop_slot(app, image);
+		hide();
+		open();
+		not_yet(app, 1);
+		expect(app, context_state::recovering, context_failure::wait_timeout, context_failure::wait_timeout, 2);
+		remove_device();
+		not_yet(app, 0);
+		expect(app, context_state::terminal, context_failure::device_lost, context_failure::wait_timeout, 2);
+		if (!app.lost() || !FAILED(status(app).m_error))
+			violate("removal_not_reported");
+		not_yet(app, 0);
+		app.frame(image);
+		app.close();
+		state("end");
+		forget_lost();
+		fresh();
+	}
+
+	// removal while it works: the next question notices, without a frame in between
+	static void recover_healthy_removed() {
+		c_app app;
+		const auto image = begin(app);
+		app.frame(image);
+		app.wait();
+		remove_device();
+		if (recover(app) || !app.lost() || status(app).m_state != context_state::terminal)
+			violate("removal_not_reported");
+		app.close();
+		state("end");
+		forget_lost();
+		fresh();
+	}
+
+	// a closed window gets no targets back, so nothing asks for new ones either
+	static void recover_closed_targets() {
+		c_context context;
+		c_app app(&context);
+		const auto image = begin(app);
+		release_swapchain_buffers(context);
+		gate(app.queue());
+		arm({ fault::timeout, role::upload, app.queue() });
+		if (app.valid(app.load(second)))
+			violate("unproven_image_published");
+		injected();
+		app.click_close();
+		forbid_frames("after_close");
+		app.frame(image);
+		open();
+		back(app, 0);
+		healthy_again(app);
+		if (app.alive())
+			violate("closed_window_back");
+		if (app.target().needs_resize())
+			violate("targets_of_a_closed_window_restored");
+		const auto resizes = counters().m_resizes;
+		app.frame(image);
+		app.frame(image);
+		if (counters().m_resizes != resizes)
+			violate("targets_of_a_closed_window_restored");
+		forgive(app.queue());
+		shut_down(app);
+		state("end");
+	}
+
+	enum class closing { before, stopped, after };
+
+	static void recover_closed(closing when) {
+		c_app app;
+		const auto image = begin(app);
+		const auto other = app.load(second);
+		gated_frame(app, image);
+		const auto close = [&] {
+			app.click_close();
+			forbid_frames("after_close");
+		};
+		if (when == closing::before)
+			close();
+		arm({ fault::timeout, role::flush, app.queue() });
+		app.unload(other);
+		injected();
+		if (when == closing::stopped)
+			close();
+		app.frame(image);
+		not_yet(app, 0);
+		open();
+		back(app, 0);
+		healthy_again(app);
+		if (when == closing::after)
+			close();
+		if (app.alive())
+			violate("closed_window_back");
+		app.frame(image);
+		app.frame(image);
+		if (!recover(app) || app.alive())
+			violate("closed_window_back");
+		forgive(app.queue());
+		state("closed");
+		shut_down(app);
+		state("end");
+	}
+
+	// the globals can lose their window first. the freed object has a page of its own, so reading it shows as well
+	static void recover_window_reset() {
+		c_app app;
+		page_block(sizeof(c_window));
+		const auto image = begin(app);
+		stop_slot(app, image);
+		app.drop_window();
+		open();
+		set_quiet(quiet::transfer);
+		if (recover(app))
+			violate("recovered_without_a_window");
+		(void)status(app);
+		if (recover(app))
+			violate("recovered_without_a_window");
+		set_quiet(quiet::off);
+		app.drop_renderer();
+		state("end");
+	}
+
+	static void recover_thread() {
+		c_app app;
+		const auto image = begin(app);
+		stop_slot(app, image);
+		open();
+		c_thread other;
+		const auto elsewhere = [&](UINT lines) {
+			other.run([&] {
+				const auto before = counters().m_messages;
+				set_quiet(quiet::all);
+				const bool result = recover(app);
+				set_quiet(quiet::off);
+				if (result)
+					violate("recovered_on_another_thread");
+				if (counters().m_messages != before + lines)
+					violate("wrong_number_of_reports");
+			});
+		};
+		elsewhere(1);
+		elsewhere(0);
+		expect(app, context_state::recoverable, context_failure::wait_timeout, context_failure::wait_timeout, 3);
+		const auto inside = [&] {
+			app.begin(image);
+			set_quiet(quiet::all);
+			if (recover(app))
+				violate("recovered_inside_a_frame");
+			set_quiet(quiet::off);
+			app.end();
+		};
+		inside();
+		back(app, 1);
+		healthy_again(app);
+		// both answers are the same for a context that works
+		elsewhere(0);
+		inside();
+		back(app, 0);
+		draws(app, image);
+		shut_down(app);
+		state("end");
+	}
+
+	// a failed upload list stays unusable. frames never needed it
+	static void recover_upload_poison() {
+		static constexpr const wchar_t* family = L"Segoe UI";
+		c_app app;
+		const auto image = begin(app);
+		arm({ fault::close, role::upload });
+		if (app.valid(app.load(second)))
+			violate("unproven_image_published");
+		injected();
+		const auto check = [&] {
+			const auto s = status(app);
+			if (s.m_state != context_state::healthy || s.m_failure != context_failure::none || !s.m_uploads_stopped || s.m_recording_failed)
+				violate("wrong_state");
+			const auto glyphs = counters().m_glyphs;
+			if (app.renderer().is_valid(app.renderer().get_font(family, 31)) || app.valid(app.load(second)) || counters().m_glyphs != glyphs)
+				violate("upload_on_a_failed_list");
+		};
+		check();
+		draws(app, image);
+		stop_slot(app, image);
+		open();
+		back(app, 1);
+		check();
+		draws(app, image);
+		shut_down(app);
+		state("end");
+	}
+
+	// removal for a reason that D3D12 does not document: neither lost nor recoverable
+	static void recover_unlisted() {
+		c_app app;
+		const auto image = begin(app);
+		stop_slot(app, image);
+		arm({ fault::unlisted, role::flush, app.queue() });
+		not_yet(app, 1);
+		injected();
+		expect(app, context_state::terminal, context_failure::device_unconfirmed, context_failure::wait_timeout, 2);
+		if (status(app).m_error != E_ACCESSDENIED || !app.lost())
+			violate("wrong_error");
+		open();
+		not_yet(app, 0);
+		app.close();
+		state("end");
+	}
+
+	enum class sizing { same, stopped, flush, released, release };
+
+	static void recover_targets(sizing how) {
+		c_context context;
+		c_app app(&context);
+		const auto image = begin(app);
+		const auto other = app.load(second);
+		if (how == sizing::released) {
+			release_swapchain_buffers(context);
+			gate(app.queue());
+			arm({ fault::timeout, role::upload, app.queue() });
+			if (app.valid(app.load(second)))
+				violate("unproven_image_published");
+		} else {
+			gated_frame(app, image);
+			if (how == sizing::flush)
+				app.size(640, 480);
+			arm({ fault::timeout, role::flush, app.queue() });
+			if (how == sizing::flush)
+				app.frame(image);
+			else if (how == sizing::release)
+				release_swapchain_buffers(context);
+			else
+				app.unload(other);
+		}
+		injected();
+		if (how == sizing::stopped)
+			app.size(640, 480);
+		app.frame(image); // clears the renderer's own note of the new size
+		open();
+		back(app, 0);
+		healthy_again(app);
+		const auto before = counters();
+		const UINT rebuilt = how != sizing::same && how != sizing::release;
+		if (rebuilt)
+			app.frame(image);
+		if (counters().m_presents != before.m_presents || counters().m_resizes != before.m_resizes + rebuilt)
+			violate("targets_not_rebuilt");
+		draws(app, image);
+		if (counters().m_resizes != before.m_resizes + rebuilt)
+			violate("targets_rebuilt_again");
+		shut_down(app);
+		state("end");
+	}
+
+	static void recover_fonts() {
+		static constexpr const wchar_t* family = L"Segoe UI";
+		c_app app;
+		const auto image = begin(app);
+		stop_slot(app, image);
+		auto& r = app.renderer();
+		const auto glyphs = counters().m_glyphs;
+		if (r.measure_text("A", family, 27).x != 0 || r.is_valid(r.get_font(family, 27)) || counters().m_glyphs != glyphs)
+			violate("font_after_a_known_failure");
+		open();
+		back(app, 1);
+		if (r.measure_text("A", family, 27).x <= 0 || !r.is_valid(r.get_font(family, 27)) || counters().m_glyphs == glyphs)
+			violate("font_remembered_as_failed");
+		draws(app, image);
+		shut_down(app);
+		state("end");
+	}
+
+	static void recover_unload_reload() {
+		c_app app;
+		const auto image = begin(app);
+		image_handle others[] = { app.load(second), app.load(second) };
+		const auto freed = credits(app);
+		gated_frame(app, image);
+		arm({ fault::timeout, role::flush, app.queue() });
+		app.unload(others[0]);
+		injected();
+		app.unload(others[1]);
+		app.begin(image);
+		app.unload(image);
+		app.end();
+		if (credits(app) != freed)
+			violate("unproven_texture_credited");
+		open();
+		back(app, 0);
+		if (credits(app) != freed + 3)
+			violate("texture_not_credited_once");
+		const auto fresh_image = app.load(first);
+		others[0] = app.load(second);
+		if (!app.valid(fresh_image) || !app.valid(others[0]))
+			violate("image_refused_after_recovery");
+		draws(app, fresh_image);
+		draws(app, others[0], second);
+		// the next recovery has nothing to do with those slots any more
+		stop_slot(app, fresh_image);
+		open();
+		back(app, 1);
+		if (!app.valid(fresh_image) || !app.valid(others[0]))
+			violate("replacement_lost");
+		draws(app, fresh_image);
+		draws(app, others[0], second);
+		if (credits(app) != freed + 3)
+			violate("texture_not_credited_once");
+		shut_down(app);
+		state("end");
+	}
+
+	// neither the frame whose Signal failed nor one that was never drawn has timestamps
+	static void recover_statistics() {
+		c_app app;
+		const auto image = begin(app);
+		app.renderer().set_frame_stats(true);
+		for (UINT i = 0; i < buffers; ++i)
+			app.frame(image);
+		gate(app.queue());
+		arm({ fault::signal, role::frame, app.queue() });
+		app.frame(image);
+		injected();
+		s_frame_stats read{};
+		require(app.renderer().get_frame_stats(read), "frame statistics");
+		const auto failed = read.m_frame_id;
+		app.frame(image);
+		open();
+		back(app, 1);
+		uint64_t newest = 0;
+		for (UINT i = 0; i < 4 * buffers; ++i) {
+			app.frame(image);
+			require(app.renderer().get_frame_stats(read), "frame statistics");
+			if (!read.m_gpu_valid)
+				continue;
+			if (read.m_gpu_frame_id == failed || read.m_gpu_frame_id == failed + 1)
+				violate("unproven_timestamps_read");
+			newest = (std::max)(newest, uint64_t(read.m_gpu_frame_id));
+		}
+		if (newest <= failed + 1)
+			violate("no_timestamps_after_recovery");
+		draws(app, image);
+		state("recovered");
+		shut_down(app);
+		state("end");
+	}
+
+	// one call reported removal and the device did not. what that call was to create is created again
+	static void recover_reported(fault site) {
+		c_app app;
+		const auto image = begin(app);
+		if (site == fault::query)
+			app.renderer().set_frame_stats(true);
+		else if (site == fault::resize || site == fault::target)
+			app.size(640, 480);
+		arm({ site });
+		if (site == fault::texture || site == fault::staging) {
+			if (app.valid(app.load(second)))
+				violate("image_without_its_resources");
+		} else {
+			app.frame(image, site == fault::growth ? 14000 : 0);
+		}
+		injected();
+		const auto now = status(app);
+		if (now.m_failure != context_failure::completion_unknown || now.m_error != DXGI_ERROR_DEVICE_REMOVED ||
+			(now.m_state != context_state::recoverable && now.m_state != context_state::recovering))
+			violate("wrong_state");
+		if (app.lost())
+			violate("device_lost_reported");
+		back(app, now.m_state == context_state::recoverable);
+		healthy_again(app);
+		if (site == fault::resize || site == fault::target)
+			app.frame(image);
+		if (site == fault::growth) {
+			const auto presents = counters().m_presents;
+			app.frame(image, 14000);
+			if (counters().m_presents != presents + 1)
+				violate("recovered_context_does_not_draw");
+		}
+		draws(app, image);
+		const auto other = app.load(second);
+		if (!app.valid(other))
+			violate("image_refused_after_recovery");
+		state("recovered");
+		shut_down(app);
+		state("end");
+	}
+
+	// what the host may still call while it waits changes nothing about the way back
+	static void recover_calls() {
+		c_context context;
+		c_app app(&context);
+		const auto image = begin(app);
+		stop_slot(app, image);
+		for (int i = 0; i < 2; ++i) {
+			set_quiet(quiet::untouched);
+			{
+				c_scope scope("frozen");
+				release_swapchain_buffers(context);
+				app.renderer().release_resources();
+				if (recreate_swapchain_buffers(context))
+					violate("recreated_without_proof");
+				app.renderer().post_present();
+				app.renderer().wait_for_gpu();
+			}
+			if (c_app(&context).open())
+				violate("stopped_context_initialized");
+			set_quiet(quiet::off);
+			if (!i)
+				not_yet(app, 1);
+		}
+		expect(app, context_state::recovering, context_failure::wait_timeout, context_failure::wait_timeout, 2);
+		open();
+		back(app, 0);
+		draws(app, image);
+		shut_down(app);
+		state("end");
+	}
+
+	// shut down before the queue is done: kept, and the point of the recovery lets a later setup collect it
+	static void recover_abandoned() {
+		c_context context;
+		c_app app(&context);
+		const auto image = begin(app);
+		stop_slot(app, image);
+		not_yet(app, 1);
+		app.close();
+		if (!closed(app.queue()))
+			violate("waited_after_a_known_failure");
+		state("shutdown");
+		open();
+		fresh();
+	}
+
+	static void module_recovered() {
+		c_copy copy;
+		require(copy.open(false), "copy startup");
+		gate(1);
+		arm({ fault::timeout, role::frame, 1 });
+		for (UINT i = 0; i < buffers + 2; ++i)
+			require(copy.calls().m_frame(false), "copy frame");
+		injected();
+		open();
+		if (!copy.calls().m_recover(false))
+			violate("not_recovered");
+		require(copy.calls().m_frame(false), "copy frame");
+		copy.close(false);
+		state("end");
+		copy.free();
+		if (c_copy::loaded())
+			violate("module_kept_after_recovery");
+	}
+#else
+	static void without_recovery() {
+		c_app app;
+		require(app.open(), "startup");
+		missing("try_recover");
+	}
+#endif
+
+	// ---- slice 1b, step 5: limits and what is retained
+
+#if __has_include("dx12_custody.h")
+	static constexpr UINT64 mebibyte = 1024 * 1024;
+	static constexpr UINT64 retained_limit = 1024 * mebibyte; // the default
+
+	template <typename t_config>
+	static t_config with_memory(UINT64 bytes) {
+		t_config config;
+		if constexpr (requires { config.m_memory_limit; })
+			config.m_memory_limit = bytes;
+		return config;
+	}
+
+	// what the retained entries claim to hold, each of them. publishing an entry again reads the inventory
+	static void set_retained(UINT64 bytes) {
+		UINT count = 0;
+		for (size_t slot = 1; slot <= custody_capacity; ++slot) {
+			auto& entry = *custody_entry(slot);
+			if (entry.m_phase != custody_phase::retained || !entry.m_inventory)
+				continue;
+			entry.m_bytes = entry.m_inventory->m_bytes = bytes;
+			++count;
+		}
+		require(count, "retained entry");
+	}
+
+	// a context that is gone while its work is queued. once the gate is open that work can be proven
+	static void leave_work(c_context& context) {
+		c_app app(&context);
+		gated_frame(app, begin(app));
+		disarm();
+		arm({ fault::memory, role::flush, app.queue() });
+		app.close();
+		injected();
+	}
+
+	// refusals of that context, and of the whole library copy where they differ
+	static void refused(const c_app& app, UINT64 count, bool by_context = false, UINT64 all = 0) {
+#ifdef FGUI_HAS_LIMITS
+		const auto limit = !count ? capacity_limit::none : by_context ? capacity_limit::context_bytes : capacity_limit::retained_bytes;
+		set_quiet(quiet::all);
+		const auto s = status(app);
+		set_quiet(quiet::untouched); // takes the table's lock
+		const auto r = get_retention_stats();
+		set_quiet(quiet::off);
+		if (s.m_state != context_state::healthy || s.m_failure != context_failure::none || s.m_uploads_stopped || app.lost())
+			violate("refusal_stopped_the_context");
+		if (s.m_rejections != count || s.m_last_rejection != limit || r.m_rejections != (all ? all : count) || (count && r.m_last_rejection != limit)) {
+			std::printf("refusals: %llu limit %d, all %llu limit %d instead of %llu limit %d\n", s.m_rejections, int(s.m_last_rejection), r.m_rejections,
+				int(r.m_last_rejection), count, int(limit));
+			violate("refusals_miscounted");
+		}
+#else
+		(void)app, (void)count, (void)by_context, (void)all;
+#endif
+	}
+
+	static UINT64 bytes_of(const c_app& app, bool peak = false) {
+#ifdef FGUI_HAS_LIMITS
+		return peak ? status(app).m_peak_bytes : status(app).m_bytes;
+#else
+		(void)app, (void)peak;
+		return 0;
+#endif
+	}
+
+	static image_handle load(const c_app& app, UINT size) {
+		c_scope scope("load");
+		const size_t bytes = size_t(size) * size * 4;
+		const std::unique_ptr<void, void (*)(void*)> pixels(VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE),
+			[](void* memory) { VirtualFree(memory, 0, MEM_RELEASE); });
+		require(pixels != nullptr, "image memory");
+		return app.renderer().load_image(static_cast<const uint8_t*>(pixels.get()), size, size);
+	}
+
+	static void draws_on(const c_app& app, image_handle image, const rgba& color = first) {
+		const auto presents = counters().m_presents;
+		expect_pixels(app.queue(), &background, &color);
+		for (int i = 0; i < 3; ++i)
+			app.frame(image);
+		if (counters().m_presents != presents + 3)
+			violate("refusal_stopped_the_context");
+	}
+
+	static void limit_image() {
+		c_app app;
+		const auto image = begin(app);
+		const auto before = counters();
+		const auto bytes = bytes_of(app);
+		for (UINT i = 1; i <= 3; ++i) {
+			if (app.valid(load(app, 8192)))
+				violate("image_over_the_limit");
+			if (counters().m_resources != before.m_resources || counters().m_executes != before.m_executes)
+				violate("created_before_the_check");
+			if (bytes_of(app) != bytes)
+				violate("refused_bytes_charged");
+			refused(app, i, true);
+		}
+		if (counters().m_messages > before.m_messages + 1)
+			violate("refusal_reported_every_time");
+		const auto other = app.load(second);
+		if (!app.valid(other))
+			violate("image_refused_with_room");
+		draws_on(app, other, second);
+		draws_on(app, image);
+		refused(app, 3, true);
+#ifdef FGUI_HAS_LIMITS
+		const auto large = load(app, 512);
+		const auto top = bytes_of(app, true);
+		app.unload(large);
+		(void)app.load(second);
+		if (bytes_of(app, true) != top || top <= bytes_of(app))
+			violate("peak_not_kept");
+#endif
+		app.close();
+		state("end");
+	}
+
+	// what the last upload of a setup reached at its top is enough for the same again, one byte less is not
+	static void limit_exact() {
+		static constexpr UINT size = 1024;
+		UINT64 top = 0;
+		{
+			c_context context;
+			c_app app(&context);
+			(void)begin(app);
+			if (!app.valid(load(app, size)))
+				violate("image_refused_with_room");
+			top = bytes_of(app, true);
+			app.close();
+		}
+		for (const UINT64 less : { 0, 1 }) {
+			c_context context(with_memory<s_context_config>(top - less));
+			c_app app(&context);
+			const auto image = begin(app);
+			const auto resources = counters().m_resources;
+			if (app.valid(load(app, size)) != !less)
+				violate(less ? "image_over_the_limit" : "image_refused_with_room");
+			if (counters().m_resources != resources + (less ? 0 : 2))
+				violate("created_before_the_check");
+			refused(app, less, true);
+			draws_on(app, image);
+			app.close();
+		}
+		state("end");
+	}
+
+	static void limit_retained_setup() {
+		const c_companion companion;
+		c_context gone, context;
+		leave_work(gone);
+		const auto queues = counters().m_queues;
+		for (const UINT64 over : { 0, 1 }) {
+			set_retained(retained_limit + over);
+			if (c_app(&context).open())
+				violate("setup_over_the_retained_limit");
+			if (counters().m_queues != queues)
+				violate("created_before_the_check");
+		}
+		state("refused");
+		set_retained(retained_limit - 1);
+		draw_fresh();
+		state("below");
+		// done, so the next setup collects it before it asks for room
+		set_retained(retained_limit);
+		open();
+		fresh();
+	}
+
+	static void limit_retained() {
+		static constexpr const wchar_t* family = L"Segoe UI";
+		c_context gone, context;
+		c_app app(&context);
+		const auto image = begin(app);
+		auto other = app.load(second);
+		leave_work(gone);
+		set_retained(retained_limit - 1);
+		app.unload(other);
+		other = app.load(second);
+		if (!app.valid(other))
+			violate("image_refused_with_room");
+		refused(app, 0);
+		set_retained(retained_limit);
+		const auto before = counters();
+		if (app.valid(app.load(second)))
+			violate("image_over_the_limit");
+		if (app.renderer().measure_text("A", family, 27).x != 0 || app.renderer().is_valid(app.renderer().get_font(family, 27)))
+			violate("font_over_the_limit");
+		if (counters().m_resources != before.m_resources || counters().m_executes != before.m_executes)
+			violate("created_before_the_check");
+		refused(app, 2);
+		// frames, cleanup and recovery need nothing new
+		draws_on(app, image);
+		const auto held = counters().m_held;
+		const auto freed = credits(app);
+		app.unload(other);
+		if (counters().m_held >= held)
+			violate("unload_refused");
+		// while only a limit is in the way a freed texture says nothing to a font, 3.3
+		if (credits(app) != freed)
+			violate("freed_texture_counted");
+		draws_on(app, image);
+#ifdef FGUI_HAS_LIMITS
+		stop_slot(app, image);
+		open();
+		// nobody starts a context meanwhile, so the other entry stays
+		back(app, 1);
+		draws(app, image);
+#endif
+		refused(app, 2);
+		app.close();
+		state("end");
+	}
+
+	// a retained context may be over every limit, keeping it is not new memory
+	static void limit_overshoot() {
+		c_context gone, context;
+		c_app app(&context);
+		const auto image = begin(app);
+		leave_work(gone);
+		set_retained(4 * retained_limit);
+		gate(app.queue());
+		disarm();
+		arm({ fault::signal, role::frame, app.queue() });
+		app.frame(image);
+		injected();
+		app.close();
+#ifdef FGUI_HAS_LIMITS
+		if (get_retention_stats().m_last_failure != context_failure::signal_failed || get_retention_stats().m_retained_entries != 2)
+			violate("wrong_retention_counts");
+#endif
+		state("end");
+	}
+
+	enum class over { retained, context, released };
+
+	static void limit_resize(over which) {
+		UINT64 limit = 512 * mebibyte;
+		if (which == over::context) {
+			// enough for all that comes before the resize
+			c_context measured;
+			c_app app(&measured);
+			(void)begin(app);
+			limit = bytes_of(app, true);
+			app.close();
+		}
+		c_context gone, context(with_memory<s_context_config>(limit));
+		c_app app(&context);
+		const auto image = begin(app);
+		if (which != over::context) {
+			leave_work(gone);
+			set_retained(retained_limit);
+		}
+		app.frame(image);
+		app.wait();
+		if (which == over::released)
+			release_swapchain_buffers(context);
+		auto before = counters();
+		app.size(1000, 700);
+		for (int i = 0; i < 5; ++i)
+			app.frame(image);
+		if (counters().m_resizes != before.m_resizes)
+			violate("resized_over_the_limit");
+		const auto drawn = counters().m_presents - before.m_presents;
+		if (drawn < 4)
+			violate("refusal_stopped_the_context");
+		if (which != over::released && counters().m_signals != before.m_signals + drawn)
+			violate("flushed_before_the_check");
+		draws_on(app, image);
+		refused(app, 1, which == over::context);
+		// smaller is no new memory
+		app.size(320, 240);
+		app.frame(image);
+		draws_on(app, image);
+		if (counters().m_resizes != before.m_resizes + 1)
+			violate("smaller_size_refused");
+		refused(app, 1, which == over::context);
+		// larger than now, but what it had before is not kept for it
+		app.size(1000, 700);
+		app.frame(image);
+		draws_on(app, image);
+		if (counters().m_resizes != before.m_resizes + 1)
+			violate("resized_over_the_limit");
+		refused(app, 2, which == over::context);
+		if (which != over::context) {
+			set_retained(mebibyte);
+			app.size(900, 650);
+			app.frame(image);
+			draws_on(app, image);
+			if (counters().m_resizes != before.m_resizes + 2)
+				violate("resize_refused_with_room");
+		}
+		app.close();
+		state("end");
+	}
+
+	static void limit_growth() {
+		static constexpr UINT extra = 14000;
+		c_context gone, context;
+		c_app app(&context);
+		const auto image = begin(app);
+		app.renderer().set_frame_stats(true);
+		for (UINT i = 0; i <= buffers; ++i)
+			app.frame(image);
+		leave_work(gone);
+		set_retained(retained_limit);
+		const auto before = counters();
+		const auto bytes = bytes_of(app);
+		UINT reported = 0;
+		for (UINT i = 1; i <= 10; ++i) {
+			app.frame(image, extra);
+			s_frame_stats read{};
+			require(app.renderer().get_frame_stats(read), "frame statistics");
+			if (counters().m_resources != before.m_resources || read.m_buffer_growths)
+				violate("heap_grown_over_the_limit");
+			if (!read.m_drawn_instances || !read.m_dropped_instances || read.m_drawn_instances + read.m_dropped_instances != extra + 2)
+				violate("prefix_not_drawn");
+			if (i == 1)
+				reported = counters().m_messages;
+			if (bytes_of(app) != bytes)
+				violate("refused_bytes_charged");
+		}
+		if (counters().m_messages != reported || reported == before.m_messages)
+			violate("refusal_reported_every_time");
+		if (counters().m_presents != before.m_presents + 10)
+			violate("refusal_stopped_the_context");
+		refused(app, 10);
+		state("limited");
+		set_retained(mebibyte);
+		app.frame(image, extra);
+		s_frame_stats read{};
+		require(app.renderer().get_frame_stats(read), "frame statistics");
+		if (read.m_dropped_instances || !read.m_buffer_growths)
+			violate("heap_not_grown_with_room");
+		draws_on(app, image);
+		app.close();
+		state("end");
+	}
+
+	static void limit_statistics() {
+		c_context gone, context;
+		c_app app(&context);
+		const auto image = begin(app);
+		app.frame(image);
+		leave_work(gone);
+		set_retained(retained_limit);
+		const auto before = counters();
+		app.renderer().set_frame_stats(true);
+		uint64_t missing = 0;
+		const auto frame = [&] {
+			app.frame(image);
+			s_frame_stats read{};
+			require(app.renderer().get_frame_stats(read), "frame statistics");
+			missing = read.m_gpu_missing;
+			return read.m_gpu_valid;
+		};
+		for (UINT i = 0; i < 6; ++i)
+			if (frame())
+				violate("timestamps_over_the_limit");
+		if (counters().m_resources != before.m_resources)
+			violate("created_before_the_check");
+		if (missing != 6)
+			violate("wrong_missing_samples");
+		if (counters().m_messages > before.m_messages + 1)
+			violate("refusal_reported_every_time");
+		refused(app, 6);
+		state("limited");
+		set_retained(mebibyte);
+		UINT valid = 0;
+		for (UINT i = 0; i < 4 * buffers; ++i)
+			valid += frame();
+		if (!valid)
+			violate("slot_failed_for_good");
+		app.close();
+		state("end");
+	}
+
+	// each part of a setup can be the one that does not fit
+	static void limit_setup() {
+		const c_companion companion;
+		// the buffers alone need more, so there is never a swapchain
+		on_chain_release([] { violate("created_before_the_check"); });
+		if (c_context context(with_memory<s_context_config>(mebibyte)); c_app(&context).open())
+			violate("setup_over_the_limit");
+		on_chain_release(nullptr);
+		state("refused");
+		UINT64 top = 0;
+		{
+			c_context context;
+			c_app app(&context);
+			require(app.open(), "setup");
+			top = bytes_of(app, true);
+			app.close();
+		}
+		for (UINT i = 0; i <= entries; ++i) {
+			c_context context(with_memory<s_context_config>(i ? top * i / (entries + 1) : 1));
+			if (c_app(&context).open())
+				violate("setup_over_the_limit");
+		}
+		// the peak of a setup is what it needs
+		if (c_context context(with_memory<s_context_config>(top - 1)); c_app(&context).open())
+			violate("setup_over_the_limit");
+		c_context context(with_memory<s_context_config>(top));
+		c_app app(&context);
+		if (!app.open())
+			violate("setup_refused_with_room");
+#ifdef FGUI_HAS_LIMITS
+		if (status(app).m_memory_limit != top || status(app).m_peak_bytes != top)
+			violate("wrong_limit_shown");
+		if (get_retention_stats().m_rejections != entries + 3 || get_retention_stats().m_last_rejection != capacity_limit::context_bytes)
+			violate("refusals_miscounted");
+#endif
+		app.close();
+		fresh();
+	}
+
+	// a limit for every step of a setup: what does not fit is refused before it exists, not by the step after it
+	static void limit_setup_steps() {
+		const c_companion companion;
+		std::vector<UINT64> steps;
+		{
+			c_context context;
+			c_app app(&context);
+			require(app.open(), "setup");
+			steps = creations();
+#ifdef FGUI_HAS_LIMITS
+			if (status(app).m_bytes != counters().m_held || status(app).m_peak_bytes != *std::max_element(steps.begin(), steps.end()))
+				violate("wrong_bytes_shown");
+#endif
+			app.close();
+		}
+		require(steps.size() >= 10 && !counters().m_held, "every step of a setup");
+		std::sort(steps.begin(), steps.end());
+		steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+		for (const auto step : steps) {
+			const auto from = creations().size();
+			if (c_context context(with_memory<s_context_config>(step - 1)); c_app(&context).open())
+				violate("setup_over_the_limit");
+			if (std::any_of(creations().begin() + from, creations().end(), [&](UINT64 held) { return held >= step; }))
+				violate("created_over_the_limit");
+			if (counters().m_held)
+				violate("bytes_left_by_a_refused_setup");
+		}
+		state("end");
+	}
+
+	// what a context claims to hold is what it was given: swapchains replace each other, heaps and images do not
+	static void limit_bytes() {
+		static constexpr UINT extra = 14000;
+		c_app app;
+		const auto check = [&] {
+			if (bytes_of(app) != counters().m_held)
+				violate("wrong_bytes_shown");
+		};
+		const auto image = begin(app);
+		app.renderer().set_frame_stats(true);
+		app.frame(image);
+		check();
+		const int width = int(app.target().width), height = int(app.target().height);
+		UINT64 smallest = UINT64_MAX, largest = 0;
+		for (UINT i = 0; i < 2 * buffers; ++i)
+			app.frame(image);
+		const auto start = bytes_of(app);
+		for (const auto [w, h] : { std::pair{ 320, 240 }, std::pair{ 1000, 700 }, std::pair{ 400, 200 }, std::pair{ width, height } }) {
+			app.size(w, h);
+			app.frame(image);
+			check();
+			draws_on(app, image);
+			check();
+			smallest = (std::min)(smallest, bytes_of(app));
+			largest = (std::max)(largest, bytes_of(app));
+		}
+		if (smallest >= start || largest <= start || bytes_of(app) != start)
+			violate("resize_not_credited");
+		const auto large = load(app, 512);
+		check();
+		app.frame(image, extra);
+		check();
+		app.unload(large);
+		for (UINT i = 0; i < 2 * buffers; ++i)
+			app.frame(image);
+		check();
+		app.close();
+		if (counters().m_held)
+			violate("bytes_left");
+		state("end");
+	}
+
+	static c_dx12_backend& account_of(const c_app& app) {
+		return dynamic_cast<c_dx12_backend&>(*s_backend_access::get(&app.renderer()));
+	}
+	// after a refused enlargement the window is larger than its buffers. rebuilding them must neither forget that nor take more
+	static void limit_bytes_refused(bool resized) {
+		UINT64 limit = 0;
+		{
+			c_context measured;
+			c_app app(&measured);
+			(void)begin(app);
+			limit = bytes_of(app, true);
+			app.close();
+		}
+		c_context context(with_memory<s_context_config>(limit));
+		c_app app(&context);
+		const auto check = [&] {
+			if (counters().m_held > limit)
+				violate("created_over_the_limit");
+			if (bytes_of(app) != counters().m_held)
+				violate("wrong_bytes_shown");
+		};
+		const auto image = begin(app);
+		app.frame(image);
+		app.wait();
+		app.size(1000, 700);
+		app.frame(image);
+		app.frame(image);
+		check();
+		const auto rebuild = [&](bool draws) {
+			for (int i = 0; i < 4; ++i) {
+				// without a resize in between: released first while the window still has the refused size, later twice in a row
+				if (resized ? i > 1 : i != 1)
+					release_swapchain_buffers(context);
+				if (!recreate_swapchain_buffers(context))
+					violate("refusal_stopped_the_context");
+				check();
+				if (draws) {
+					draws_on(app, image);
+					check();
+				}
+			}
+		};
+		if (!resized)
+			rebuild(true);
+		else {
+			// smaller than what was refused and still too large, then one that fits. no frame sees either before the rebuild
+			app.size(900, 650);
+			rebuild(false);
+			app.size(320, 240);
+			rebuild(false);
+			app.frame(image);
+			draws_on(app, image);
+			app.size(1000, 700);
+			rebuild(false);
+		}
+		app.size(320, 240);
+		app.frame(image);
+		draws_on(app, image);
+		check();
+		app.close();
+		state("end");
+	}
+
+	// the globals can lose their window first, against the documented order. the freed object has a page of its own, so reading
+	// it shows as well. the buffers keep the size they have
+	static void limit_bytes_window_reset() {
+		c_app app;
+		page_block(sizeof(c_window));
+		const auto image = begin(app);
+		app.frame(image);
+		app.wait();
+		const auto size = account_of(app).target_desc;
+		app.drop_window();
+		for (int i = 0; i < 4; ++i) {
+			const auto before = counters();
+			if (i > 1)
+				release_swapchain_buffers();
+			if (!recreate_swapchain_buffers())
+				violate("targets_not_rebuilt");
+			const auto& now = account_of(app).target_desc;
+			if (counters().m_resizes != before.m_resizes + 1 || now.Width != size.Width || now.Height != size.Height)
+				violate("wrong_size_without_a_window");
+			if (bytes_of(app) != counters().m_held || counters().m_held != before.m_held)
+				violate("wrong_bytes_shown");
+		}
+		app.drop_renderer();
+		state("end");
+	}
+
+	// window.reset() before render.reset(), against the documented order. the freed window has a page of its own, so any access
+	// shows. nothing is recorded, presented or resized any more
+	enum class after_window { ended, abandoned, forgotten, open_ended, targets };
+	static void window_reset_first(after_window what) {
+		c_app app;
+		page_block(sizeof(c_window));
+		const auto image = begin(app);
+		app.frame(image);
+		app.wait();
+		auto& r = app.renderer();
+		r.use_window_dpi();
+		if (what == after_window::forgotten || what == after_window::open_ended)
+			app.begin(image);
+		else if (what == after_window::ended)
+			app.size(320, 240); // the next frame would have to resize
+		app.drop_window();
+		const auto before = counters();
+		if (what == after_window::open_ended)
+			app.end();
+		for (int i = 0; i < 3; ++i) {
+			if (what == after_window::targets) {
+				if (i)
+					r.release_resources();
+				if (i < 2)
+					r.create_resources();
+				else if (!recreate_swapchain_buffers())
+					violate("targets_not_rebuilt");
+			}
+			{
+				c_scope scope("begin_frame");
+				r.begin_frame();
+			}
+			r.draw_image(image, { 0, 0 }, { 8, 8 });
+			(void)r.logical_mouse_position();
+			c_scope scope("end_frame");
+			if (what == after_window::abandoned)
+				r.abandon_frame();
+			else
+				r.end_frame();
+		}
+		if (counters().m_presents != before.m_presents || counters().m_executes != before.m_executes)
+			violate("frame_without_a_window");
+		if (what != after_window::targets && counters().m_resizes != before.m_resizes)
+			violate("resized_without_a_window");
+		if (recover(app))
+			violate("recovered_without_a_window");
+		app.drop_renderer();
+		state("end");
+	}
+
+	// a minimized window has no client area, but its new buffers have a size
+	static void limit_bytes_minimized() {
+		c_app app;
+		const auto check = [&] {
+			if (bytes_of(app) != counters().m_held)
+				violate("wrong_bytes_shown");
+		};
+		const auto image = begin(app);
+		app.frame(image);
+		ShowWindow(app.target().handle, SW_SHOWMINNOACTIVE);
+		app.pump();
+		require(IsIconic(app.target().handle), "minimized window");
+		for (int i = 0; i < 2; ++i) {
+			(void)recreate_swapchain_buffers();
+			check();
+		}
+		ShowWindow(app.target().handle, SW_SHOWNOACTIVATE);
+		app.pump();
+		app.frame(image);
+		check();
+		draws_on(app, image);
+		check();
+		app.close();
+		state("end");
+	}
+
+	// another thread raises the limit between the refusal and the moment the context remembers it. here the refusal's own line does
+	static void limit_font_raised() {
+		static constexpr const wchar_t* family = L"Segoe UI";
+		c_context gone, context;
+		c_app app(&context);
+		const auto image = begin(app);
+		leave_work(gone);
+		set_retained(retained_limit);
+		bool raised = false;
+		on_message("refused", [&] { raised = set_retention_limit(4 * retained_limit); });
+		const auto glyphs_before = counters().m_glyphs;
+		if (app.renderer().measure_text("A", family, 60).x > 0)
+			violate("font_over_the_limit");
+		require(raised, "line of the first refusal");
+		const auto once = counters().m_glyphs - glyphs_before;
+		bool there = false;
+		for (UINT i = 0; i < 2 * buffers; ++i) {
+			app.frame(image);
+			there = app.renderer().measure_text("A", family, 60).x > 0;
+		}
+		if (!there)
+			violate("font_remembered_as_failed");
+		if (counters().m_glyphs != glyphs_before + 2 * once)
+			violate("font_rasterized_again");
+		app.close();
+		state("end");
+	}
+
+	// more room than at the refusal is not enough, the font has to fit. it does as soon as exactly its bytes are left
+	static void limit_font_size() {
+		static constexpr const wchar_t* family = L"Segoe UI";
+		static constexpr int pixels = 60;
+		c_context gone;
+		UINT64 before = 0, need = 0;
+		{
+			c_context measured;
+			c_app app(&measured);
+			(void)begin(app);
+			(void)load(app, 256);
+			before = bytes_of(app);
+			if (app.renderer().measure_text("A", family, pixels).x <= 0)
+				violate("font_refused_with_room");
+			need = 2 * (bytes_of(app) - before); // its upload buffer is as large as its texture
+			app.close();
+		}
+		leave_work(gone);
+		for (const UINT64 lacks : { UINT64(64 * 1024), UINT64(0) }) {
+			set_retained(mebibyte);
+			c_context context(with_memory<s_context_config>(before + need - lacks));
+			c_app app(&context);
+			const auto image = begin(app);
+			const auto large = load(app, 256);
+			if (!app.valid(large))
+				violate("image_refused_with_room");
+			const auto there = [&] {
+				app.frame(image);
+				return app.renderer().measure_text("A", family, pixels).x > 0;
+			};
+			const auto glyphs_before = counters().m_glyphs;
+			set_retained(retained_limit); // no room at all
+			if (app.valid(load(app, 2048))) // much larger and refused first, the smallest one counts
+				violate("image_over_the_limit");
+			if (there())
+				violate("font_over_the_limit");
+			const auto once = counters().m_glyphs - glyphs_before;
+			set_retained(mebibyte);
+			for (UINT i = 0; i < 2 * buffers; ++i) {
+				const bool loaded = there();
+				if (loaded && lacks)
+					violate("font_over_the_limit");
+				if (counters().m_glyphs != glyphs_before + (lacks ? 1 : 2) * once)
+					violate(lacks ? "font_rasterized_again" : "font_remembered_as_failed");
+				if (!loaded && !lacks)
+					violate("font_remembered_as_failed");
+			}
+			if (lacks) {
+				app.unload(large);
+				(void)there();
+				if (!there())
+					violate("font_remembered_as_failed");
+			}
+			if (counters().m_glyphs != glyphs_before + 2 * once)
+				violate("font_rasterized_again");
+			app.close();
+		}
+		state("end");
+	}
+
+	static bool written(const c_app& app, int pixels) {
+		return app.renderer().measure_text("A", L"Segoe UI", pixels).x > 0;
+	}
+
+
+	// a refused font beside an image that is replaced in every frame. those freed textures say nothing about it
+	static void limit_font_replaced() {
+		c_app app;
+		const auto image = begin(app);
+		auto shown = load(app, 16);
+		const auto replace = [&] {
+			const auto next = load(app, 16);
+			if (!app.valid(next))
+				violate("image_refused_with_room");
+			app.unload(std::exchange(shown, next));
+			app.frame(image);
+		};
+		// without a refusal every freed texture counts, as ever
+		const auto counts = [&] {
+			const auto freed = credits(app);
+			for (UINT i = 1; i <= 5; ++i) {
+				replace();
+				if (credits(app) != freed + i)
+					violate("texture_not_credited_once");
+			}
+		};
+		counts();
+		auto& account = account_of(app);
+		const auto limit = std::exchange(account.m_limit, account.m_bytes + 256 * 1024);
+		const auto glyphs_before = counters().m_glyphs;
+		if (written(app, 60))
+			violate("font_over_the_limit");
+		const auto once = counters().m_glyphs - glyphs_before;
+		for (int i = 0; i < 50; ++i) {
+			replace();
+			if (written(app, 60))
+				violate("font_over_the_limit");
+		}
+		if (counters().m_glyphs != glyphs_before + once)
+			violate("font_rasterized_again");
+		account.m_limit = limit;
+		if (!written(app, 60))
+			violate("font_remembered_as_failed");
+		if (counters().m_glyphs != glyphs_before + 2 * once)
+			violate("font_rasterized_again");
+		counts();
+		app.close();
+		state("end");
+	}
+
+	// one font waits for memory and a smaller one for a slot. each gets what it waits for
+	static void limit_font_slots() {
+		static constexpr int large = 60, little = 12;
+		UINT64 needs[2]{};
+		{
+			c_context measured;
+			c_app app(&measured);
+			(void)begin(app);
+			for (const int pixels : { large, little }) {
+				const auto before = bytes_of(app);
+				if (!written(app, pixels))
+					violate("font_refused_with_room");
+				needs[pixels == little] = 2 * (bytes_of(app) - before);
+			}
+			app.close();
+		}
+		static constexpr UINT64 texture = 64 * 1024;
+		require(needs[0] > needs[1] + 2 * texture, "two sizes of fonts");
+		c_context context;
+		c_app app(&context);
+		std::vector<image_handle> images{ begin(app) };
+		const auto fill = [&](size_t count) {
+			while (images.size() < count) {
+				images.push_back(app.load(second));
+				if (!app.valid(images.back()))
+					violate("image_refused_with_room");
+			}
+		};
+		fill(texture_capacity - 1);
+		auto& account = account_of(app);
+		const auto limit = std::exchange(account.m_limit, account.m_bytes + needs[1] + texture);
+		const auto glyphs_before = counters().m_glyphs;
+		if (written(app, large))
+			violate("font_over_the_limit");
+		fill(texture_capacity);
+		account.m_limit = account.m_bytes + needs[1];
+		// the image's handle is free at once, its texture only after the frame
+		app.begin(images[0]);
+		app.unload(images[1]);
+		app.unload(images[3]); // so the small font does not take the last slot from the large one
+		require(!written(app, little), "full table");
+		app.end();
+		const auto once = counters().m_glyphs - glyphs_before;
+		bool there = false;
+		for (UINT i = 0; i < 2 * buffers; ++i) {
+			app.frame(images[0]);
+			there = written(app, little);
+			if (written(app, large))
+				violate("font_over_the_limit");
+		}
+		if (!there)
+			violate("font_for_a_slot_lost");
+		// the large one may have been tried once more with it, and not again when nobody waits for a slot
+		if (counters().m_glyphs > glyphs_before + 2 * once)
+			violate("font_rasterized_again");
+		const auto glyphs = counters().m_glyphs;
+		app.unload(images[2]);
+		for (UINT i = 0; i < 2 * buffers; ++i) {
+			app.frame(images[0]);
+			if (written(app, large))
+				violate("font_over_the_limit");
+		}
+		if (counters().m_glyphs != glyphs)
+			violate("font_rasterized_again");
+		account.m_limit = limit;
+		if (!written(app, large) || !written(app, little))
+			violate("font_remembered_as_failed");
+		app.close();
+		state("end");
+	}
+
+	// a huge image was refused for good, and then real memory ran out for a font. the next freed texture helps it
+	static void limit_font_starved() {
+		c_app app;
+		const auto image = begin(app);
+		const auto other = load(app, 16);
+		if (app.valid(load(app, 8192)))
+			violate("image_over_the_limit");
+		const auto glyphs_before = counters().m_glyphs;
+		starve();
+		require(!written(app, 60), "font without memory");
+		const auto once = counters().m_glyphs - glyphs_before;
+		for (UINT i = 0; i < 2 * buffers; ++i) {
+			app.frame(image);
+			if (written(app, 60))
+				violate("font_rasterized_again");
+		}
+		app.unload(other);
+		app.frame(image);
+		if (!written(app, 60))
+			violate("font_remembered_as_failed");
+		if (counters().m_glyphs != glyphs_before + 2 * once)
+			violate("font_rasterized_again");
+		app.close();
+		state("end");
+	}
+
+	enum class room { retained, image, heap, unasked };
+
+	// a font that did not fit is rasterized again once its bytes are left, and only then
+	static void limit_font(room how) {
+		static constexpr const wchar_t* family = L"Segoe UI";
+		static constexpr int pixels = 60;
+		static constexpr UINT extra = 14000;
+		c_context gone, measured;
+		UINT64 limit = 512 * mebibyte;
+		if (how != room::retained) {
+			// the same steps, and then the font to see what it needs. its upload buffer is as large as its texture, so it lacks
+			// less than what the replaced heap or the image gives back
+			c_app app(&measured);
+			const auto image = begin(app);
+			(void)load(app, 256);
+			if (how >= room::heap)
+				app.frame(image, extra);
+			const auto before = bytes_of(app);
+			if (app.renderer().measure_text("A", family, pixels).x <= 0)
+				violate("font_refused_with_room");
+			limit = before + 2 * (bytes_of(app) - before) - 64 * 1024;
+			app.close();
+		}
+		const auto glyphs_before = counters().m_glyphs;
+		c_context context(with_memory<s_context_config>(limit));
+		c_app app(&context);
+		auto image = begin(app);
+		const auto large = load(app, 256);
+		if (!app.valid(large))
+			violate("image_refused_with_room");
+		if (how == room::retained) {
+			leave_work(gone);
+			set_retained(retained_limit);
+		}
+		const auto ask = [&] {
+			auto& r = app.renderer();
+			r.begin_frame();
+			r.draw_text("A", { 0, 0 }, family, pixels, { 1.f, 1.f, 1.f, 1.f });
+			r.draw_image(image, { 8, 12 }, { 24, 16 });
+			r.end_frame();
+			return r.measure_text("A", family, pixels).x > 0;
+		};
+		if (how >= room::heap)
+			app.frame(image, extra); // the old heap goes when its slot comes round
+		if (app.renderer().measure_text("A", family, pixels).x > 0)
+			violate("font_over_the_limit");
+		const auto once = counters().m_glyphs - glyphs_before;
+		require(once, "glyphs of the font");
+		if (how == room::unasked) {
+			// the room comes back while nobody asks for the font, and a huge image is refused with it. the font fits all the same
+			for (UINT i = 0; i < 2 * buffers; ++i)
+				app.frame(image);
+			if (app.valid(load(app, 8192)))
+				violate("image_over_the_limit");
+		} else if (how == room::heap) {
+			for (UINT i = 0; i < 2 * buffers; ++i) {
+				const bool there = ask();
+				if (there != (counters().m_glyphs != glyphs_before + once))
+					violate("font_retry_without_room");
+			}
+		} else {
+			// a small image that fits says nothing about the font, and neither does a huge one that never will
+			const auto fits = app.load(second);
+			if (app.valid(fits) != (how == room::image))
+				violate("image_over_the_limit");
+			for (UINT i = 0; i < 100; ++i) {
+				if (i % 2 && app.valid(load(app, 2048)))
+					violate("image_over_the_limit");
+				if (ask())
+					violate("font_over_the_limit");
+			}
+			if (counters().m_glyphs != glyphs_before + once)
+				violate("font_rasterized_again");
+			if (how == room::image)
+				app.unload(large);
+			else
+				set_retained(mebibyte);
+		}
+		for (UINT i = 0; i < 2 * buffers; ++i)
+			ask();
+		if (!ask())
+			violate("font_remembered_as_failed");
+		if (counters().m_glyphs != glyphs_before + 2 * once)
+			violate("font_rasterized_again");
+		app.close();
+		state("end");
+	}
+#endif
+
+#if defined(FGUI_HAS_LIMITS)
+	// only the window is left, and somebody still has it. it counts as retained, but no later setup may collect it
+	static void retention_window_alive() {
+		c_app app;
+		app.frame(begin(app));
+		const auto hwnd = app.target().handle;
+		app.drop_renderer();
+		if (get_retention_stats().m_retained_entries != 1)
+			violate("wrong_retention_counts");
+		draw_fresh();
+		if (!IsWindow(hwnd) || window->handle != hwnd)
+			violate("live_window_collected");
+		app.drop_window();
+		if (IsWindow(hwnd) || get_retention_stats().m_entries)
+			violate("window_left");
+		state("end");
+	}
+
+	static void limit_extreme() {
+		const c_companion companion;
+		const auto initial = get_retention_stats();
+		c_context gone[2], context(with_memory<s_context_config>(UINT64_MAX));
+		c_app app(&context);
+		const auto image = begin(app);
+		if (initial.m_retained_limit != retained_limit || initial.m_entry_limit != entries || initial.m_entries || initial.m_rejections ||
+			initial.m_last_rejection != capacity_limit::none || initial.m_last_failure != context_failure::none)
+			violate("wrong_retention_defaults");
+		if (set_retention_limit(0) || get_retention_stats().m_retained_limit != retained_limit)
+			violate("limit_of_zero_accepted");
+		for (auto& other : gone)
+			leave_work(other);
+		if (!set_retention_limit(UINT64_MAX))
+			violate("limit_refused");
+		set_retained(UINT64_MAX / 2);
+		if (get_retention_stats().m_retained_bytes != UINT64_MAX - 1 || !app.valid(app.load(second)))
+			violate("image_refused_with_room");
+		set_retained(UINT64_MAX / 2 + 2);
+		if (get_retention_stats().m_retained_bytes != UINT64_MAX)
+			violate("retained_bytes_wrapped");
+		if (app.valid(app.load(second)))
+			violate("image_over_the_limit");
+		// a lower value counts at once and frees nothing
+		set_retained(10);
+		const auto refusals = get_retention_stats().m_rejections;
+		if (!set_retention_limit(20) || app.valid(app.load(second)) || get_retention_stats().m_retained_entries != 2)
+			violate("image_over_the_limit");
+		if (get_retention_stats().m_rejections != refusals + 1)
+			violate("refusals_miscounted");
+		if (!set_retention_limit(21) || !app.valid(app.load(second)))
+			violate("image_refused_with_room");
+		// the context's own sum must not wrap either
+		auto& account = dynamic_cast<c_dx12_backend&>(*s_backend_access::get(&app.renderer()));
+		const auto held = std::exchange(account.m_bytes, UINT64_MAX - 1);
+		if (app.valid(app.load(second)) || get_retention_stats().m_last_rejection != capacity_limit::context_bytes ||
+			status(app).m_last_rejection != capacity_limit::context_bytes)
+			violate("context_bytes_wrapped");
+		account.m_bytes = held;
+		draws_on(app, image);
+		app.close();
+		state("end");
+	}
+
+	static void limit_entries() {
+		std::vector<std::unique_ptr<c_context>> contexts;
+		const c_companion companion;
+		for (UINT i = 0; i < entries; ++i) {
+			contexts.push_back(std::make_unique<c_context>());
+			require(c_app(contexts.back().get()).open(), "eight contexts");
+		}
+		const auto before = counters();
+		c_context ninth;
+		if (c_app(&ninth).open())
+			violate("ninth_context_opened");
+		const auto stats = get_retention_stats();
+		if (stats.m_entries != entries || stats.m_retained_entries || stats.m_retained_bytes || stats.m_rejections != 1 || stats.m_last_rejection != capacity_limit::contexts)
+			violate("refusals_miscounted");
+		if (counters().m_devices != before.m_devices)
+			violate("created_before_the_check");
+		contexts.clear();
+		if (get_retention_stats().m_entries)
+			violate("wrong_retention_counts");
+		state("end");
+	}
+
+	// unlike a slot, a flush that ran out has a point for everything, so a later setup can collect it
+	static void stop_unload(c_app& app, image_handle image, image_handle other) {
+		gated_frame(app, image);
+		arm({ fault::timeout, role::flush, app.queue() });
+		app.unload(other);
+		injected();
+	}
+
+	static bool holds(const s_retention_stats& stats, const s_context_status& gone) {
+		return stats.m_retained_entries == 1 && stats.m_retained_events == gone.m_events && stats.m_retained_resources == gone.m_native_resources &&
+			stats.m_retained_bytes == gone.m_bytes;
+	}
+
+	static s_retention_stats seen_while_disposing;
+	static bool answered_while_disposing = false;
+
+	static void retention_stats() {
+		const c_companion companion;
+		c_context first_context, second_context;
+		c_app a(&first_context), b(&second_context);
+		(void)begin(a);
+		const auto image = begin(b);
+		stop_unload(b, image, load(b, 512));
+		const auto gone = status(b);
+		if (get_retention_stats().m_entries != 2 || get_retention_stats().m_retained_entries || get_retention_stats().m_retained_bytes)
+			violate("wrong_retention_counts");
+		b.close();
+		set_quiet(quiet::untouched);
+		const auto stats = get_retention_stats();
+		set_quiet(quiet::off);
+		if (!holds(stats, gone) || stats.m_entries != 2 || stats.m_peak_retained_bytes != gone.m_bytes || stats.m_last_failure != context_failure::wait_timeout)
+			violate("wrong_retention_counts");
+		state("retained");
+		open();
+		// asked by another thread while this one takes the inventory apart. that must neither wait for it nor look into it
+		on_chain_release([] {
+			const std::unique_ptr<void, decltype(&CloseHandle)> done(CreateEventW(nullptr, TRUE, FALSE, nullptr), CloseHandle);
+			std::thread reader([&] {
+				seen_while_disposing = get_retention_stats();
+				SetEvent(done.get());
+			});
+			if (WaitForSingleObject(done.get(), 5000) != WAIT_OBJECT_0)
+				violate("statistics_wait_for_the_owner");
+			answered_while_disposing = true;
+			reader.join();
+		});
+		c_context third_context;
+		c_app c(&third_context);
+		require(c.open(), "third setup");
+		require(answered_while_disposing, "swapchain of the retained context");
+		if (!holds(seen_while_disposing, gone))
+			violate("torn_retention_counts");
+		const auto after = get_retention_stats();
+		if (after.m_entries != 2 || after.m_retained_entries || after.m_retained_events || after.m_retained_resources || after.m_retained_bytes ||
+			after.m_peak_retained_bytes != gone.m_bytes || after.m_last_failure != context_failure::wait_timeout)
+			violate("wrong_retention_counts");
+		c.close();
+		a.close();
+		state("end");
+	}
+
+	// what is left counts from the first half of the handover on, as its bytes do
+	static void retention_handover() {
+		c_app app;
+		const auto image = begin(app);
+		stop_unload(app, image, load(app, 512));
+		const auto gone = status(app);
+		app.drop_renderer();
+		if (!holds(get_retention_stats(), gone) || get_retention_stats().m_entries != 1)
+			violate("wrong_retention_counts");
+		app.drop_window();
+		if (!holds(get_retention_stats(), gone) || get_retention_stats().m_entries != 1)
+			violate("wrong_retention_counts");
+		state("retained");
+		fresh();
+	}
+
+	// an entry that only keeps its window still takes one of the eight
+	static void retention_window() {
+		const auto expect_entry = [](uint32_t retained) {
+			const auto s = get_retention_stats();
+			if (s.m_entries != 1 || s.m_retained_entries != retained || s.m_retained_events || s.m_retained_resources || s.m_retained_bytes ||
+				s.m_last_failure != context_failure::none)
+				violate("wrong_retention_counts");
+		};
+		c_context context;
+		c_app app(&context), next;
+		(void)begin(app);
+		expect_entry(0);
+		{
+			c_thread other;
+			other.run([&] { app.shut(); });
+		}
+		expect_entry(1);
+		state("drained");
+		(void)begin(next);
+		expect_entry(0);
+		next.drop_renderer();
+		expect_entry(1);
+		next.drop_window();
+		if (get_retention_stats().m_entries || get_retention_stats().m_retained_entries)
+			violate("wrong_retention_counts");
+		state("end");
+	}
+
+	// a reader that never stops sees the whole entry or none of it
+	static void retention_reader() {
+		const c_companion companion;
+		c_context contexts[2];
+		c_app app(&contexts[0]);
+		const auto image = begin(app);
+		stop_unload(app, image, load(app, 512));
+		const auto gone = status(app);
+		std::atomic<bool> stop = false, torn = false;
+		std::atomic<UINT> whole = 0;
+		std::thread reader([&] {
+			while (!stop) {
+				const auto stats = get_retention_stats();
+				if (holds(stats, gone))
+					++whole;
+				else if (stats.m_retained_entries || stats.m_retained_events || stats.m_retained_resources || stats.m_retained_bytes)
+					torn = true;
+			}
+		});
+		app.close();
+		const auto start = GetTickCount64();
+		while (!whole && GetTickCount64() - start < 5000)
+			Sleep(1);
+		open();
+		c_app next(&contexts[1]);
+		const bool opened = next.open();
+		stop = true;
+		reader.join();
+		require(opened, "second setup");
+		if (!whole || torn)
+			violate("torn_retention_counts");
+		next.close();
+		state("end");
+	}
+#elif __has_include("dx12_custody.h")
+	static void without_limits() {
+		c_app app;
+		require(app.open(), "startup");
+		missing("get_retention_stats");
+	}
+#endif
+
 	// copy.dll still has queued work, so its destructors would call into the guards if they ran
 	static void crash(void (*end)(const s_copy_calls&)) {
 		c_copy copy;
@@ -1737,6 +4458,23 @@ using namespace fgui::tests::standalone;
 	static const fgui::tests::s_registration registration_##name{ #name, [] { start(#name); __VA_ARGS__; } };
 #define STANDALONE_CASE(name, call) STANDALONE_TEST(name, call; finish())
 #define STANDALONE_EXIT_CASE(name, call) STANDALONE_TEST(name, call; finish(true); set_quiet(quiet::all))
+#ifdef FGUI_HAS_RECOVERY
+#define STANDALONE_RECOVERY_CASE(name, call) STANDALONE_TEST(name, call; finish())
+#else
+#define STANDALONE_RECOVERY_CASE(name, call) STANDALONE_TEST(name, without_recovery())
+#endif
+#if __has_include("dx12_custody.h")
+#define STANDALONE_LIMIT_CASE(name, call) STANDALONE_TEST(name, call; finish())
+#else
+#define STANDALONE_LIMIT_CASE(name, call) STANDALONE_TEST(name, unreached())
+#endif
+#if defined(FGUI_HAS_LIMITS)
+#define STANDALONE_RETENTION_CASE(name, call) STANDALONE_TEST(name, call; finish())
+#elif __has_include("dx12_custody.h")
+#define STANDALONE_RETENTION_CASE(name, call) STANDALONE_TEST(name, without_limits())
+#else
+#define STANDALONE_RETENTION_CASE(name, call) STANDALONE_TEST(name, unreached())
+#endif
 #define STANDALONE_FAULTS(name, call) \
 	STANDALONE_CASE(name##_register, call(fault::registration)) \
 	STANDALONE_CASE(name##_wait, call(fault::wait)) \
@@ -1866,6 +4604,140 @@ STANDALONE_CASE(two_contexts, two_contexts())
 STANDALONE_CASE(module_pin, module_pin())
 STANDALONE_CASE(module_pin_collected, module_pin_collected())
 
+STANDALONE_CASE(sibling_present, sibling_present())
+STANDALONE_CASE(sibling_signal, sibling_signal())
+STANDALONE_CASE(sibling_drain, sibling_drain())
+STANDALONE_CASE(slot_timeout, slot(fault::timeout))
+STANDALONE_CASE(flush_timeout_unload, unload(fault::timeout))
+STANDALONE_CASE(flush_timeout_release, release(fault::timeout))
+STANDALONE_CASE(flush_timeout_recreate, recreate(fault::timeout))
+STANDALONE_CASE(flush_timeout_resize, resize(fault::timeout))
+STANDALONE_CASE(flush_timeout_shutdown, shutdown_timeout())
+STANDALONE_CASE(upload_timeout, upload(fault::timeout))
+STANDALONE_CASE(upload_framed_timeout, upload_framed(fault::timeout))
+STANDALONE_CASE(startup_timeout_vertices, startup(1, false, fault::timeout))
+STANDALONE_CASE(startup_timeout_indices, startup(2, false, fault::timeout))
+STANDALONE_CASE(startup_timeout_white, startup(3, false, fault::timeout))
+STANDALONE_CASE(startup_timeout_transparent, startup(4, false, fault::timeout))
+STANDALONE_CASE(unload_twenty, unload_twenty())
+STANDALONE_CASE(budget_shared, budget_shared())
+STANDALONE_CASE(budget_spent, budget_spent())
+STANDALONE_CASE(budget_held, budget_held())
+STANDALONE_CASE(startup_shared, startup_shared())
+STANDALONE_CASE(budget_reused, budget_reused())
+STANDALONE_CASE(rearm_late, rearm(true))
+STANDALONE_CASE(rearm_withheld, rearm(false))
+STANDALONE_CASE(rearm_upload, rearm_upload())
+STANDALONE_CASE(rearm_passed, rearm_passed(false))
+STANDALONE_CASE(rearm_passed_withheld, rearm_passed(true))
+STANDALONE_CASE(rearm_passed_upload, rearm_passed_upload())
+STANDALONE_CASE(rearm_passed_removed, rearm_passed_removed())
+STANDALONE_CASE(rearm_passed_late, rearm_passed_late())
+STANDALONE_CASE(shutdown_late, shutdown_owing(true))
+STANDALONE_CASE(shutdown_withheld, shutdown_owing(false))
+STANDALONE_CASE(sibling_timeout, two_contexts(true))
+STANDALONE_CASE(thread_reset_timeout, thread_reset_latched(true))
+STANDALONE_CASE(legacy_restart, legacy_restart())
+STANDALONE_CASE(module_timeout, module_timeout())
+
+STANDALONE_RECOVERY_CASE(recover_slot, recover_slot())
+STANDALONE_RECOVERY_CASE(recover_polled, recover_polled())
+STANDALONE_RECOVERY_CASE(recover_flush, recover_flush(fault::timeout))
+STANDALONE_RECOVERY_CASE(recover_flush_signal, recover_flush(fault::signal))
+STANDALONE_RECOVERY_CASE(recover_flush_memory, recover_flush(fault::memory))
+STANDALONE_RECOVERY_CASE(recover_flush_sentinel, recover_flush(fault::sentinel))
+STANDALONE_RECOVERY_CASE(recover_upload, recover_upload(fault::timeout))
+STANDALONE_RECOVERY_CASE(recover_upload_signal, recover_upload(fault::signal))
+STANDALONE_RECOVERY_CASE(recover_ring, recover_ring())
+STANDALONE_RECOVERY_CASE(recover_burned_frame, recover_burned(role::frame, false))
+STANDALONE_RECOVERY_CASE(recover_burned_frame_shown, recover_burned(role::frame, true))
+STANDALONE_RECOVERY_CASE(recover_burned_upload, recover_burned(role::upload, false))
+STANDALONE_RECOVERY_CASE(recover_burned_upload_shown, recover_burned(role::upload, true))
+STANDALONE_RECOVERY_CASE(recover_burned_flush, recover_burned(role::flush, false))
+STANDALONE_RECOVERY_CASE(recover_burned_flush_shown, recover_burned(role::flush, true))
+STANDALONE_RECOVERY_CASE(recover_burned_attempt, recover_burned(role::any, false))
+STANDALONE_RECOVERY_CASE(recover_burned_attempt_shown, recover_burned(role::any, true))
+STANDALONE_RECOVERY_CASE(recover_signals, recover_signals(3))
+STANDALONE_RECOVERY_CASE(recover_signals_once, recover_signals(1))
+STANDALONE_RECOVERY_CASE(recover_late_wake, recover_late_wake())
+STANDALONE_RECOVERY_CASE(recover_unknown, recover_unknown())
+STANDALONE_RECOVERY_CASE(recover_refused, recover_refused())
+STANDALONE_RECOVERY_CASE(recover_poisoned, recover_poisoned())
+STANDALONE_RECOVERY_CASE(recover_poisoned_again, recover_poisoned_again())
+STANDALONE_RECOVERY_CASE(recover_removed, recover_removed())
+STANDALONE_RECOVERY_CASE(recover_healthy_removed, recover_healthy_removed())
+STANDALONE_RECOVERY_CASE(recover_closed_before, recover_closed(closing::before))
+STANDALONE_RECOVERY_CASE(recover_closed_stopped, recover_closed(closing::stopped))
+STANDALONE_RECOVERY_CASE(recover_closed_after, recover_closed(closing::after))
+STANDALONE_RECOVERY_CASE(recover_closed_targets, recover_closed_targets())
+STANDALONE_LIMIT_CASE(handover_pinned, handover_pinned())
+STANDALONE_RECOVERY_CASE(recover_window_reset, recover_window_reset())
+STANDALONE_RECOVERY_CASE(recover_thread, recover_thread())
+STANDALONE_RECOVERY_CASE(recover_same_size, recover_targets(sizing::same))
+STANDALONE_RECOVERY_CASE(recover_resized, recover_targets(sizing::stopped))
+STANDALONE_RECOVERY_CASE(recover_resize_flush, recover_targets(sizing::flush))
+STANDALONE_RECOVERY_CASE(recover_no_targets, recover_targets(sizing::released))
+STANDALONE_RECOVERY_CASE(recover_release_flush, recover_targets(sizing::release))
+STANDALONE_RECOVERY_CASE(recover_upload_poison, recover_upload_poison())
+STANDALONE_RECOVERY_CASE(recover_unlisted, recover_unlisted())
+STANDALONE_RECOVERY_CASE(recover_fonts, recover_fonts())
+STANDALONE_RECOVERY_CASE(recover_unload_reload, recover_unload_reload())
+STANDALONE_RECOVERY_CASE(recover_statistics, recover_statistics())
+STANDALONE_RECOVERY_CASE(recover_reported_query, recover_reported(fault::query))
+STANDALONE_RECOVERY_CASE(recover_reported_growth, recover_reported(fault::growth))
+STANDALONE_RECOVERY_CASE(recover_reported_texture, recover_reported(fault::texture))
+STANDALONE_RECOVERY_CASE(recover_reported_staging, recover_reported(fault::staging))
+STANDALONE_RECOVERY_CASE(recover_reported_present, recover_reported(fault::present))
+STANDALONE_RECOVERY_CASE(recover_reported_resize, recover_reported(fault::resize))
+STANDALONE_RECOVERY_CASE(recover_reported_target, recover_reported(fault::target))
+STANDALONE_RECOVERY_CASE(recover_calls, recover_calls())
+STANDALONE_RECOVERY_CASE(recover_abandoned, recover_abandoned())
+STANDALONE_RECOVERY_CASE(module_recovered, module_recovered())
+
+STANDALONE_LIMIT_CASE(limit_image, limit_image())
+STANDALONE_LIMIT_CASE(limit_exact, limit_exact())
+STANDALONE_LIMIT_CASE(limit_retained_setup, limit_retained_setup())
+STANDALONE_LIMIT_CASE(limit_retained, limit_retained())
+STANDALONE_LIMIT_CASE(limit_overshoot, limit_overshoot())
+STANDALONE_LIMIT_CASE(limit_resize, limit_resize(over::retained))
+STANDALONE_LIMIT_CASE(limit_resize_context, limit_resize(over::context))
+STANDALONE_LIMIT_CASE(limit_resize_released, limit_resize(over::released))
+STANDALONE_LIMIT_CASE(limit_growth, limit_growth())
+STANDALONE_LIMIT_CASE(limit_statistics, limit_statistics())
+STANDALONE_LIMIT_CASE(limit_setup, limit_setup())
+STANDALONE_LIMIT_CASE(limit_setup_steps, limit_setup_steps())
+STANDALONE_RETENTION_CASE(limit_bytes, limit_bytes())
+STANDALONE_RETENTION_CASE(limit_bytes_refused, limit_bytes_refused(false))
+STANDALONE_RETENTION_CASE(limit_bytes_resized, limit_bytes_refused(true))
+STANDALONE_RETENTION_CASE(limit_bytes_minimized, limit_bytes_minimized())
+STANDALONE_RETENTION_CASE(limit_bytes_window_reset, limit_bytes_window_reset())
+STANDALONE_RETENTION_CASE(window_reset_ended, window_reset_first(after_window::ended))
+STANDALONE_RETENTION_CASE(window_reset_abandoned, window_reset_first(after_window::abandoned))
+STANDALONE_RETENTION_CASE(window_reset_forgotten, window_reset_first(after_window::forgotten))
+STANDALONE_RETENTION_CASE(window_reset_open, window_reset_first(after_window::open_ended))
+STANDALONE_RETENTION_CASE(window_reset_targets, window_reset_first(after_window::targets))
+STANDALONE_RETENTION_CASE(limit_font_raised, limit_font_raised())
+STANDALONE_RETENTION_CASE(limit_font_size, limit_font_size())
+STANDALONE_RETENTION_CASE(limit_font_replaced, limit_font_replaced())
+STANDALONE_RETENTION_CASE(limit_font_slots, limit_font_slots())
+STANDALONE_RETENTION_CASE(limit_font_starved, limit_font_starved())
+STANDALONE_RETENTION_CASE(retention_window_alive, retention_window_alive())
+STANDALONE_LIMIT_CASE(limit_font_retained, limit_font(room::retained))
+STANDALONE_LIMIT_CASE(limit_font, limit_font(room::image))
+STANDALONE_LIMIT_CASE(limit_font_heap, limit_font(room::heap))
+STANDALONE_LIMIT_CASE(limit_font_unasked, limit_font(room::unasked))
+STANDALONE_RETENTION_CASE(limit_extreme, limit_extreme())
+STANDALONE_RETENTION_CASE(limit_entries, limit_entries())
+STANDALONE_RETENTION_CASE(retention_stats, retention_stats())
+STANDALONE_RETENTION_CASE(retention_handover, retention_handover())
+STANDALONE_RETENTION_CASE(retention_window, retention_window())
+STANDALONE_RETENTION_CASE(retention_reader, retention_reader())
+
+STANDALONE_CASE(guard_unbounded, misuse("unbounded_wait"))
+STANDALONE_CASE(guard_rearm, misuse("event_rearmed"))
+STANDALONE_CASE(guard_withheld, misuse("close_withheld"))
+STANDALONE_CASE(guard_owed_fence, misuse("release_owed"))
+STANDALONE_CASE(guard_freed_window, misuse("freed_page"))
 STANDALONE_CASE(guard_reset, misuse("allocator_reset"))
 STANDALONE_CASE(guard_descriptor, misuse("srv_write"))
 STANDALONE_CASE(guard_publish, misuse("srv_publish"))

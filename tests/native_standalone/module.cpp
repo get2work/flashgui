@@ -44,8 +44,16 @@ static void close(bool legacy) {
 	}
 }
 
+#ifdef FGUI_HAS_RECOVERY
+static bool recover(bool legacy) {
+	return legacy ? fgui::try_recover() : fgui::try_recover(context);
+}
+#else
+static constexpr bool (*recover)(bool) = nullptr;
+#endif
+
 extern "C" __declspec(dllexport) const s_copy_calls* copy_calls() {
-	static const s_copy_calls calls{ open, frame, alive, handle, close, std::abort };
+	static const s_copy_calls calls{ open, frame, alive, handle, close, std::abort, recover };
 	end_crashes();
 	return &calls;
 }

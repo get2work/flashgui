@@ -3,7 +3,9 @@
 Private WARP workers for the mode where FlashGUI creates its own window, device and swapchain. They do two jobs:
 
 - show what the pinned library does wrong today (**red baseline**);
-- check a candidate for slice 1a of the [completion design](../../docs/dx12_completion_design.md) (**acceptance gate**), one step at a time.
+- check a candidate for slice 1a or 1b of the [completion design](../../docs/dx12_completion_design.md) (**acceptance gate**), one step at a time.
+
+`--step 1` and `2` are the steps of slice 1a. `--step 3`, `4` and `5` mean slice 1b after its budget, its recovery and its limits; each includes the cases before it.
 
 A pass here is not the whole acceptance: the design also asks for reviews, the healthy suites and the other modes.
 
@@ -23,6 +25,8 @@ python -B tests\native_standalone\run.py watchdog %OUT%\build-debug --out %OUT%\
 Repeat with `Release`. `--case NAME` runs one case. `build` compiles with at most four `cl` processes, fewer if `PINNED_WORKERS` says so. Locks and the launcher for Python jobs: see the project's testing guide.
 
 **A candidate:** a frozen `_scratch\<label>\source` with its own reviewed `inputs.tsv`, and the step it implements. Never the live tree.
+
+**A tree with budgets needs `--step 3` or higher.** From then on a wait without a limit is red in every case, and `module_pin` expects the pin at the handover instead of at the failure. The library before slice 1b is therefore red in about 30 older cases there.
 
 **Judge a step 2 tree with `--step 2` only.** Six cases expect different end states per step (`upload_signal_opened`, `upload_memory_opened` and the four `unwind_*`), so `--step 1` reports them red on a correct step 2 tree. The merged tree of 2026-12-22 contains step 2.
 
@@ -58,6 +62,9 @@ python -B tests\native_standalone\run.py run %OUT%\build-new --step 1 --out %OUT
 - **Fence values:** offering a value again whose Signal failed, and registering for a value that was never signaled, are findings ([5.1](../../docs/dx12_completion_design.md#51-proof)). Both hold in step 1 too, because collection already relies on them.
 - **Device check in a proof:** `proof_*` let the fence pass and make the device report removal right after that read or wake, for an upload, a frame slot and a flush. With `--step 2` the traces of `healthy` and `exit_*` must also show the device being asked after every fence that has passed, before anything else happens.
 - **Waiting in disguise:** after a failure, more than eight reads of one fence in one public call are a finding, and so is `Sleep` during teardown ([4.4](../../docs/dx12_completion_design.md#44-calls-by-state)). `Sleep` in a frame that draws nothing is allowed. Other ways to wait are refused when building.
+- **Budgets** (from step 3): the log has the limit of every wait. The first wait of a call must get the whole budget, a later one what the slow waits before it left, and a wait that ran out leaves nothing. The tests use budgets of 2 and 4 s with waits of 0.3 s, so a busy machine does not decide.
+- **Late wakes** (from step 3): registering, closing or releasing something while its wake is still owed is a finding ([5.3](../../docs/dx12_completion_design.md#53-event-delivery)).
+- **`try_recover`** may send one Signal and nothing else: no wait, registration, Execute, Present or resize. `get_context_status` makes no native call at all.
 - **Public results of a stopped context:** `is_device_lost()` only after a removal reason from the device, no credit in `texture_free_count()` for an unproven texture, no timestamps of the failed frame or a later one. Those of frames before it are allowed.
 - **A stopped context** ([4.4](../../docs/dx12_completion_design.md#44-calls-by-state)): after an earlier failure with the gate closed, release, recreate, `post_present`, a resized window, images and fonts may not issue, wait, release, call `ResizeBuffers` or rasterize a glyph. Recreate and `post_present` may not make any swapchain call; elsewhere reading its description, index or buffers is allowed. A loaded font still measures.
 - **Removal that only a call reports** ([4.1](../../docs/dx12_completion_design.md#41-three-separate-records), row 6): the context stops, `is_device_lost()` stays false, shutdown hands over without a drain. What is left of the object whose creation failed is free.
@@ -133,9 +140,58 @@ Where the design leaves a choice, every allowed result is accepted: object numbe
 
 `signal`, `register`, `memory`, `wait`, `early`, `sentinel` mean: Signal refused, registration refused with `E_FAIL` or `E_OUTOFMEMORY`, `WAIT_FAILED`, `WAIT_OBJECT_0` without completion, a fence reading `UINT64_MAX`.
 
-The 22 `guard_*` cases make the forbidden call themselves and prove that each guard fires first. They say nothing about the library.
+### Step 3: one budget for each call (30)
 
-Totals: 164 cases, 20 green, 119 red, 3 unreached, 22 guards. A step 1 candidate must reach **58 passed, 22 guarded** with `--step 1` and a step 2 candidate **142 passed, 22 guarded** with `--step 2`, each with exit 0, `not_run` 0 and its own `manifest` in `summary.json`. A run with `--case` can exit 0 too and accepts nothing. A red case stops at its **first** violation, so later rules in it are not reached today.
+*Today* is the library as slice 1a left it.
+
+| Cases | What happens | Today |
+| --- | --- | --- |
+| `sibling_present`, `sibling_signal`; `sibling_drain` | the device goes while a frame is open, or right after its Signal: no `Present`; both contexts release | red: presents; green |
+| `slot_timeout`, `flush_timeout_{unload,release,recreate,resize,shutdown}`, `upload_timeout`, `upload_framed_timeout`, `startup_timeout_*` (four), `sibling_timeout`, `thread_reset_timeout`, `module_timeout`, `legacy_restart` | each wait runs out: stopped, handed over, pinned; a startup unwinds without a Signal; eight stops use up the entries | red: wait without a limit |
+| `unload_twenty` | 20 unloads and a resize after a forgotten frame: one wait in the whole call | red |
+| `budget_shared`, `budget_spent`, `budget_held`, `startup_shared`, `budget_reused` | waits of one call share its budget; a wait that ran out spends it; one that a debugger held costs nothing; the drain of a failed setup gets the rest; another thread takes the entry before that setup ends | red |
+| `rearm_passed*` (five) | that wake never comes, but the new point passes meanwhile, for a frame and an upload: used without a registration, the event stays owed up to shutdown. A removed device is no such proof | red |
+| `rearm_{late,withheld,upload}`, `shutdown_{late,withheld}` | the fence passed at the last look, the wake is still owed: awaited before the event is used again, handed over if it does not come | red |
+
+### Step 4: recovery and status (50)
+
+They need `try_recover`, so the launcher compiles them only if `flashgui.h` declares it. Today: **unreached**.
+
+| Cases | What happens |
+| --- | --- |
+| `recover_{slot,polled}` | one Signal, any number of questions, back once it is proven, twice in a row |
+| `recover_flush*` (four), `recover_upload*` (two), `recover_ring` | after each kind of failure: textures and bytes are returned once, no Signal if a point exists, no fence value twice |
+| `recover_burned_*` (eight) | a Signal reported failure and arrives all the same, before or after the attempt: only a fresh value proves |
+| `recover_signals`, `recover_signals_once` | every attempt fails: exhausted, never signaled again |
+| `recover_{late_wake,unknown,refused,unlisted}` | a wake that is owed, one that is lost, an unknown event, an undocumented removal reason |
+| `recover_{poisoned,poisoned_again,upload_poison}` | a failed frame list or upload list stays out of use for good, and each stop has its own attempts |
+| `recover_{removed,healthy_removed}` | the device goes meanwhile |
+| `recover_closed_*` (four), `recover_window_reset`, `recover_thread` | closed or destroyed window, wrong thread, open frame |
+| `handover_pinned` | passes today: the module is pinned while the entry still is `active`, looked at inside the pinning call. With the message that follows every handover, the harness also checks in all cases that no wait scope is open any more |
+| `recover_{same_size,resized,resize_flush,no_targets,release_flush}` | targets are kept, or rebuilt once |
+| `recover_{fonts,unload_reload,statistics,calls,abandoned}`, `recover_reported_*` (seven), `module_recovered` | what was asked for meanwhile; timestamps; other calls; shutdown instead; removal that only a call reports; a DLL unloads again |
+
+### Step 5: limits (18)
+
+The test itself says how many bytes the retained entries hold, so most cases show without the new calls. Today: red, but `limit_overshoot` green and `limit_bytes*`, `limit_font_{raised,size,replaced,slots,starved}`, `retention_window_alive` and the last six unreached.
+
+| Cases | What happens |
+| --- | --- |
+| `limit_{image,exact,retained,retained_setup,setup}` | refused before anything is created, exactly at the limit or one byte over it; frames, unload, recovery and shutdown go on |
+| `limit_overshoot` | what stops over the limit is kept all the same |
+| `limit_resize*` (three) | larger is skipped before the flush, once for each size; smaller works; released targets are rebuilt from the buffers that exist |
+| `limit_{growth,statistics}` | the prefix is drawn; the sample is missing; both work again later |
+| `limit_setup_steps` | one byte less than each step of a setup needs: nothing over the limit is ever created. The harness counts the bytes of the native objects itself |
+| `limit_bytes*` (five) | the bytes a context shows equal those of its native objects through resizes in both directions, growth, timestamps and images, and after a refused enlargement that is rebuilt, with other sizes in between or minimized, or after `window.reset()` |
+| `limit_font_raised` | the limit is raised while a refusal is being remembered |
+| `limit_font_{size,replaced,slots,starved}` | a refused font is tried again once exactly its bytes are left, not for a little more room and not for every image that is replaced. A font that waits for a slot, or that real memory failed, is not lost beside it |
+| `retention_window_alive` | the renderer is gone and somebody still has the window: no later setup collects it |
+| `limit_font`, `limit_font_{retained,heap,unasked}` | rasterized once, and once more when its bytes are left, also if a huge image is refused in between |
+| `limit_{extreme,entries}`, `retention_{stats,handover,window,reader}` | values near `UINT64_MAX`; the ninth context; numbers equal to what was handed over, read by another thread during disposal |
+
+The 27 `guard_*` cases make the forbidden call themselves and prove that each guard fires first. They say nothing about the library.
+
+Totals of steps 1 and 2: 164 cases, 20 green, 119 red, 3 unreached, 22 guards. With `--step 3`, `4` and `5`: 172, 225 and 268 passed, 27 guarded (the last with five `window_reset_*` cases: the globals lose their window before the renderer). The last one ran in full on 2026-12-23, Debug and Release, WARP 10.0.26100.10248 (`_scratch/slice1b-work/step7d`, `aa17085a…`). A step 1 candidate must reach **58 passed, 22 guarded** with `--step 1` and a step 2 candidate **142 passed, 22 guarded** with `--step 2`, each with exit 0, `not_run` 0 and its own `manifest` in `summary.json`. A run with `--case` can exit 0 too and accepts nothing. A red case stops at its **first** violation, so later rules in it are not reached today.
 
 ## Stand-ins
 
@@ -205,7 +261,11 @@ The older `_scratch/standalone-final`, `-v2`, `-v3` and `-v4` stay as they were;
 - `Present` returns `DXGI_STATUS_OCCLUDED` on the private desktop, so nothing here covers visible output, vsync, a blocking `Present` or the compositor.
 - A mapped-heap rewrite is found at the next observed call, after the CPU write; the queue is still closed and the bytes are restored first.
 - In flight ends at the test's proof. That a library releases without its own proof shows only through the counters and the inventory.
-- Use after free is detected for the `c_window` object and for writes only.
+- Use after free is detected for the `c_window` object only: writes, and in `recover_window_reset`, `limit_bytes_window_reset` and `window_reset_*` reads too.
+- **Time is simulated** from step 3 on: a wait that runs out returns at once. `context_wait_timeout_dx12` and `context_recovery_dx12` in `tests/context_tests.cpp` use the real clock and a queue that really stands still.
+- That Windows does not count the time a debugger holds the process is not tested here, only that the library charges nothing for it.
+- `retention_reader` can only find a torn read if the threads happen to meet.
+- A wait scope that is still open at the handover inside a failed `initialize` is not a finding, that scope outlives what it unwinds.
 - `owner_reused` simulates the reused ID; Windows cannot be made to reuse one.
 - `module_exit_*` see calls through the seam and the COM hooks. Another call into the system from a destructor would go unnoticed.
 - The device check uses a simulated reason. For a flush it is provoked through an unload only; release, resize and shutdown show it only in the healthy trace.
@@ -213,6 +273,6 @@ The older `_scratch/standalone-final`, `-v2`, `-v3` and `-v4` stay as they were;
 - A shutdown that spins on a clock without reading a fence or calling `Sleep` would go unnoticed.
 - `E_OUTOFMEMORY` is not provoked for public release, public recreate and resize.
 - Reported removal is always `DXGI_ERROR_DEVICE_REMOVED`. A failed `Map` for an image cannot be judged: `UpdateSubresources` hides its result.
-- `latched_fonts` sees glyphs only through `IDWriteFactory2::CreateGlyphRunAnalysis` and needs Segoe UI. Whether a refused font is remembered as a failure cannot show before contexts recover (slice 1b).
+- `latched_fonts` sees glyphs only through `IDWriteFactory2::CreateGlyphRunAnalysis` and needs Segoe UI. Whether a refused font is remembered as a failure shows in `recover_fonts`.
 - No public call brings a counter near its limit, so `upload_exhausted` writes the issue counter itself, the only case that touches a private member. The same limit for a frame, a flush and the fence values is not judged.
-- Not covered: text atlases, byte accounting, `Reset` failures, more than one unknown event, two threads inside the library at once.
+- Not covered: text atlases, `Reset` failures, more than one unknown event, two threads inside the library at once.

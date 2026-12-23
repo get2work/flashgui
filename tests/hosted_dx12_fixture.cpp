@@ -467,8 +467,8 @@ namespace fgui::tests {
 		m_windows.clear();
 	}
 
-	c_dx12_ui::c_dx12_ui(c_dx12_host& host, UINT frames, DXGI_FORMAT format, UINT samples)
-		: m_host(host), m_config(host.config(frames, format, samples)) {}
+	c_dx12_ui::c_dx12_ui(c_dx12_host& host, UINT frames, DXGI_FORMAT format, UINT samples, const s_context_config& context)
+		: m_host(host), m_config(host.config(frames, format, samples)), m_context(context) {}
 
 	c_dx12_ui::~c_dx12_ui() {
 		// only the test's own exceptions get here, those of the library end inside of its calls and are judged

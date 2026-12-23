@@ -47,15 +47,17 @@ s_hosted_result c_dx12_hosted_backend::initialize(const s_hosted_dx12_config& co
 	// before anything can be recorded, so that the handover at shutdown cannot fail
 	c_custody_guard custody;
 	if (!custody.reserve(custody_kind::hosted))
-		return custody.full() ? s_hosted_result{ hosted_status::limit_reached } : s_hosted_result{ hosted_status::failed, E_FAIL };
+		return custody.limited() ? s_hosted_result{ hosted_status::limit_reached } : s_hosted_result{ hosted_status::failed, E_FAIL };
+	m_limit = m_config.m_memory_limit;
 
 	m_frames.emplace(acquire_owner(), config.m_frame_count);
 	m_root_signature = c_root_sig_builder(m_device).build_safe();
 	m_shaders.initialize();
 	create_pipeline(*pipeline, m_format, m_sample_count);
 
-	throw_on_failure(create_resource(D3D12_HEAP_TYPE_UPLOAD, CD3DX12_RESOURCE_DESC::Buffer(sizeof(quad_vertices) + sizeof(quad_indices)),
-		D3D12_RESOURCE_STATE_GENERIC_READ, m_quad), "create the quad buffer");
+	const auto quad_desc = CD3DX12_RESOURCE_DESC::Buffer(sizeof(quad_vertices) + sizeof(quad_indices));
+	require_room(resource_size(quad_desc));
+	throw_on_failure(create_resource(D3D12_HEAP_TYPE_UPLOAD, quad_desc, D3D12_RESOURCE_STATE_GENERIC_READ, m_quad), "create the quad buffer");
 	uint8_t* quad = nullptr;
 	const D3D12_RANGE no_reads{};
 	throw_on_failure(m_quad->Map(0, &no_reads, reinterpret_cast<void**>(&quad)), "map the quad buffer");
@@ -68,7 +70,9 @@ s_hosted_result c_dx12_hosted_backend::initialize(const s_hosted_dx12_config& co
 	heap.NumDescriptors = (1 + config.m_frame_count) * region_size;
 	heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 	m_descriptor_size = m_device->GetDescriptorHandleIncrementSize(heap.Type);
-	s_byte_charge descriptors(*this, UINT64(heap.NumDescriptors) * m_descriptor_size);
+	const UINT64 descriptor_bytes = UINT64(heap.NumDescriptors) * m_descriptor_size;
+	require_room(descriptor_bytes);
+	s_byte_charge descriptors(*this, descriptor_bytes);
 	throw_on_failure(m_device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&m_descriptors)), "create the texture descriptor heap");
 	descriptors.keep();
 
@@ -80,6 +84,7 @@ s_hosted_result c_dx12_hosted_backend::initialize(const s_hosted_dx12_config& co
 	m_slots.resize(config.m_frame_count);
 	for (auto& slot : m_slots) {
 		slot.m_copies.resize(c_hosted_uploads::capacity);
+		require_room(resource_size(CD3DX12_RESOURCE_DESC::Buffer(initial_instance_bytes)));
 		throw_on_failure(create_instances(slot.m_instances, initial_instance_bytes), "create an instance buffer");
 	}
 
@@ -134,6 +139,11 @@ ComPtr<ID3D12PipelineState>* c_dx12_hosted_backend::find_pipeline(DXGI_FORMAT fo
 void c_dx12_hosted_backend::create_pipeline(ComPtr<ID3D12PipelineState>& pipeline, DXGI_FORMAT format, UINT samples) {
 	if (!pipeline)
 		pipeline = create_quad_pipeline(m_device.Get(), m_root_signature.Get(), m_shaders, format, { samples, 0 });
+}
+
+void c_dx12_hosted_backend::require_room(UINT64 bytes) {
+	if (!admit(bytes))
+		throw s_dx12_refusal("A memory limit refused what the setup needs");
 }
 
 UINT64 c_dx12_hosted_backend::resource_size(const D3D12_RESOURCE_DESC& desc) const noexcept {
@@ -283,7 +293,8 @@ size_t c_dx12_hosted_backend::reserve_instances(size_t count, s_frame_stats* sta
 	if (wanted * stride <= heap.upload_size)
 		return wanted;
 
-	if (!failed(create_instances(heap, heap.grown_size(wanted * stride)), "grow the instance buffer")) {
+	const size_t size = heap.grown_size(wanted * stride);
+	if (admit(resource_size(CD3DX12_RESOURCE_DESC::Buffer(size))) && !failed(create_instances(heap, size), "grow the instance buffer")) {
 		if (stats)
 			++stats->m_buffer_growths;
 		return wanted;
@@ -311,10 +322,12 @@ void c_dx12_hosted_backend::prepare_copies(const s_draw_list& draws, s_copies& c
 		auto& copy = slot.m_copies[i];
 		if (texture.m_resource)
 			copy = std::move(texture.m_resource);
-		const auto& size = texture.m_layout.Footprint;
-		if (!copy && failed(create_resource(D3D12_HEAP_TYPE_DEFAULT, CD3DX12_RESOURCE_DESC::Tex2D(size.Format, size.Width, size.Height, 1, 1),
-			D3D12_RESOURCE_STATE_COPY_DEST, copy), "create a texture copy"))
-			continue; // the frame's draws with it are missing
+		if (!copy) {
+			const auto& size = texture.m_layout.Footprint;
+			const auto desc = CD3DX12_RESOURCE_DESC::Tex2D(size.Format, size.Width, size.Height, 1, 1);
+			if (!admit(resource_size(desc)) || failed(create_resource(D3D12_HEAP_TYPE_DEFAULT, desc, D3D12_RESOURCE_STATE_COPY_DEST, copy), "create a texture copy"))
+				continue; // the frame's draws with it are missing
+		}
 
 		describe((m_slot + 1) * region_size + i, copy.Get());
 		copies.m_textures[copies.m_count++] = static_cast<texture_handle>(i);
@@ -458,6 +471,14 @@ void c_dx12_hosted_backend::end_frame() {
 }
 
 texture_handle c_dx12_hosted_backend::create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) {
+	const UINT64 rejections = m_rejections;
+	const texture_handle texture = add_texture(width, height, rgba_pixels);
+	if (!texture && m_rejections == rejections)
+		await_free();
+	return texture;
+}
+
+texture_handle c_dx12_hosted_backend::add_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) {
 	if (!m_device || is_device_lost() || !rgba_pixels || width == 0 || height == 0 ||
 		width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION)
 		return 0;
@@ -476,10 +497,18 @@ texture_handle c_dx12_hosted_backend::create_texture(uint32_t width, uint32_t he
 	UINT64 bytes = 0;
 	m_device->GetCopyableFootprints(&desc, 0, 1, 0, &texture.m_layout, nullptr, nullptr, &bytes);
 
+	// both together, a refusal creates neither
+	const auto staging_desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
+	const UINT64 upload_bytes = resource_size(desc) + resource_size(staging_desc);
+	if (!admit(upload_bytes)) {
+		await_room(upload_bytes);
+		return 0;
+	}
+
 	uint8_t* staging = nullptr;
 	const D3D12_RANGE no_reads{};
 	if (failed(create_resource(D3D12_HEAP_TYPE_DEFAULT, desc, D3D12_RESOURCE_STATE_COPY_DEST, texture.m_resource), "create a texture") ||
-		failed(create_resource(D3D12_HEAP_TYPE_UPLOAD, CD3DX12_RESOURCE_DESC::Buffer(bytes), D3D12_RESOURCE_STATE_GENERIC_READ, texture.m_staging), "create a texture upload buffer") ||
+		failed(create_resource(D3D12_HEAP_TYPE_UPLOAD, staging_desc, D3D12_RESOURCE_STATE_GENERIC_READ, texture.m_staging), "create a texture upload buffer") ||
 		failed(texture.m_staging->Map(0, &no_reads, reinterpret_cast<void**>(&staging)), "map a texture upload buffer")) {
 		release_resource(texture.m_staging);
 		release_resource(texture.m_resource);
@@ -501,7 +530,7 @@ void c_dx12_hosted_backend::release_texture(uint32_t texture, uint32_t slot, con
 		release_resource(m_textures[texture].m_staging);
 	if (released.m_texture) {
 		release_resource(m_textures[texture].m_resource);
-		++m_freed_textures;
+		m_freed_textures += counts_free();
 	}
 }
 
@@ -618,6 +647,18 @@ s_hosted_info c_dx12_hosted_backend::info() const noexcept {
 	}
 	result.m_pending_uploads = m_uploads.pending_count();
 	result.m_retiring_textures = m_uploads.retired_count();
+	return result;
+}
+
+s_context_status c_dx12_hosted_backend::status() const noexcept {
+	s_context_status result = c_hosted_backend::status();
+	result.m_native_resources = resource_count();
+	result.m_bytes = m_bytes;
+	result.m_peak_bytes = m_peak_bytes;
+	result.m_descriptor_bytes = UINT64(1 + m_slots.size()) * region_size * m_descriptor_size; // as charged by initialize
+	result.m_memory_limit = m_config.m_memory_limit;
+	result.m_rejections = m_rejections;
+	result.m_last_rejection = m_last_rejection;
 	return result;
 }
 
