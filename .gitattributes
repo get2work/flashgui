@@ -3,6 +3,9 @@
 ###############################################################################
 * text=auto
 
+# their tests search them for \n
+tests/native_standalone/*.trace text eol=lf
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #
