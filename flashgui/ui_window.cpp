@@ -12,6 +12,10 @@ namespace {
 	constexpr float largest = 65536.f;    // side of a window, more is no placement
 	constexpr float corner_side = 16.f;
 	constexpr float shortest_thumb = 24.f;
+	constexpr float least_thumb = 8.f;    // a shorter one is only shown, nobody can press it or beside it
+	constexpr float bar_distance = 2.f;   // of the scrollbar to what lies beside it, at least
+	constexpr float bar_end = 4.f;        // and to the upper and lower edge
+	constexpr float spare_steps = 64.f;   // in a unit, see s_ui_entry::m_spare
 
 	s_rectf moved_to(const s_rectf& rect, float left, float top) {
 		return s_rectf::from_edges(left, top, left + static_cast<float>(rect.width()), top + static_cast<float>(rect.height()));
@@ -112,6 +116,12 @@ namespace {
 		return bounds;
 	}
 
+	// beside what is placed next. more than the padding of a window would leave the bar without its area
+	float room_beside(const s_ui_state& state) {
+		const auto& metrics = state.m_style.m_metrics;
+		return std::clamp(state.m_layout.m_edge - state.m_layout.m_right, 0.f, state.snap(metrics.m_panel_padding) + state.snap(metrics.m_border));
+	}
+
 	// one edge. what is smaller or further out than it may be stays until it is moved, and never jumps
 	float resized(float from, float to, float start, float least, float end) {
 		if (std::abs(to - from) < 1.f / 1024.f)
@@ -143,17 +153,35 @@ namespace {
 
 // scrolling -------------------------------------------------------------------------------------------------------
 
-bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& view, float padding) {
-	const auto& metrics = m_style.m_metrics;
+// nobody wants to scroll to a padding, or by a pixel that was lost in rounding. that pixel is not on top of the padding, or the
+// ring of the last control would be cut
+bool s_ui_state::overflows(const s_ui_entry& area, float height) const noexcept {
+	return area.m_values[1] - height > (std::max)(static_cast<float>(area.m_spare) / spare_steps, 1.1f / m_scale) + 1.f / spare_steps;
+}
+
+float s_ui_state::missing_lane(float room, double width) const noexcept {
+	const double missing = m_style.m_metrics.m_scrollbar + 2. * bar_distance - room;
+	return missing > 1. / 64. ? static_cast<float>((std::max)((std::min)(missing, width * 0.5), 0.)) : 0.f;
+}
+
+bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& view, float padding, float right) {
 	const float height = static_cast<float>(view.height());
 	s_ui_entry* entry = touch(id, ui_entry::scroll, key);
 	const bool owned = entry != nullptr;
 	float offset = 0.f, limit = 0.f, content = 0.f;
 	if (entry) {
 		content = entry->m_values[1];
-		limit = content - height > 1.f / 64.f ? content - height : 0.f; // what fills it exactly differs in its last bits
+		limit = overflows(*entry, height) ? content - height : 0.f;
 		offset = entry->m_values[0];
 		entry->m_values[2] = height;
+	}
+	if (const float missing = entry ? missing_lane(view.m_right - right, static_cast<double>(right) - view.m_left - padding) : 0.f; missing > 0.f) {
+		// a picture gets lower when it gets narrower. it gives way as long as it would need the bar without that, or both come and go
+		const float rest = right - view.m_left - padding - missing;
+		const bool stays = (entry->m_flags & entry_narrow) && rest > 0.f && overflows(*entry, height * rest / (rest + missing));
+		entry->m_flags = static_cast<uint8_t>(limit > 0.f || stays ? entry->m_flags | entry_narrow : entry->m_flags & ~entry_narrow);
+		if (entry->m_flags & entry_narrow)
+			right -= missing;
 	}
 
 	s_ui_record area;
@@ -165,32 +193,39 @@ bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& v
 	if (owned)
 		add_record(area);
 
-	// its width is always reserved: content that got narrower with the bar could make it come and go
-	const auto lane = s_rectf::from_edges(view.m_right - metrics.m_scrollbar, view.m_top, view.m_right, (std::max)(view.m_bottom - m_layout.m_cells.m_corner, view.m_top));
+	// all of the free space beside the content takes the mouse, the bar is only the middle of it
+	const auto lane = s_rectf::from_edges(right, view.m_top + bar_end, view.m_right, view.m_bottom - (std::max)(m_layout.m_cells.m_corner, bar_end));
 	const float lane_height = static_cast<float>(lane.height());
-	const uint64_t thumb_id = piece_id(id, ui_piece::thumb);
-	if (limit > 0.f && touch(thumb_id, ui_entry::item, key)) {
-		const float length = (std::min)((std::max)(lane_height * height / content, shortest_thumb), lane_height);
+	const uint64_t lane_id = piece_id(id, ui_piece::lane), thumb_id = piece_id(id, ui_piece::thumb);
+	m_layout.m_thumb = {};
+	if (limit > 0.f && lane_height > 0.f && touch(lane_id, ui_entry::item, key) && touch(thumb_id, ui_entry::item, key)) {
+		// it can always move, and be pressed beside
+		const float least = (std::min)(shortest_thumb, lane_height * 0.5f), length = std::clamp(lane_height * height / content, least, lane_height - least);
 		const float travel = lane_height - length;
-		s_pointf origin(lane.m_left, view.m_top + travel * (std::min)(offset / limit, 1.f));
+		const auto top = [&] { return lane.m_top + travel * (std::min)(offset / limit, 1.f); };
+		s_pointf origin(lane.m_left, top());
 		if (travel > 0.f && dragged(thumb_id, origin, origin))
-			offset = std::clamp((origin.m_y - view.m_top) / travel, 0.f, 1.f) * limit;
+			offset = std::clamp((origin.m_y - lane.m_top) / travel, 0.f, 1.f) * limit;
 
-		const float top = view.m_top + travel * (std::min)(offset / limit, 1.f);
-		const auto thumb = s_rectf::from_edges(lane.m_left, top, lane.m_right, top + length);
-		s_ui_record record;
-		record.m_id = thumb_id;
-		record.m_bounds = record.m_hit = thumb;
-		record.m_flags = record_press | record_enabled | record_chrome;
+		// a press above or below the thumb goes on like page up and page down
+		const float page = (std::max)(height - m_style.m_metrics.m_row, m_style.m_metrics.m_row);
+		if (m_has_owned)
+			for (const auto& event : m_events)
+				if (event.m_owner == lane_id && event.m_input.m_type == input_event_type::mouse_down && !event.m_input.m_button) {
+					const float beside = event.m_position.m_y - top();
+					offset = std::clamp(offset + (beside < 0.f ? -page : beside >= length ? page : 0.f), 0.f, limit);
+				}
+
+		m_layout.m_thumb = s_rectf::from_edges(lane.m_left, top(), lane.m_right, top() + length);
 		m_layout.m_parent = id;
-		add_record(record);
-
-		s_ui_paint bar;
-		bar.m_part = ui_part::scroll_thumb;
-		bar.m_bounds = thumb;
-		bar.m_hover = m_hover == thumb_id ? 1.f : 0.f;
-		bar.m_press = m_press == thumb_id ? 1.f : 0.f;
-		paint(bar);
+		s_ui_record record;
+		record.m_flags = record_press | record_enabled | record_chrome;
+		if (least >= least_thumb)
+			for (const auto& [piece, bounds] : { std::pair(lane_id, lane), std::pair(thumb_id, m_layout.m_thumb) }) {
+				record.m_id = piece;
+				record.m_bounds = record.m_hit = bounds;
+				add_record(record);
+			}
 		entry = find(id);
 	}
 
@@ -209,7 +244,9 @@ bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& v
 		(std::min)(view.m_right, m_layout.m_clip.m_right), (std::min)(view.m_bottom, m_layout.m_clip.m_bottom));
 	m_layout.m_parent = owned ? id : m_layout.m_parent;
 	m_layout.m_left = view.m_left + padding;
-	m_layout.m_right = (std::max)(view.m_right - (std::max)(padding, metrics.m_scrollbar), m_layout.m_left);
+	m_layout.m_right = (std::max)(right, m_layout.m_left);
+	m_layout.m_edge = m_layout.m_thumb.empty() ? view.m_right : m_layout.m_right;
+	m_layout.m_space_top = m_layout.m_space_end = -FLT_MAX;
 	m_layout.m_start = m_layout.m_cursor = view.m_top + padding - snap(offset);
 	m_layout.m_gap = 0.f;
 	m_layout.m_limit = m_layout.m_start + height - 2.f * padding;
@@ -220,29 +257,53 @@ bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& v
 }
 
 void s_ui_state::end_scroll(uint64_t id, const s_ui_layout& inner) noexcept {
+	if (id && !inner.m_thumb.empty()) { // without an area of its own it is that of the one around it
+		// only now: the entries of a list and the band of a lit row reach below it
+		const uint64_t thumb_id = piece_id(id, ui_piece::thumb);
+		s_ui_paint bar;
+		bar.m_part = ui_part::scroll_thumb;
+		bar.m_bounds = inner.m_thumb;
+		bar.m_hover = m_hover == thumb_id || m_hover == piece_id(id, ui_piece::lane) ? 1.f : 0.f;
+		bar.m_press = m_press == thumb_id ? 1.f : 0.f;
+		try {
+			paint(bar);
+		} catch (...) {
+			m_thrown = std::current_exception();
+		}
+	}
 	if (inner.m_cells.m_area) {
 		// what was named last can be scrolled out, a tooltip for it would show over something else
 		m_layout.m_named = 0;
 		m_layout.m_named_bounds = {};
 		if (inner.m_asked >= 0.f)
-			ask_width(inner.m_asked + ui_cell_reach + m_style.m_metrics.m_scrollbar);
+			ask_width(inner.m_asked + missing_lane(room_beside(*this)));
 	}
 
 	s_ui_entry* const entry = find(id);
 	if (!entry)
 		return;
 
+	const auto& metrics = m_style.m_metrics;
 	const float content = inner.m_cursor - inner.m_start + 2.f * inner.m_padding;
+	// all but the room for a ring, and a space() at the end. one that is higher than any gap is there to be scrolled to
+	const float space = inner.m_cursor == inner.m_space_end ? inner.m_cursor - inner.m_space_top : 0.f;
+	const float free = (std::max)(inner.m_padding - metrics.m_focus, 0.f) + (space <= (std::max)(metrics.m_group_gap, metrics.m_panel_padding) + 0.01f ? space : 0.f);
+	const auto spare = static_cast<uint16_t>(std::lround((std::min)(free, 1000.f) * spare_steps));
 	// positions carry the scroll offset, so equal heights differ in their last bits
-	const bool same = (entry->m_flags & entry_measured) && std::abs(entry->m_values[1] - content) < 1.f / 64.f && entry->m_values[3] == inner.m_asked;
-	if (same) {
-		entry->m_values[0] = (std::min)(entry->m_values[0], (std::max)(content - entry->m_values[2], 0.f));
-		return;
+	const bool same = (entry->m_flags & entry_measured) && std::abs(entry->m_values[1] - content) < 1.f / 64.f && std::abs(entry->m_spare - spare) <= 1 && entry->m_values[3] == inner.m_asked;
+	if (!same) {
+		entry->m_values[1] = content;
+		entry->m_values[3] = inner.m_asked;
+		entry->m_spare = spare;
+		entry->m_flags |= entry_measured;
+		redraw_after(0.f);
 	}
-	entry->m_values[1] = content;
-	entry->m_values[3] = inner.m_asked;
-	entry->m_flags |= entry_measured;
-	redraw_after(0.f);
+	// wheel and keys go by the difference of the two heights
+	const float limit = overflows(*entry, entry->m_values[2]) ? entry->m_values[1] - entry->m_values[2] : 0.f;
+	if (limit == 0.f)
+		entry->m_values[2] = (std::max)(entry->m_values[1], entry->m_values[2]);
+	if (same)
+		entry->m_values[0] = (std::min)(entry->m_values[0], limit);
 }
 
 // window ----------------------------------------------------------------------------------------------------------
@@ -361,12 +422,16 @@ c_ui_scope c_ui_context::window(c_ui_key key, std::string_view title, const s_ui
 	}
 
 	state.m_scope_id = id;
-	// inside of the rim, on whole pixels like the window: everything in it moves by the same steps
-	const float rim = metrics.m_border;
+	// inside of the rim, on whole pixels like the window: everything in it moves by the same steps, and it is as far from the left
+	// as from the right
+	const float rim = state.snap(metrics.m_border), padding = state.snap(metrics.m_panel_padding);
 	auto body = s_rectf::from_edges(state.snap(bounds.m_left + rim), state.snap(title_bar.m_bottom + (desc.m_title_bar ? 0.f : rim)),
 		state.snap(bounds.m_right - rim), state.snap(bounds.m_bottom - rim));
 	body.m_bottom = (std::max)(body.m_bottom, body.m_top);
-	if (!state.begin_scroll(scope->m_id, key, body, metrics.m_panel_padding))
+	const float right = body.m_right - padding;
+	if (desc.m_fill_target)
+		body.m_right = bounds.m_right; // it has no rim, and a pointer at the edge of the screen has to be on the bar
+	if (!state.begin_scroll(scope->m_id, key, body, padding, right))
 		scope->m_id = 0;
 	scope->m_has_clip = true;
 	return opened;
@@ -387,8 +452,9 @@ c_ui_scope c_ui_context::scroll_area(c_ui_key key, float height) {
 	// space around it, and only where there is none above the content moves
 	const float padding = 2.f * state.m_style.m_metrics.m_focus, above = (std::min)(padding, room_above(layout));
 	const bool asks = state.asks_width();
+	const float room = room_beside(state);
 	const auto place = state.place_below(height);
-	const auto view = s_rectf::from_edges(place.m_left - ui_cell_reach, place.m_top - above, place.m_right, place.m_bottom);
+	const auto view = s_rectf::from_edges(place.m_left - ui_cell_reach, place.m_top - above, place.m_right + room, place.m_bottom);
 
 	// the scope remembers the place after the area
 	s_ui_open_scope* const scope = state.open(ui_scope::scroll);
@@ -396,10 +462,10 @@ c_ui_scope c_ui_context::scroll_area(c_ui_key key, float height) {
 		return state.refuse(ui_problem::entries_full, key);
 	auto opened = state.hand_out();
 	state.m_scope_id = id;
-	scope->m_id = state.begin_scroll(id, key, view, padding) ? id : 0;
+	scope->m_id = state.begin_scroll(id, key, view, padding, place.m_right) ? id : 0;
 	scope->m_has_clip = true;
 	layout.m_left = place.m_left;
-	layout.m_right = (std::max)(place.m_right - state.m_style.m_metrics.m_scrollbar - ui_cell_reach, layout.m_left);
+	layout.m_right = (std::max)(layout.m_right, layout.m_left);
 	layout.m_asked = asks ? 0.f : -1.f;
 	layout.m_cells.m_area = true;
 	layout.m_named = 0; // the control before it is not in here
@@ -466,7 +532,7 @@ c_ui_scope c_ui_context::group(c_ui_key key, std::string_view title, const s_ui_
 		auto text = header;
 		text.m_left += title_inset;
 		text.m_right -= title_end;
-		state.draw_text(id, text, title, { metrics.m_text, 600 }, item.m_enabled ? ui_color::text_primary : ui_color::text_disabled, ui_align::start);
+		state.draw_text(id, text, title, { metrics.m_text, 600 }, item.m_enabled ? ui_color::text_header : ui_color::text_disabled, ui_align::start);
 		if (item.m_visible)
 			state.paint_focus(item, header);
 	}
@@ -482,10 +548,12 @@ c_ui_scope c_ui_context::group(c_ui_key key, std::string_view title, const s_ui_
 	auto opened = state.hand_out();
 	scope->m_id = owned ? id : 0;
 	state.m_scope_id = id;
-	layout.m_left += metrics.m_panel_padding;
-	layout.m_right = (std::max)(layout.m_right - metrics.m_panel_padding, layout.m_left);
-	layout.m_start = layout.m_cursor = header.m_bottom + metrics.m_panel_padding;
-	layout.m_limit -= metrics.m_panel_padding;
+	const float padding = state.snap(metrics.m_panel_padding);
+	layout.m_left += padding;
+	layout.m_edge = layout.m_right;
+	layout.m_right = (std::max)(layout.m_right - padding, layout.m_left);
+	layout.m_start = layout.m_cursor = header.m_bottom + padding;
+	layout.m_limit -= padding;
 	layout.m_gap = 0.f;
 	layout.m_cells = {};
 	if (state.asks_width())
@@ -500,7 +568,7 @@ c_ui_scope c_ui_context::group(c_ui_key key, std::string_view title, const s_ui_
 }
 
 void s_ui_state::end_group(const s_ui_open_scope& scope, const s_ui_layout& inner, bool complete) noexcept {
-	const float padding = m_style.m_metrics.m_panel_padding;
+	const float padding = snap(m_style.m_metrics.m_panel_padding);
 	const float height = inner.m_cursor - inner.m_start + 2.f * padding;
 	m_layout.m_cursor = inner.m_start - padding + height;
 	m_layout.m_gap = m_style.m_metrics.m_group_gap;

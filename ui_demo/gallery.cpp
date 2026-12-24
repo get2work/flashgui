@@ -4,6 +4,7 @@
 #include <flashgui/renderer.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <iterator>
 
@@ -30,14 +31,13 @@ namespace {
 	constexpr int layout_page = 7;
 	static_assert(pages[layout_page].m_draw == draw_layout);
 
-	constexpr float navigation_width = 164.f;
-	constexpr float status_height = 32.f;
+	constexpr float navigation_width = 148.f;
 
 	// navigation and status line lie on planes of their own
 	void draw_planes(c_ui_context& ui, s_pointf target, float side, float status_top) {
-		const float rim = ui.metrics().m_border;
-		const auto left = s_rectf::from_edges(rim, rim, side, status_top);
-		const auto below = s_rectf::from_edges(rim, status_top, target.m_x - rim, target.m_y - rim);
+		const float thin = ui.metrics().m_border;
+		const auto left = s_rectf::from_edges(0.f, 0.f, side, status_top);
+		const auto below = s_rectf::from_edges(0.f, status_top, target.m_x, target.m_y);
 		for (const auto& bounds : { left, below }) {
 			s_fill_desc plane;
 			plane.m_bounds = bounds;
@@ -48,9 +48,9 @@ namespace {
 
 		s_ui_paint line;
 		line.m_part = ui_part::separator;
-		line.m_bounds = s_rectf::from_edges(left.m_right, left.m_top, left.m_right + rim, left.m_bottom);
+		line.m_bounds = s_rectf::from_edges(left.m_right, left.m_top, left.m_right + thin, left.m_bottom);
 		ui.paint(line);
-		line.m_bounds = s_rectf::from_edges(below.m_left, below.m_top, below.m_right, below.m_top + rim);
+		line.m_bounds = s_rectf::from_edges(below.m_left, below.m_top, below.m_right, below.m_top + thin);
 		ui.paint(line);
 	}
 
@@ -62,7 +62,6 @@ namespace {
 	}
 
 	void draw_navigation(c_ui_context& ui, s_gallery& gallery, float height) {
-		auto bar = ui.override_metric(&s_ui_metrics::m_scrollbar, 8.f);
 		auto area = ui.scroll_area("navigation", height); // scrolls in a low window
 		if (!area)
 			return;
@@ -120,15 +119,19 @@ namespace {
 		if (!window)
 			return;
 
+		// what the window leaves free at each side. whole pixels, so that it is the same beside the line between the two cells
+		const float scale = ui.renderer().dpi_scale(), border = ui.metrics().m_border, gap = ui.metrics().m_control_gap;
+		const float inset = std::round(border * scale) / scale + ui.metrics().m_panel_padding, line = (std::max)(std::floor(border * scale), 1.f) / scale;
 		const auto target = ui.renderer().target_size();
-		const float inset = ui.metrics().m_border + ui.metrics().m_panel_padding;
 		const float status_top = target.m_y - status_height;
-		draw_planes(ui, target, inset + navigation_width, status_top);
+		draw_planes(ui, target, inset + navigation_width + inset, status_top);
 		{
 			using track = s_ui_track;
-			auto row = ui.row("body", { track::fixed(navigation_width), track::fixed(0.f), track::flex() });
+			auto wide = ui.override_metric(&s_ui_metrics::m_control_gap, inset);
+			auto row = ui.row("body", { track::fixed(navigation_width), track::fixed(line), track::flex() });
+			auto usual = ui.override_metric(&s_ui_metrics::m_control_gap, gap); // inside of the cells
 			draw_navigation(ui, gallery, status_top - inset);
-			ui.space(0.f); // an empty cell, so that the gap is twice as wide
+			ui.space(0.f); // the line has its own
 			draw_page(ui, gallery, status_top - inset);
 		}
 		draw_status(ui, gallery, s_rectf::from_edges(inset, status_top, target.m_x - inset, target.m_y));
@@ -136,6 +139,8 @@ namespace {
 }
 
 void draw_gallery(c_ui_context& ui, s_gallery& gallery) {
+	if (ui.metrics().m_notice_bottom != status_height) // still the style of the library, in the first frame
+		ui.set_style(make_style(gallery.m_settings));
 	draw_window(ui, gallery);
 	if (gallery.m_page == layout_page)
 		draw_narrow_window(ui, gallery);

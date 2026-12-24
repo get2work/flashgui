@@ -222,11 +222,11 @@ c_ui_scope fgui::begin_popup(s_ui_state& state, uint64_t id, const c_ui_key& key
 	const float height = (frame.m_shown > 0.f ? (std::min)(content, frame.m_shown) : content) + 2.f * rim;
 	auto bounds = place_popup(state, *popup, width, height, known);
 
-	// room for a bar only where there is one. it can not come and go: narrower content is never shorter, and the height does not follow
-	popup->m_scrolls = known && content > static_cast<float>(bounds.height()) - 2.f * rim + ui_fit_slack;
-	const float lane = popup->m_scrolls ? (std::max)(metrics.m_scrollbar - padding, 0.f) : 0.f;
-	if (free_width && lane > 0.f)
-		bounds = place_popup(state, *popup, width + lane, height, known);
+	// the bar lies in the padding. one that is too wide for that gets room of its own, only where there is one
+	const float beside = measures ? padding : frame.m_beside > 0.f ? frame.m_beside : (std::max)(metrics.m_panel_padding - rim, 0.f);
+	popup->m_taken = known && state.overflows(*body, static_cast<float>(bounds.height()) - 2.f * rim) ? state.missing_lane(beside) : 0.f;
+	if (free_width && popup->m_taken > 0.f)
+		bounds = place_popup(state, *popup, width + popup->m_taken, height, known);
 
 	const auto order = static_cast<uint16_t>(first_popup_order + (popup - state.m_popups.m_open));
 	s_ui_open_scope* scope = state.open(ui_scope::scroll);
@@ -275,9 +275,8 @@ c_ui_scope fgui::begin_popup(s_ui_state& state, uint64_t id, const c_ui_key& key
 	view = s_rectf::from_edges(state.snap(bounds.m_left + rim), state.snap(bounds.m_top + rim), state.snap(bounds.m_right - rim), state.snap(bounds.m_bottom - rim));
 	view.m_right = (std::max)(view.m_right, view.m_left);
 	view.m_bottom = (std::max)(view.m_bottom, view.m_top);
-	scope->m_id = state.begin_scroll(body_id, key, view, padding) ? body_id : 0;
+	scope->m_id = state.begin_scroll(body_id, key, view, padding, view.m_right - beside) ? body_id : 0;
 	scope->m_has_clip = true;
-	layout.m_right = (std::max)(view.m_right - padding - lane, layout.m_left);
 	if (free_width)
 		layout.m_asked = 0.f;
 	return opened;
@@ -346,7 +345,7 @@ s_ui_result c_ui_context::menu_item(c_ui_key key, std::string_view label, const 
 		state.ask_width(state.measure(label, font).m_x + (desc.m_shortcut.empty() ? 0.f : 3.f * metrics.m_control_gap + state.measure(desc.m_shortcut, font).m_x));
 	if (fills) {
 		bounds.m_left = popup->m_view.m_left + edge;
-		bounds.m_right = popup->m_view.m_right - (popup->m_scrolls ? metrics.m_scrollbar : edge);
+		bounds.m_right = popup->m_view.m_right - popup->m_taken - edge;
 	}
 
 	const auto item = state.add_item(key, ui_role::menu_item, bounds, bounds);

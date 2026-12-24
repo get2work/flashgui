@@ -55,6 +55,9 @@
     <ClInclude Include="ansi_input.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="mouse_capture.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="backend.h">
       <Filter>src</Filter>
     </ClInclude>

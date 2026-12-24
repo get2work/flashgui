@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "include/flashgui/win32_input.h"
 #include "ansi_input.h"
+#include "mouse_capture.h"
 
 using namespace fgui;
 
@@ -68,22 +69,54 @@ static void remove_subclass(HWND hwnd, bool destroying) {
 	}
 }
 
+namespace fgui {
+	// all under subclass_lock
+	struct s_win32_input_access {
+		static detail::capture_change next_capture(c_win32_input& owner, HWND hwnd, UINT msg, WPARAM wparam) {
+			const bool enabled = owner.m_capture_mouse;
+			if (!enabled && !owner.m_has_mouse)
+				return detail::capture_change::none;
+			return detail::capture_for_host(owner.m_has_mouse, enabled, hwnd, GetCapture(), msg, wparam);
+		}
+
+		static bool let_go(c_win32_input& owner) { return std::exchange(owner.m_has_mouse, false); }
+	};
+}
+
+// without the lock, the window gets a message from it. the capture belongs to the window's thread, another one can only ask for it:
+// DefWindowProc lets go of the mouse then. posted, so nobody waits for a thread that may be waiting for this one
+static void release_mouse(HWND hwnd) {
+	if (GetCapture() == hwnd)
+		ReleaseCapture();
+	else if (GetWindowThreadProcessId(hwnd, nullptr) != GetCurrentThreadId())
+		PostMessageW(hwnd, WM_CANCELMODE, 0, 0);
+}
+
 static LRESULT CALLBACK subclass_procedure(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 	s_subclass_call call;
 
 	WNDPROC original = nullptr;
 	LRESULT swallow = 0;
+	auto capture = detail::capture_change::none;
 
 	{
 		s_subclass_guard guard;
 		original = reinterpret_cast<WNDPROC>(GetPropA(hwnd, original_proc_prop));
 
-		if (c_win32_input* owner = static_cast<c_win32_input*>(GetPropA(hwnd, input_prop)))
+		if (c_win32_input* owner = static_cast<c_win32_input*>(GetPropA(hwnd, input_prop))) {
 			swallow = owner->window_proc(hwnd, msg, wparam, lparam);
+			capture = s_win32_input_access::next_capture(*owner, hwnd, msg, wparam);
+		}
 
 		if (msg == WM_NCDESTROY)
 			remove_subclass(hwnd, true);
 	}
+
+	// before the host: it can open a dialog from its up, or take the mouse itself from its down
+	if (capture == detail::capture_change::take)
+		SetCapture(hwnd);
+	else if (capture == detail::capture_change::release)
+		release_mouse(hwnd);
 
 	// forwarded outside the lock, the host may send messages to itself from in there
 	if (swallow)
@@ -241,26 +274,39 @@ bool fgui::win32_input_message(c_input& target, HWND hwnd, UINT msg, WPARAM wpar
 c_win32_input::c_win32_input(HWND hwnd, c_input& target) : m_hwnd(hwnd), m_input(target) {}
 
 c_win32_input::~c_win32_input() {
-	s_subclass_guard guard;
-	if (m_hwnd && IsWindow(m_hwnd) && GetPropA(m_hwnd, input_prop) == this)
-		remove_subclass(m_hwnd, false);
+	bool has_mouse = false;
+	{
+		s_subclass_guard guard;
+		if (m_hwnd && IsWindow(m_hwnd) && GetPropA(m_hwnd, input_prop) == this) {
+			remove_subclass(m_hwnd, false);
+			has_mouse = s_win32_input_access::let_go(*this);
+		}
+	}
+	if (has_mouse)
+		release_mouse(m_hwnd);
 }
 
 bool c_win32_input::capture_input(bool enable) {
 	if (!enable) {
 		bool chained = false;
 		bool removed = false;
+		bool has_mouse = false;
 
 		if (m_hwnd && IsWindow(m_hwnd)) {
 			s_subclass_guard guard;
 
 			removed = GetPropA(m_hwnd, input_prop) == this;
-			if (removed)
+			if (removed) {
 				remove_subclass(m_hwnd, false);
+				has_mouse = s_win32_input_access::let_go(*this);
+			}
 
 			// something subclassed the window after us, its procedure still forwards through ours
 			chained = GetPropA(m_hwnd, original_proc_prop) != nullptr;
 		}
+
+		if (has_mouse)
+			release_mouse(m_hwnd);
 
 		// the releases go past us from here
 		const bool drained = wait_for_subclass_calls();

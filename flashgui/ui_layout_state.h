@@ -27,6 +27,7 @@ namespace fgui {
 		float m_left[ui_cell_limit]{}, m_right[ui_cell_limit]{};
 		float m_natural[ui_cell_limit]{}; // what the children asked for in this frame, at least the minimum
 		float m_beside = 0.f;
+		float m_edge = 0.f;     // s_ui_layout::m_edge of the last cell
 		float m_top = 0.f, m_bottom = 0.f; // of the current line
 		float m_above = 0.f;    // free space above it
 		float m_lead = 0.f;     // what a group in the first cell adds to that, as it does outside of a row

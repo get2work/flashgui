@@ -9,6 +9,8 @@
 #include "ui_paint.h"
 #include "ui_popup_state.h"
 
+#include <cfloat>
+#include <exception>
 #include <vector>
 
 // what the ui's source files share. nothing outside of ui*.cpp includes it, apart from tests
@@ -29,7 +31,6 @@ namespace fgui {
 	constexpr uint32_t ui_scope_limit = 64;
 	constexpr uint32_t ui_track_limit = 16;
 	constexpr uint32_t ui_problem_limit = 8;
-	constexpr uint32_t ui_delay_limit = 4;
 	constexpr size_t ui_tip_limit = 512;     // bytes of a tooltip
 	constexpr size_t ui_reason_limit = 1024; // of all open disabled scopes together
 	constexpr size_t ui_family_limit = 64;
@@ -43,7 +44,8 @@ namespace fgui {
 	enum ui_entry_flag : uint8_t {
 		entry_open = 1,
 		entry_by_user = 2, // entry_open is the user's choice, not the caller's
-		entry_measured = 4
+		entry_measured = 4,
+		entry_narrow = 8 // the content of a scroll area made room for the bar
 	};
 
 	struct s_ui_entry {
@@ -51,7 +53,7 @@ namespace fgui {
 		uint32_t m_frame = 0; // last call
 		ui_entry m_kind = ui_entry::item;
 		uint8_t m_flags = 0;
-		uint16_t m_unused = 0;
+		uint16_t m_spare = 0; // scroll: 1/64 units at the end of the content where nothing is, see overflows
 		float m_values[4]{}; // group: body height. row: widths of content tracks. scroll: offset, content height, view height, asked width
 	};
 	static_assert(sizeof(s_ui_entry) == 32);
@@ -106,6 +108,7 @@ namespace fgui {
 		s_pointf m_position{}; // logical
 		ui_ending m_ending = ui_ending::none;
 		bool m_inside = false; // mouse_up: over its owner
+		bool m_alone = false;  // key_up: of a modifier, and nothing else was pressed since its press
 	};
 
 	// one change of a value, from the press or the first key to its end. see s_ui_state::take
@@ -162,9 +165,12 @@ namespace fgui {
 		float m_gap = 0.f;       // before the next row
 		float m_limit = 0.f;     // where the visible part would end without scrolling
 		float m_padding = 0.f;   // of the scroll area, below its content
+		float m_edge = 0.f;      // up to here nothing lies beside m_right, that is where the bar of an area goes
+		float m_space_top = 0.f, m_space_end = 0.f; // of the last space()
 		float m_asked = -1.f;    // widest natural width of what was placed, see ask_width. negative: nobody wants to know
 		s_ui_layout_cells m_cells{};
 		s_rectf m_clip{};
+		s_rectf m_thumb{};       // of the scroll area, painted at its end. as wide as the lane that it moves in. empty: none
 		uint64_t m_parent = 0;   // for records, like the next two
 		uint64_t m_surface = 0;
 		uint16_t m_order = 0;    // 0: outside of every window
@@ -262,6 +268,7 @@ namespace fgui {
 		void interrupt() noexcept; // everything that is held ends without activating or committing
 		void end_exclusive(s_ui_event& event, ui_ending ending) noexcept;
 		void forget_keys() noexcept;
+		void watch_modifiers(s_ui_event& event) noexcept; // ui_keybind.cpp
 		bool scroll_by_key(uint64_t area, uint8_t key) noexcept; // page up and down, home, end. false: it has nothing to scroll
 		void order_windows() noexcept; // fixes the layers of this frame
 		s_ui_window* active_window() noexcept; // of those on the screen, for Tab. null: none
@@ -291,6 +298,10 @@ namespace fgui {
 
 		s_rectf place(float height);       // the next row or cell. every control calls it once, and first
 		s_rectf place_below(float height); // one more line in the same cell, for what does not fit beside a label
+		// the same for the control of the label that place gave a row. of that only line is left, and the control is closer to its
+		// label than to what is above and below them
+		s_rectf place_under(s_rectf& label, float line, float height);
+		float label_line() const noexcept; // for a text alone
 		float row_height() const noexcept; // fits a control with its focus ring
 		s_rectf centred(const s_rectf& row, float height) const noexcept;
 		float snap(float units) const noexcept; // to target pixels, for what moves as a whole
@@ -312,9 +323,12 @@ namespace fgui {
 
 		// ui_window.cpp -------------------------------------------------------------------------------------------
 
-		// changes the layout to what is inside. the right padding has at least the width of the scrollbar. false: a duplicate or no
-		// room, it does not scroll and end_scroll gets id 0
-		bool begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& view, float padding);
+		// changes the layout to what is inside. right is the end of the content, the bar lies between it and the edge of the view.
+		// false: a duplicate or no room, it does not scroll and end_scroll gets id 0
+		bool begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& view, float padding, float right);
+		bool overflows(const s_ui_entry& area, float height) const noexcept; // is there more than free space to scroll to
+		// what the bar needs beyond that, never more than about half of the content. it gives way by that much while there is a bar
+		float missing_lane(float room, double width = DBL_MAX) const noexcept;
 		void end_scroll(uint64_t id, const s_ui_layout& inner) noexcept;
 		void end_group(const s_ui_open_scope& scope, const s_ui_layout& inner, bool complete) noexcept;
 
@@ -352,8 +366,7 @@ namespace fgui {
 		std::vector<s_ui_event> m_events;
 		size_t m_first_event = 0;  // the ones before are not from this frame's input
 		bool m_has_owned = false;  // some event has a control as its owner, ended or opened something, or was a cancel
-		s_ui_event m_delayed[ui_delay_limit]{}; // activations that wait for the next frame, see c_router::delay
-		uint32_t m_delayed_count = 0;
+		std::vector<s_ui_event> m_delayed; // for the next frame, see c_router::pass and postpone. bounded by begin_frame
 
 		// events
 		const void* m_input_seen = nullptr; // only compared
@@ -398,7 +411,8 @@ namespace fgui {
 		size_t m_reason = 0, m_reason_size = 0; // the one that counts
 		s_ui_tip m_tip{};
 		s_ui_layout m_layout{};
-		bool m_layer_failed = false;
+		std::exception_ptr m_thrown{}; // at the end of a scope, which is a destructor
+		void throw_late(); // the next call and end_frame do
 
 		s_ui_track_slot m_tracks[ui_track_limit]{};
 
@@ -425,7 +439,8 @@ namespace fgui {
 		minus, plus,
 		blade, blade_high,
 		popup,                     // of a combo or color field
-		swatch
+		swatch,
+		lane                       // beside the thumb of a scrollbar
 	};
 	constexpr uint64_t piece_id(uint64_t owner, ui_piece piece) noexcept { return c_ui_key(piece).hash(~owner); }
 

@@ -37,10 +37,19 @@ namespace fgui {
 		float m_refused = 0.f;   // seconds that the box still says so
 	};
 
-	// a member of s_ui_state. two of each: one can end in the frame in which another begins, and be called after it
+	// a member of s_ui_state. two pickers: one can end in the frame in which another begins, and be called after it
 	struct s_ui_capture_state {
 		s_ui_picker m_pickers[2]{};
-		s_ui_recording m_recordings[2]{};
+		// that, one that begins and ends within the frame, and the one that goes on
+		s_ui_recording m_recordings[3]{};
+
+		// buttons that shortcut_pressed told of, until they are released. they stay the program's, which goes on getting the movement
+		uint8_t m_shortcut_buttons = 0;
+		uint32_t m_shortcut_frame = 0;
+		uint8_t m_shortcut_key = 0; // the last key that it told of. its repeats do nothing, also those of Tab
+
+		uint8_t m_down_modifiers = 0; // whose press was seen
+		uint8_t m_alone_modifier = 0; // the one of them since whose press nothing else was pressed
 
 		// what the keyboard layout writes on its keys. 0: not asked yet
 		uint16_t m_signs[256]{};

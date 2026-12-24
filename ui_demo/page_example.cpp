@@ -84,6 +84,7 @@ static void draw_name_dialog(c_ui_context& ui, s_gallery& gallery) {
 	if (typed.m_cancelled) // Escape is for the field first, here it is for all of the dialog
 		ui.close_popup();
 
+	ui.space(8.f); // the answers are no more of the text
 	auto row = ui.row("answers", { s_ui_track::flex(), s_ui_track::content(80.f), s_ui_track::content(80.f) });
 	ui.space(0.f); // an empty cell
 	if (note(gallery, "Cancel", ui.button("cancel", "Cancel")).m_activated)
@@ -118,6 +119,7 @@ static void draw_delete_dialog(c_ui_context& ui, s_gallery& gallery) {
 	help.m_wrap = true;
 	ui.label("Until you save, Revert brings it back.", help);
 
+	ui.space(8.f); // the answers are no more of the text
 	auto row = ui.row("answers", { s_ui_track::flex(), s_ui_track::content(80.f), s_ui_track::content(80.f) });
 	ui.space(0.f); // an empty cell
 	if (note(gallery, "Cancel", ui.button("cancel", "Cancel")).m_activated)

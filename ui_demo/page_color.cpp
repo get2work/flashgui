@@ -62,6 +62,7 @@ static void draw_shortcuts(c_ui_context& ui, s_gallery& gallery) {
 
 	s_ui_label_desc desc;
 	desc.m_wrap = true;
+	desc.m_small = true;
 	desc.m_color = ui_color::text_secondary;
 	char text[128] = "Needs Ctrl or Alt. Try a letter alone: it is refused, and the field waits for the next one.";
 	if (page.m_refused.m_key) {

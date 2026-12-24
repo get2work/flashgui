@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ui_state.h"
+#include <cfloat>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -9,9 +10,17 @@
 using namespace fgui;
 
 namespace {
-	constexpr size_t event_reserve = input_event_capacity + ui_delay_limit;
 	constexpr size_t record_reserve = 256;
 	constexpr size_t text_slots = 4096; // half of them are used
+	constexpr float widest_bar = 32.f;
+
+	// what is no number is as if nobody had set it
+	void check_metrics(s_ui_metrics& metrics) {
+		const s_ui_metrics usual;
+		const auto check = [](float& value, float otherwise, float most) { value = std::isfinite(value) ? std::clamp(value, 0.f, most) : otherwise; };
+		check(metrics.m_scrollbar, usual.m_scrollbar, widest_bar);
+		check(metrics.m_notice_bottom, usual.m_notice_bottom, FLT_MAX);
+	}
 
 	s_rectf overlap(const s_rectf& a, const s_rectf& b) {
 		const auto r = s_rectf::from_edges((std::max)(a.m_left, b.m_left), (std::max)(a.m_top, b.m_top), (std::min)(a.m_right, b.m_right), (std::min)(a.m_bottom, b.m_bottom));
@@ -77,7 +86,7 @@ s_ui_state::s_ui_state(c_ui_context& ui, const s_ui_config& config)
 	m_texts.resize(text_slots);
 	m_records.reserve(record_reserve);
 	m_last.reserve(record_reserve);
-	m_events.reserve(event_reserve);
+	m_events.reserve(input_event_capacity);
 }
 
 void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
@@ -110,7 +119,7 @@ void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
 	m_records.clear();
 	m_layout = {};
 	m_scope_id = 0;
-	m_layer_failed = false;
+	m_thrown = nullptr;
 	m_tip.m_id = 0;
 	m_tip.m_pointed = false;
 	m_tip.m_size = 0;
@@ -160,6 +169,11 @@ void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
 		m_has_owned = false;
 		report(ui_problem::frame_misuse, 0, "begin_frame");
 	} else {
+		// a program that sends more than a call can report, frame after frame. like more input than there is room for
+		if (m_delayed.size() > input_event_capacity) {
+			interrupt();
+			m_interrupted = true;
+		}
 		if (other_input)
 			report(ui_problem::frame_misuse, 0, "another input");
 		if (m_input_seen != &input || input.events().m_first_order != m_next_order) {
@@ -202,8 +216,7 @@ void s_ui_state::end_frame() {
 	auto& renderer = *std::exchange(m_renderer, nullptr);
 	m_input = nullptr;
 
-	if (m_layer_failed)
-		throw std::bad_alloc();
+	throw_late();
 	renderer.merge_layers();
 }
 
@@ -243,7 +256,13 @@ void s_ui_state::report(ui_problem problem, uint64_t id, const c_ui_key& key, fl
 #endif
 }
 
+void s_ui_state::throw_late() {
+	if (m_thrown)
+		std::rethrow_exception(std::exchange(m_thrown, nullptr));
+}
+
 bool s_ui_state::ready(const c_ui_key& key) {
+	throw_late();
 	if (m_in_frame && m_layout.m_order)
 		return true;
 
@@ -391,8 +410,8 @@ void s_ui_state::close_top() noexcept {
 	if (scope.m_has_layer) {
 		try {
 			m_renderer->end_layer();
-		} catch (const std::bad_alloc&) {
-			m_layer_failed = true; // end_frame throws it, a destructor cannot
+		} catch (...) {
+			m_thrown = std::current_exception();
 		}
 	}
 }
@@ -601,6 +620,8 @@ void c_ui_context::set_style(const s_ui_style& style) {
 	std::copy(std::begin(copy), std::end(copy), state.m_base_family);
 	state.m_base_style = style;
 	state.m_base_style.m_family = state.m_base_family;
+	complete_theme(state.m_base_style.m_theme);
+	check_metrics(state.m_base_style.m_metrics);
 	state.m_has_new_style = true;
 }
 
@@ -629,6 +650,7 @@ c_ui_scope c_ui_context::override_metric(float s_ui_metrics::* metric, float val
 		return state.refuse(ui_problem::entries_full, "override_metric");
 	scope->m_metric = metric;
 	scope->m_metric_value = std::exchange(state.m_style.m_metrics.*metric, value);
+	check_metrics(state.m_style.m_metrics);
 	return state.hand_out();
 }
 

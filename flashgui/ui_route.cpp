@@ -53,6 +53,33 @@ namespace {
 		return record.m_role == ui_role::slider || record.m_role == ui_role::range_slider || record.m_role == ui_role::stepper;
 	}
 
+	bool types(const s_input_event& input) {
+		return input.m_type == input_event_type::text || (input.m_type == input_event_type::key_down && (input.m_key == VK_BACK || input.m_key == VK_DELETE || input.m_key == 'V' || input.m_key == 'X'));
+	}
+
+	// what makes a control report m_committed: it is let go of, or a key that chooses at once. a button has no value, a click that only opens or
+	// starts something changes none, and typing ends by s_ui_event::m_ended
+	bool ends_edit(const s_ui_record& record, const s_input_event& input) {
+		switch (record.m_role) {
+		case ui_role::none:
+		case ui_role::button:
+		case ui_role::color:
+		case ui_role::menu_item:
+		case ui_role::scroll_area:
+		case ui_role::text_field: return false;
+		default: break;
+		}
+		const bool starts = record.m_role == ui_role::keybind || record.m_role == ui_role::combo;
+		const bool holds = steps_a_value(record) || record.m_role == ui_role::keybind;
+		switch (input.m_type) {
+		case input_event_type::mouse_up: return starts ? input.m_button > 1 : !input.m_button || record.m_role == ui_role::list; // where a right click chooses
+		case input_event_type::key_up: return holds;
+		case input_event_type::key_down: return (!holds && !(starts && key_group(input.m_key) == keys_activate)) || input.m_key == VK_ESCAPE;
+		case input_event_type::text: return !holds;
+		default: return false;
+		}
+	}
+
 	// the top one, if it reacts: with a popup open nothing else does, and one that closed does not any more
 	const s_ui_record* reachable(const s_ui_state& state, const std::vector<s_ui_record>& records, s_pointf position) {
 		const auto* const top = state.top_record(records, position);
@@ -94,43 +121,38 @@ namespace {
 		void cancel(s_ui_event& event);
 
 		void open_text(s_ui_event& event, uint64_t id) const;
-		uint64_t delay(const s_ui_event& event, uint64_t owner);
-		void end_edit(s_ui_event& event);
+		void pass(s_ui_event& event);
+		bool ends_typing(const s_ui_event& event) const;
+		size_t place_of(uint64_t id) const;
+		void reach(size_t place);
 		void press_outside(s_pointf position) const;
 		void use_window(uint64_t id) const;
 		void next_window(bool back) const;
 
 		s_ui_state& m_state;
 		const s_input_events& m_input;
-		bool m_edit_ended = false;
-		size_t m_delayed[ui_delay_limit]{}; // in m_events
+		bool m_holds = false;
+		size_t m_reached = 0; // the last place at which an edit ended in this frame
 	};
 
 	void c_router::run() {
 		auto& state = m_state;
-		const auto wake = [&](uint64_t owner) { state.m_has_owned |= owner != ui_nobody && owner != ui_used; };
 		state.m_events.clear();
 		state.m_has_owned = false;
-		state.m_events.insert(state.m_events.end(), state.m_delayed, state.m_delayed + state.m_delayed_count);
-		state.m_delayed_count = 0;
-		if (const auto& waiting = state.m_edit.m_waiting; !waiting.empty()) {
-			state.m_events.insert(state.m_events.end(), waiting.begin(), waiting.end());
-			std::stable_sort(state.m_events.begin(), state.m_events.end(), [](const s_ui_event& a, const s_ui_event& b) { return a.m_input.m_order < b.m_input.m_order; });
+		state.m_events.insert(state.m_events.end(), state.m_delayed.begin(), state.m_delayed.end());
+		state.m_delayed.clear();
+		std::stable_sort(state.m_events.begin(), state.m_events.end(), [](const s_ui_event& a, const s_ui_event& b) { return a.m_input.m_order < b.m_input.m_order; });
+		for (auto& event : state.m_events) {
+			event.m_position = to_logical(event.m_input.m_position); // the scale can be another one now
+			pass(event);
 		}
 		if (const uint64_t closed = std::exchange(state.m_edit.m_closed, 0)) {
+			// its popup is there for this frame only, so this never waits
 			auto& event = state.m_events.emplace_back();
 			event.m_ended = closed;
 			event.m_ending = ui_ending::commit;
-		}
-		for (auto& event : state.m_events) {
-			wake(event.m_owner);
-			state.m_has_owned |= event.m_ended || event.m_opened;
-			event.m_position = to_logical(event.m_input.m_position); // the scale can be another one now
-			// a click that came after an edit that still waits goes on waiting as well
-			const bool activates = event.m_owner != ui_nobody && event.m_owner != ui_used && !waits(state, event.m_owner);
-			if (activates && m_edit_ended)
-				m_delayed[state.m_delayed_count++] = static_cast<size_t>(&event - state.m_events.data());
-			m_edit_ended |= !activates;
+			state.m_has_owned = true;
+			reach(place_of(closed));
 		}
 		state.m_first_event = state.m_events.size();
 
@@ -147,6 +169,7 @@ namespace {
 				state.m_has_pointer = true;
 			}
 			held = input.m_buttons;
+			state.watch_modifiers(event);
 
 			switch (input.m_type) {
 			case input_event_type::mouse_move:
@@ -179,16 +202,7 @@ namespace {
 			default:
 				break;
 			}
-			wake(event.m_owner);
-			state.m_has_owned |= event.m_ended || event.m_opened;
-		}
-
-		state.m_edit.m_waiting.clear();
-		for (uint32_t i = 0; i < state.m_delayed_count; ++i) {
-			auto& event = state.m_events[m_delayed[i]];
-			state.m_delayed[i] = event;
-			event.m_owner = ui_used;
-			state.redraw_after(0.f);
+			pass(event);
 		}
 
 		state.m_ui_buttons &= held;
@@ -222,15 +236,6 @@ namespace {
 		const uint8_t button = event.m_input.m_button, bit = static_cast<uint8_t>(1 << button);
 		const auto* const top = under(event.m_position);
 
-		// a release has to come before the next press, and the other buttons that were let go before it keep their place
-		if (!button) {
-			const auto released = [&](size_t i) { return state.m_events[i].m_input.m_type == input_event_type::mouse_up; };
-			auto* const end = m_delayed + state.m_delayed_count;
-			auto* after = end;
-			while (after != m_delayed && !(released(after[-1]) && !state.m_events[after[-1]].m_input.m_button))
-				--after;
-			state.m_delayed_count = static_cast<uint32_t>(std::copy(after, end, std::remove_if(m_delayed, after, released)) - m_delayed);
-		}
 		if (state.m_exclusive.m_id) {
 			if (button && state.m_exclusive.m_capture) {
 				state.m_ui_buttons |= bit;
@@ -241,7 +246,7 @@ namespace {
 				if (state.m_exclusive.m_capture)
 					state.end_exclusive(event, ui_ending::cancel);
 				else
-					end_edit(event);
+					state.end_exclusive(event, ui_ending::commit);
 			}
 		}
 
@@ -311,7 +316,7 @@ namespace {
 
 		const auto* const top = under(event.m_position);
 		event.m_inside = top && top->m_id == owner;
-		return delay(event, owner);
+		return owner;
 	}
 
 	uint64_t c_router::wheel(const s_ui_event& event) const {
@@ -340,15 +345,18 @@ namespace {
 	uint64_t c_router::key_down(s_ui_event& event) {
 		auto& state = m_state;
 		auto& owner = state.m_key_owners[event.m_input.m_key];
+		auto& shortcut = state.m_capture.m_shortcut_key;
 		state.m_edit.m_repeats = event.m_input.m_repeat;
 		if (!event.m_input.m_repeat) {
+			if (shortcut == event.m_input.m_key)
+				shortcut = 0;
 			owner = first_key_down(event);
-			// a shortcut of the program must not act behind a dialog
-			const auto& popups = state.m_popups;
-			if (owner == ui_nobody && std::any_of(popups.m_open, popups.m_open + popups.live(), [](const s_ui_popup& popup) { return popup.m_modal; }))
+			if (owner == ui_nobody && state.m_popups.modal())
 				owner = ui_used;
 			return owner;
 		}
+		if (shortcut == event.m_input.m_key)
+			return ui_used;
 
 		// what ended a mode or lost its control stays silent until it is released. a held Tab walks on
 		if (owner == ui_used && event.m_input.m_key == VK_TAB && !state.m_exclusive.m_capture)
@@ -375,7 +383,7 @@ namespace {
 			if (state.m_exclusive.m_capture)
 				return editing;
 			if (key == VK_RETURN && plain) {
-				end_edit(event);
+				state.end_exclusive(event, ui_ending::commit);
 				return ui_used;
 			}
 			return key == VK_TAB ? tab(event) : editing;
@@ -424,9 +432,7 @@ namespace {
 			return ui_used;
 
 		state.m_focus_ring = true;
-		if (key_group(key) == keys_activate)
-			return delay(event, focused->m_id);
-		if (steps_a_value(*focused))
+		if (key_group(key) != keys_activate && steps_a_value(*focused))
 			state.m_held_key = key;
 		return focused->m_id;
 	}
@@ -493,7 +499,7 @@ namespace {
 			return ui_used;
 
 		if (state.m_exclusive.m_id)
-			end_edit(event);
+			state.end_exclusive(event, ui_ending::commit);
 		if (command)
 			next_window(back);
 		else
@@ -537,20 +543,49 @@ namespace {
 		event.m_opened = id;
 	}
 
-	void c_router::end_edit(s_ui_event& event) {
-		m_state.end_exclusive(event, ui_ending::commit);
-		m_edit_ended = true;
+	// in the order of the calls. behind the last one: it was not called
+	size_t c_router::place_of(uint64_t id) const {
+		const auto& last = m_state.m_last;
+		return static_cast<size_t>(std::find_if(last.begin(), last.end(), [id](const s_ui_record& r) { return r.m_id == id; }) - last.begin());
 	}
 
-	// a control called before the text field would act on the value from before the edit. the field writes in this frame, a
-	// click of any button, Space or Enter that follows counts in the next. more than there is room for are dropped, they must not overtake
-	uint64_t c_router::delay(const s_ui_event& event, uint64_t owner) {
-		if (!m_edit_ended || waits(m_state, owner))
-			return owner;
-		if (m_state.m_delayed_count == ui_delay_limit)
-			return ui_used;
-		m_delayed[m_state.m_delayed_count++] = static_cast<size_t>(&event - m_state.m_events.data());
-		return owner;
+	void c_router::reach(size_t place) {
+		if (place < m_state.m_last.size())
+			m_reached = (std::max)(m_reached, place);
+	}
+
+	// the event ends an edit in which something was typed, in a frame before or in this one. a control of the application has no s_ui_edit to
+	// tell, so it counts as typed in, but not a recording, which ends by a press without a new value
+	bool c_router::ends_typing(const s_ui_event& event) const {
+		const uint64_t id = event.m_ended;
+		const auto& edits = m_state.m_edit.m_edits;
+		const s_ui_event* const begin = m_state.m_events.data();
+		if (std::any_of(begin, &event, [id](const s_ui_event& before) { return before.m_owner == id && types(before.m_input); }))
+			return true;
+		const auto* const edit = std::find_if(std::begin(edits), std::end(edits), [id](const s_ui_edit& e) { return e.m_id == id; });
+		if (edit != std::end(edits))
+			return edit->m_changed;
+		return event.m_ending == ui_ending::commit && std::none_of(begin, &event, [id](const s_ui_event& before) { return before.m_opened == id; });
+	}
+
+	// controls take their events when they are called. after the end of an edit, what comes for one that is called before would act first and
+	// on the old value: with another row chosen in a list, nobody calls the control any more in which that one was typed. so it waits for
+	// the next frame, and after it everything, whatever it is for: nothing overtakes, and nothing is dropped
+	void c_router::pass(s_ui_event& event) {
+		const bool owned = event.m_owner != ui_nobody && event.m_owner != ui_used, held = m_holds;
+		const uint64_t target = event.m_input.m_type == input_event_type::mouse_move ? 0 : event.m_opened ? event.m_opened : owned ? event.m_owner : 0;
+		if (!held && event.m_ended && ends_typing(event))
+			reach(place_of(event.m_ended));
+		if (!held && target) {
+			const size_t place = place_of(target);
+			m_holds = place < m_reached;
+			if (!m_holds && place < m_state.m_last.size() && ends_edit(m_state.m_last[place], event.m_input))
+				reach(place);
+		}
+		// a press can end one edit now and begin another one later
+		if (m_holds && (target || held))
+			hold_back(m_state, event, !held);
+		m_state.m_has_owned |= (event.m_owner != ui_nobody && event.m_owner != ui_used) || event.m_ended || event.m_opened;
 	}
 
 	void c_router::use_window(uint64_t id) const {
@@ -625,8 +660,7 @@ void s_ui_state::interrupt() noexcept {
 	m_ui_buttons = 0;
 	m_host_buttons = 0;
 	m_exclusive = {};
-	m_delayed_count = 0;
-	m_edit.m_waiting.clear();
+	m_delayed.clear();
 	forget_keys();
 	close_loose_popups(*this);
 	m_popups.m_count = m_popups.live();
@@ -635,6 +669,7 @@ void s_ui_state::interrupt() noexcept {
 void s_ui_state::forget_keys() noexcept {
 	std::fill(std::begin(m_key_owners), std::end(m_key_owners), ui_nobody);
 	m_held_key = 0;
+	m_capture.m_down_modifiers = m_capture.m_alone_modifier = 0;
 }
 
 void s_ui_state::end_exclusive(s_ui_event& event, ui_ending ending) noexcept {
@@ -759,6 +794,9 @@ void s_ui_state::release(uint64_t id) noexcept {
 			*held = 0;
 	if (m_exclusive.m_id == id)
 		m_exclusive = {};
+	for (auto& event : m_delayed)
+		if (event.m_owner == id)
+			event.m_owner = ui_used;
 }
 
 s_ui_change s_ui_state::take(s_ui_change& change, uint64_t id) noexcept {
@@ -803,11 +841,7 @@ void s_ui_state::settle_owners() {
 	m_drag = std::exchange(m_next_drag, {});
 	m_step = std::exchange(m_next_step, {});
 	m_grab = std::exchange(m_next_grab, {});
-	const bool waits = std::any_of(m_delayed, m_delayed + m_delayed_count, [this](const s_ui_event& event) {
-		return event.m_owner == m_drag.m_id && event.m_input.m_type == input_event_type::mouse_up && !event.m_input.m_button;
-	});
-	// its release can have been dropped, see c_router::delay
-	if (m_drag.m_id != m_press && !waits)
+	if (m_drag.m_id != m_press && !waits(*this, m_drag.m_id)) // the release can wait
 		lose(m_drag);
 
 	// Tab or a press opens it, also for a slider. nothing is lost before something was typed
@@ -817,7 +851,7 @@ void s_ui_state::settle_owners() {
 			return event.m_owner == id && (event.m_input.m_type == input_event_type::text || event.m_input.m_type == input_event_type::key_down);
 		});
 	};
-	if (m_exclusive.m_id && !called(m_exclusive.m_id)) {
+	if (m_exclusive.m_id && !called(m_exclusive.m_id) && !waits(*this, m_exclusive.m_id)) {
 		if (!untouched(m_exclusive.m_id, m_events.data() + m_events.size()))
 			tell(m_exclusive.m_id);
 		m_exclusive = {};

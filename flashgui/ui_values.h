@@ -162,6 +162,7 @@ namespace fgui {
 	private:
 		uint8_t blade_of(const s_ui_change& change) const noexcept;
 		uint8_t sign_at(s_pointf position) const noexcept;
+		uint8_t older_key(const s_ui_event& event) const noexcept;
 		bool press(s_pointf position); // false: that ended something, so it has to come again
 		void follow(float x);
 		void key(uint8_t key);

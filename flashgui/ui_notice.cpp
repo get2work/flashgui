@@ -13,6 +13,7 @@ namespace {
 	constexpr float notice_least = 96.f; // narrower than its own first word
 	constexpr float least_time = 1.f, most_time = 10.f;
 	constexpr float badge_height = 18.f, section_height = 20.f;
+	constexpr float narrow_bar = 2.f; // the line of a bar below its label, in heights of the bar
 	constexpr float least_bar = 48.f, label_part = 0.4f; // like a slider
 	constexpr std::string_view cut_mark = "..";
 	constexpr std::string_view blanks = " \t\r\n";
@@ -225,13 +226,19 @@ namespace {
 		}
 	}
 
+	// below all of them. never so much that a short one has no place
+	float kept_free(const s_ui_state& state) {
+		const auto& metrics = state.m_style.m_metrics;
+		return (std::min)(metrics.m_notice_bottom, (std::max)(state.m_target.m_y - 4.f * metrics.m_panel_padding - 3.f * metrics.m_text, 0.f));
+	}
+
 	// returns where the next one ends, above this one. nothing is drawn where it would leave the target
 	float draw_notice(s_ui_state& state, s_ui_notice& notice, float bottom, float opacity) {
 		const auto& metrics = state.m_style.m_metrics;
 		const float margin = metrics.m_panel_padding, padding = metrics.m_panel_padding;
 		const float width = (std::min)(metrics.m_notice_width, state.m_target.m_x - 2.f * margin);
 		const float level_line = metrics.m_text * 1.5f; // about, the font is not known yet
-		const s_pointf room{ (std::max)(width - 2.f * padding, 1.f), (std::max)(state.m_target.m_y - 2.f * (margin + padding) - level_line, 1.f) };
+		const s_pointf room{ (std::max)(width - 2.f * padding, 1.f), (std::max)(state.m_target.m_y - kept_free(state) - 2.f * (margin + padding) - level_line, 1.f) };
 		if (width < notice_least)
 			return bottom;
 
@@ -285,7 +292,7 @@ namespace {
 
 		// the newest at the bottom, so that the end of the oldest moves nothing
 		state.m_renderer->begin_layer(notice_order);
-		float bottom = state.m_target.m_y - state.m_style.m_metrics.m_panel_padding;
+		float bottom = state.m_target.m_y - kept_free(state) - state.m_style.m_metrics.m_panel_padding;
 		for (uint32_t i = kept; i-- > 0;) {
 			auto& notice = own.m_list[i];
 			const float share = fade > 0.f ? (std::min)(notice.m_fade, notice.m_left / fade) : 1.f;
@@ -373,7 +380,7 @@ void c_ui_context::progress(float fraction, std::string_view label) {
 		bar.m_left += width * label_part;
 		text.m_right = bar.m_left - metrics.m_control_gap;
 	} else if (!label.empty()) {
-		bar = state.place_below(metrics.m_progress);
+		bar = state.centred(state.place_under(text, state.label_line(), metrics.m_progress * narrow_bar), metrics.m_progress);
 	}
 	state.m_layout.m_named = 0;
 	state.m_layout.m_named_bounds = s_rectf::from_edges(row.m_left, row.m_top, row.m_right, (std::max)(row.m_bottom, bar.m_bottom));
@@ -434,9 +441,13 @@ void c_ui_context::section(std::string_view text) {
 	++state.m_stats.m_items;
 	const auto& metrics = state.m_style.m_metrics;
 	const s_ui_font font{ metrics.m_text_small };
-	const auto row = state.place(section_height);
-	state.m_layout.m_named = 0;
-	state.m_layout.m_named_bounds = row;
+	next_cell(state);
+	auto& layout = state.m_layout;
+	if (!is_first(layout)) // it belongs to what comes below it
+		layout.m_gap = (std::max)(layout.m_gap, metrics.m_row_gap + metrics.m_control_gap);
+	const auto row = state.place_below(section_height);
+	layout.m_named = 0;
+	layout.m_named_bounds = row;
 	const bool visible = state.visible(row);
 	if (!visible && !state.asks_width())
 		return;

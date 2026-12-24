@@ -288,7 +288,8 @@ namespace fgui {
 		frame_misuse,    // two begin_frame in one renderer frame, a control outside a frame or window, a scope open at end_frame,
 		                 // or a renderer with another input than last time
 		popup_not_drawn, // open_popup without a popup() of that key in the same scope
-		bad_range        // minimum not below maximum, or not finite. for an int: less than two whole numbers in it
+		bad_range        // minimum not below maximum, or not finite. an int takes the whole numbers in it, up to its own limits also from an
+		                 // infinite one, and needs two of them
 	};
 
 	struct s_ui_problem {
@@ -359,7 +360,8 @@ namespace fgui {
 		// style ---------------------------------------------------------------------------------------------------
 
 		/*
-		* @brief Applies at the next begin_frame. Changes neither focus nor values. The family name is copied.
+		* @brief Applies at the next begin_frame. Changes neither focus nor values. The family name is copied. Colors that a theme
+		* leaves out, and a scroll bar or room for notifications that cannot be, are replaced; style() has what counts.
 		*/
 		void set_style(const s_ui_style& style);
 		const s_ui_style& style() const noexcept; // the last set_style, without overrides
@@ -438,6 +440,16 @@ namespace fgui {
 		s_ui_result text_field(c_ui_key key, std::string_view label, std::string& value, const s_ui_text_field_desc& desc = {});
 		s_ui_result color_field(c_ui_key key, std::string_view label, s_color& value, bool alpha = true);
 		s_ui_result keybind(c_ui_key key, std::string_view label, s_ui_shortcut& value, const s_ui_keybind_desc& desc = {});
+
+		/*
+		* @return true once per press, with exactly these modifiers. The press counts as used then, so asking again gives false.
+		* A modifier alone counts when it is let go of, if nothing else was pressed since its press, as keybind records it: never with
+		* Ctrl + C. It does not count as used. False for a key or button that the ui has: something is typed or recorded, what has the
+		* focus is typed into next, a dialog is open, the pointer is over the ui.
+		* @brief Ask after keybind, between begin_frame and end_frame. Only frames with begin_frame see a press, so a hidden ui needs
+		* them too. AltGr is Ctrl + Alt, also where it writes a letter.
+		*/
+		bool shortcut_pressed(s_ui_shortcut shortcut);
 
 		/*
 		* @return m_activated: the row was opened or closed, or a leaf without a check box was clicked. m_changed: *desc.m_check.

@@ -77,6 +77,7 @@ namespace {
 		cells.m_index = static_cast<uint8_t>(index);
 		layout.m_left = cells.m_left[index];
 		layout.m_right = cells.m_right[index];
+		layout.m_edge = index + 1 < cells.m_count ? cells.m_left[index + 1] : cells.m_edge;
 		layout.m_start = layout.m_cursor = cells.m_top;
 		layout.m_gap = 0.f;
 	}
@@ -227,6 +228,19 @@ s_rectf s_ui_state::place_below(float height) {
 	return s_rectf::from_edges(m_layout.m_left, top, m_layout.m_right, m_layout.m_cursor);
 }
 
+s_rectf s_ui_state::place_under(s_rectf& label, float line, float height) {
+	label.m_bottom = label.m_top + line;
+	m_layout.m_cursor = label.m_bottom;
+	m_layout.m_gap = 0.f;
+	const auto control = place_below(height);
+	m_layout.m_gap = (std::max)(m_layout.m_gap, m_style.m_metrics.m_control_gap);
+	return control;
+}
+
+float s_ui_state::label_line() const noexcept {
+	return (std::min)(m_style.m_metrics.m_text * 1.5f + 1.f, row_height());
+}
+
 float s_ui_state::row_height() const noexcept {
 	const auto& metrics = m_style.m_metrics;
 	return (std::max)(metrics.m_row, metrics.m_control + 2.f * metrics.m_focus);
@@ -316,6 +330,7 @@ c_ui_scope c_ui_context::row(c_ui_key key, std::initializer_list<s_ui_track> tra
 	const auto& layout = state.m_layout;
 	cells.m_top = cells.m_bottom = layout.m_cursor + layout.m_gap;
 	cells.m_above = room_above(layout);
+	cells.m_edge = layout.m_edge;
 	if (!is_first(layout))
 		cells.m_lead = (std::max)(state.m_style.m_metrics.m_group_gap - layout.m_gap, 0.f);
 
@@ -392,6 +407,7 @@ c_ui_scope c_ui_context::check_row(c_ui_key key, std::string_view label, bool& v
 	cells.m_top = row.m_top;
 	cells.m_bottom = row.m_bottom;
 	cells.m_after = state.m_layout.m_gap;
+	cells.m_edge = end.m_left;
 	cells.m_asks = state.asks_width();
 	if (cells.m_asks)
 		cells.m_beside = (std::max)(state.measure(label, font).m_x, least_label) + metrics.m_control_gap * 2.f + metrics.m_check;
@@ -430,6 +446,7 @@ c_ui_scope c_ui_context::columns(int count) {
 	const bool first = is_first(layout);
 	cells.m_above = first ? room_above(layout) : (std::max)(layout.m_gap, gap); // they are for groups
 	cells.m_top = layout.m_cursor + (first ? layout.m_gap : cells.m_above);
+	cells.m_edge = layout.m_edge;
 	float left = layout.m_left;
 	for (uint32_t i = 0; i < cells.m_count; ++i) {
 		cells.m_left[i] = left;
@@ -453,7 +470,10 @@ void c_ui_context::space(float height) {
 	next_cell(state); // without a height as well, or the cells after it would change places
 	auto& layout = state.m_layout;
 	const bool first = is_first(layout);
+	if (layout.m_cursor != layout.m_space_end)
+		layout.m_space_top = layout.m_cursor;
 	layout.m_cursor += usable(height); // the gap that waits for the next item stays the only one
+	layout.m_space_end = layout.m_cursor;
 	if (first)
 		layout.m_cells.m_spaced = layout.m_cursor;
 }

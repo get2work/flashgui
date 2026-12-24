@@ -1,5 +1,6 @@
 #pragma once
 #include "include/flashgui/drawing.h"
+#include <algorithm>
 #include <cstdint>
 
 namespace fgui {
@@ -8,7 +9,6 @@ namespace fgui {
 	struct s_ui_state;
 
 	constexpr uint32_t ui_popup_limit = 8;
-	constexpr float ui_fit_slack = 1.f / 64.f; // content that fills its view exactly differs in its last bits, see begin_scroll
 
 	struct s_ui_popup {
 		uint64_t m_id = 0;        // of its scope
@@ -21,7 +21,7 @@ namespace fgui {
 		bool m_drawn = false;     // popup() was called
 		bool m_placed = false;    // m_above is decided
 		bool m_above = false;
-		bool m_scrolls = false;   // in this frame: its content does not fit, so there is a bar
+		float m_taken = 0.f;      // in this frame: what its content leaves to the bar, see s_ui_state::missing_lane
 		bool m_modal = false;
 		bool m_focused = false;   // it got the focus once
 		bool m_closing = false;   // gone for the router and for the focus. drawn once more, for what came before
@@ -41,6 +41,10 @@ namespace fgui {
 				++count;
 			return count;
 		}
+		// a shortcut of the program must not act behind a dialog
+		bool modal() const noexcept {
+			return std::any_of(m_open, m_open + live(), [](const s_ui_popup& popup) { return popup.m_modal; });
+		}
 		// the only one that reacts, everything else is outside. 0: none
 		uint64_t top() const noexcept {
 			const uint32_t count = live();
@@ -56,6 +60,7 @@ namespace fgui {
 		float m_scrolled = 0.f; // to start with, only with a height
 		float m_shown = 0.f;   // at most this much of the height. 0: all
 		float m_padding = 0.f; // scrolls with the content, but not around one with a height
+		float m_beside = 0.f;  // only with a height: what the content leaves free at its right side, for the bar. 0: the panel padding
 		bool m_modal = false;
 		bool m_at_pointer = false;
 	};

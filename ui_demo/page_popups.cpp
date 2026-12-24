@@ -24,6 +24,7 @@ static bool draw_dialog(c_ui_context& ui, s_gallery& gallery) {
 	help.m_wrap = true;
 	ui.label("Nothing is deleted. You can show each layer again with its check box.", help);
 
+	ui.space(8.f); // the answers are no more of the text
 	auto row = ui.row("answers", { s_ui_track::flex(), s_ui_track::content(80.f), s_ui_track::content(80.f) });
 	ui.space(0.f); // an empty cell
 	if (note(gallery, "Cancel", ui.button("cancel", "Cancel")).m_activated)

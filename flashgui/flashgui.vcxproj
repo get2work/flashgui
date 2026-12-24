@@ -197,6 +197,7 @@
     <ClInclude Include="hosted_frames.h" />
     <ClInclude Include="hosted_uploads.h" />
     <ClInclude Include="image_decoder.h" />
+    <ClInclude Include="mouse_capture.h" />
     <ClInclude Include="include\flashgui.h" />
     <ClInclude Include="include\flashgui_dx11.h" />
     <ClInclude Include="include\flashgui_dx12.h" />

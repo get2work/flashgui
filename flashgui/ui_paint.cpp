@@ -11,11 +11,16 @@ namespace {
 	constexpr float shadow_spread = 1.f, shadow_drop = 2.f;
 	constexpr float triangle_half = 4.f, triangle_height = 4.5f;
 	constexpr float sign_reach = 3.f; // plus and minus, from the middle
+	constexpr float sign_width = 1.15f; // a second pixel from 150 % on, like the strokes of the text beside them
 	constexpr float tick_width = 1.45f;
 	constexpr float grip_pitch = 5.f; // at most, its three dots fit beside the content
-	constexpr float thumb_inset = 2.f;
+	constexpr float thumb_growth = 1.f;    // to both sides, under the pointer
+	constexpr float thumb_opacity = 0.6f;  // at rest
 	constexpr float tab_inset = 5.f;
-	constexpr float band_opacity = 0.75f;
+	constexpr float entry_gap = 1.f; // between an entry and the rim of its list
+	constexpr float band_opacity = 0.7f;
+	constexpr float off_ink = 0.62f; // marks of a disabled control, on their way to the color of a field
+	constexpr float nav_rim = 0.6f, tab_tint = 0.14f, tab_opacity = 0.55f;
 	constexpr float shade_opacity = 0.5f;
 	constexpr float badge_fill = 0.14f, badge_rim = 0.6f;
 	constexpr float notice_bar_inset = 8.f; // past the round corners
@@ -102,6 +107,7 @@ namespace {
 		const s_color& color(ui_color role) const { return m_theme[role]; }
 		s_color lit(ui_color rest, ui_color hot, ui_color down) const { return mix(mix(color(rest), color(hot), m_hover), color(down), m_press); }
 		s_color lit(ui_color rest, ui_color hot) const { return lit(rest, hot, hot); }
+		s_color faded(ui_color role) const { return mix(color(role), color(ui_color::surface_inset), off_ink); }
 
 		// at least one
 		float pixels(float units) const { return (std::max)(nearest(static_cast<double>(units) * m_scale + tie_slack), 1.f); }
@@ -123,8 +129,8 @@ namespace {
 		}
 
 		// for what moves: with both edges rounded on their own its size would change by a pixel on the way
-		s_box steady_box() const {
-			const auto& bounds = m_paint.m_bounds;
+		s_box steady_box() const { return steady_box(m_paint.m_bounds); }
+		s_box steady_box(const s_rectf& bounds) const {
 			const float width = pixels(static_cast<float>(bounds.width())), height = pixels(static_cast<float>(bounds.height()));
 			const float left = nearest((static_cast<double>(bounds.m_left) + bounds.m_right) * 0.5 * m_scale - width * 0.5 + tie_slack);
 			const float top = nearest((static_cast<double>(bounds.m_top) + bounds.m_bottom) * 0.5 * m_scale - height * 0.5 + tie_slack);
@@ -187,8 +193,8 @@ namespace {
 			desc.m_color = right;
 			desc.m_bottom_color = left;
 			desc.m_rotation_radians = quarter_turn;
-			// its edges are whole pixels after the turn, before it they can be halves
-			desc.m_snap = pixel_snap::none;
+			// its edges are whole pixels after the turn. before it they are halves, unless both sides are odd or both are even
+			desc.m_snap = std::fmod(box.width() - box.height(), 2.f) == 0.f ? pixel_snap::nearest : pixel_snap::none;
 			m_renderer.draw_rounded_quad_desc(desc);
 		}
 
@@ -210,6 +216,7 @@ namespace {
 		void triangle(const s_box& cell, direction to, const s_color& fill) const;
 		void accent_bar(const s_box& box, const s_color& fill) const;
 		void header(const s_box& box, float radius, const s_face& face, bool open) const;
+		void glint(const s_box& head, const s_color& around) const;
 		void shadow(float radius, float opacity) const;
 		void bubble(float opacity) const;
 		void checkers(const s_box& box, float radius, float cell) const;
@@ -283,6 +290,19 @@ namespace {
 			quad({ box.m_left, fill.m_bottom, box.m_right, box.m_bottom }, face.m_border);
 	}
 
+	// light on the middle of its upper edge, gone before the corners
+	void c_painter::glint(const s_box& head, const s_color& around) const {
+		const auto &light = color(ui_color::surface_header_glint), &rest = color(ui_color::surface_header_top);
+		if (light.m_r == rest.m_r && light.m_g == rest.m_g && light.m_b == rest.m_b)
+			return;
+		const auto now = mix(light, around, (std::max)(m_hover, m_press));
+		// lengths that keep whole pixels when they are turned
+		const float half = nearest_like(head.width() * 0.5 - pixels(m_metrics.m_panel_padding), m_border);
+		const float middle = head.m_left + std::floor(head.width() * 0.5f), bottom = head.m_top + m_border;
+		sideways_plate({ middle - half, head.m_top, middle, bottom }, 0.f, around, now);
+		sideways_plate({ middle, head.m_top, middle + half, bottom }, 0.f, now, around);
+	}
+
 	void c_painter::shadow(float radius, float opacity) const {
 		const float spread = pixels(shadow_spread), drop = pixels(shadow_drop);
 		s_box box = m_bounds.inset(-spread);
@@ -321,8 +341,8 @@ namespace {
 	// over its content, so that no color of it shows at the outer edge
 	void c_painter::rim(float radius) const {
 		const s_color none{ 0.f, 0.f, 0.f, 0.f };
-		const auto line = !m_paint.m_enabled ? color(ui_color::border_strong)
-			: m_paint.m_selected ? color(ui_color::accent) : lit(ui_color::border_control, ui_color::text_secondary);
+		const auto line = !m_paint.m_enabled ? color(ui_color::border_control)
+			: m_paint.m_selected ? color(ui_color::accent) : lit(ui_color::border_strong, ui_color::text_primary);
 		if (m_border > 0.f)
 			plate(m_bounds, radius, { none, none, line }, m_border);
 	}
@@ -354,21 +374,20 @@ namespace {
 	void c_painter::group() const {
 		const bool open = m_paint.m_value > 0.5f, enabled = m_paint.m_enabled;
 		const auto& panel = color(ui_color::surface_panel);
-		const auto& line = color(ui_color::border_subtle);
-		plate(m_bounds, m_metrics.m_radius_container, { panel, panel, line }, m_border);
+		plate(m_bounds, m_metrics.m_radius_container, { panel, panel, lit(ui_color::border_subtle, ui_color::border_strong) }, m_border);
 		if (m_inner.empty())
 			return;
 
 		s_box head = m_bounds.inset(m_border);
 		if (open)
 			head.m_bottom = (std::min)(m_inner.m_bottom, head.m_bottom);
-		const auto& down = color(ui_color::surface_control_down);
-		header(head, inner_radius(m_metrics.m_radius_container), {
-			mix(mix(color(ui_color::surface_header_top), color(ui_color::surface_control_top), m_hover), down, m_press),
-			mix(mix(color(ui_color::surface_header_bottom), color(ui_color::surface_control_bottom), m_hover), down, m_press), line }, open);
+		const auto top = lit(ui_color::surface_header_top, ui_color::surface_header_hot_top, ui_color::surface_control_down);
+		const auto bottom = lit(ui_color::surface_header_bottom, ui_color::surface_header_hot_bottom, ui_color::surface_control_down);
+		header(head, inner_radius(m_metrics.m_radius_container), { top, bottom, color(ui_color::border_subtle) }, open);
+		glint(head, top);
 
 		// the line below it counts for the middle, or bar and triangle would jump when the group closes
-		accent_bar(head, color(open && enabled ? ui_color::accent : ui_color::border_control));
+		accent_bar(head, color(open && enabled ? ui_color::accent : ui_color::border_strong));
 
 		if (m_paint.m_value_end < 1.f) {
 			const float right = head.m_right - pixels(m_metrics.m_panel_padding);
@@ -386,21 +405,21 @@ namespace {
 			look = mix(face(ui_color::primary_top, ui_color::primary_bottom, ui_color::accent), face(ui_color::primary_top, ui_color::primary_top, ui_color::focus_ring), m_hover);
 			look = mix(look, face(ui_color::primary_bottom, ui_color::primary_bottom, ui_color::focus_ring), m_press);
 		} else {
-			look = mix(face(ui_color::surface_control_top, ui_color::surface_control_bottom, ui_color::border_strong),
-				face(ui_color::surface_control_hot_top, ui_color::surface_control_hot_bottom, ui_color::border_control), m_hover);
-			look = mix(look, face(ui_color::surface_control_down, ui_color::surface_control_down, ui_color::border_control), m_press);
+			look = mix(face(ui_color::surface_control_top, ui_color::surface_control_bottom, ui_color::border_button),
+				face(ui_color::surface_control_hot_top, ui_color::surface_control_hot_bottom, ui_color::border_strong), m_hover);
+			look = mix(look, face(ui_color::surface_control_down, ui_color::surface_control_down, ui_color::border_strong), m_press);
 		}
 		plate(m_bounds, m_metrics.m_radius_control, look, m_border);
 	}
 
 	void c_painter::field() const {
 		const bool enabled = m_paint.m_enabled, editing = m_paint.m_editing && enabled, selected = m_paint.m_selected && enabled;
-		const auto border = !enabled ? ui_color::border_strong
-			: m_paint.m_error ? ui_color::status_error
-			: editing && selected ? ui_color::accent_capture
-			: editing || selected ? ui_color::accent : ui_color::border_control;
-		const auto fill = editing ? color(ui_color::surface_inset) : lit(ui_color::surface_inset, ui_color::surface_hover, ui_color::surface_control_down);
-		plate(m_bounds, m_metrics.m_radius_control, { fill, fill, color(border) }, m_border);
+		const auto border = !enabled ? color(ui_color::border_control)
+			: m_paint.m_error ? color(ui_color::status_error)
+			: editing && selected ? color(ui_color::accent_capture)
+			: editing || selected ? color(ui_color::accent) : lit(ui_color::border_control, ui_color::border_strong);
+		const auto fill = editing ? color(ui_color::surface_edit) : lit(ui_color::surface_inset, ui_color::surface_hover, ui_color::surface_control_down);
+		plate(m_bounds, m_metrics.m_radius_control, { fill, fill, border }, m_border);
 		if (m_inner.empty())
 			return;
 
@@ -409,7 +428,7 @@ namespace {
 		if (right.width() < pixels(least_field_button))
 			return;
 		if (left.width() < right.width() * 0.5f) { // only the padding of the text
-			triangle(right, direction::down, enabled ? lit(ui_color::text_muted, ui_color::text_primary) : color(ui_color::text_disabled));
+			triangle(right, direction::down, enabled ? lit(ui_color::text_secondary, ui_color::text_primary) : color(ui_color::text_disabled));
 			return;
 		}
 
@@ -417,7 +436,7 @@ namespace {
 		quad({ left.m_right - m_border, left.m_top, left.m_right, left.m_bottom }, divider);
 		quad({ right.m_left, right.m_top, right.m_left + m_border, right.m_bottom }, divider);
 
-		const float thick = thin_pixels(1.f), length = thick + 2.f * pixels(sign_reach);
+		const float thick = pixels(sign_width), length = thick + 2.f * pixels(sign_reach);
 		const auto sign = [&](bool at_end) -> const s_color& { return color(at_end || !enabled ? ui_color::text_disabled : ui_color::text_primary); };
 		const s_box minus = s_box{ left.m_left, left.m_top, left.m_right - m_border, left.m_bottom }.centred(length, length);
 		const s_box plus = s_box{ right.m_left + m_border, right.m_top, right.m_right, right.m_bottom }.centred(length, length);
@@ -432,12 +451,12 @@ namespace {
 
 	void c_painter::check() const {
 		const bool enabled = m_paint.m_enabled, marked = m_paint.m_value > 0.f;
-		s_color fill = color(ui_color::surface_inset), border = color(ui_color::border_strong), mark = color(ui_color::text_disabled);
+		s_color fill = color(ui_color::surface_inset), mark = faded(ui_color::accent), border = marked ? mark : color(ui_color::border_control);
 		if (enabled) {
 			fill = marked ? lit(ui_color::check_fill, ui_color::check_fill, ui_color::surface_control_down)
 				: lit(ui_color::surface_inset, ui_color::surface_hover, ui_color::surface_control_down);
-			border = marked ? lit(ui_color::accent, ui_color::focus_ring) : lit(ui_color::border_control, ui_color::text_secondary);
-			mark = color(ui_color::accent);
+			mark = lit(ui_color::accent, ui_color::focus_ring);
+			border = marked ? mark : lit(ui_color::border_check, ui_color::border_check_hot);
 		}
 		plate(m_bounds, m_metrics.m_radius_mark, { fill, fill, border }, m_border);
 		if (!marked)
@@ -461,28 +480,29 @@ namespace {
 
 	void c_painter::radio() const {
 		const bool enabled = m_paint.m_enabled, marked = m_paint.m_value > 0.f;
-		s_color fill = color(ui_color::surface_inset), border = color(ui_color::border_strong);
+		s_color fill = color(ui_color::surface_inset), mark = faded(ui_color::accent), border = marked ? mark : color(ui_color::border_control);
 		if (enabled) {
 			fill = marked ? lit(ui_color::check_fill, ui_color::check_fill, ui_color::surface_control_down)
 				: lit(ui_color::surface_inset, ui_color::surface_hover, ui_color::surface_control_down);
-			border = marked ? lit(ui_color::accent, ui_color::focus_ring) : lit(ui_color::border_control, ui_color::text_secondary);
+			mark = lit(ui_color::accent, ui_color::focus_ring);
+			border = marked ? mark : lit(ui_color::border_check, ui_color::border_check_hot);
 		}
 		const float round = m_bounds.width();
 		plate(m_bounds, round, { fill, fill, border }, m_border);
 		if (marked) {
 			const float dot = nearest_like(round * 0.44, round);
-			plate(m_bounds.centred(dot, dot), round, color(enabled ? ui_color::accent : ui_color::text_disabled));
+			plate(m_bounds.centred(dot, dot), round, mark);
 		}
 	}
 
 	void c_painter::toggle() const {
 		const bool enabled = m_paint.m_enabled;
 		const float value = clamp_unit(m_paint.m_value), round = m_bounds.height();
-		s_color fill = color(ui_color::surface_inset), border = color(ui_color::border_strong), knob = color(ui_color::text_disabled);
+		s_color fill = color(ui_color::surface_inset), border = mix(color(ui_color::border_control), faded(ui_color::accent), value), knob = mix(color(ui_color::text_disabled), faded(ui_color::accent), value);
 		if (enabled) {
 			fill = mix(lit(ui_color::surface_inset, ui_color::surface_hover, ui_color::surface_control_down),
 				lit(ui_color::check_fill, ui_color::check_fill, ui_color::surface_control_down), value);
-			border = mix(lit(ui_color::border_control, ui_color::text_secondary), lit(ui_color::accent, ui_color::focus_ring), value);
+			border = mix(lit(ui_color::border_control, ui_color::border_strong), lit(ui_color::accent, ui_color::focus_ring), value);
 			knob = mix(color(ui_color::text_secondary), color(ui_color::accent), value);
 		}
 		plate(m_bounds, round, { fill, fill, border }, m_border);
@@ -493,13 +513,10 @@ namespace {
 	}
 
 	void c_painter::track() const {
-		const bool enabled = m_paint.m_enabled;
-		const auto& well = color(ui_color::surface_inset);
-		const auto border = enabled ? lit(ui_color::border_control, ui_color::text_secondary) : color(ui_color::border_strong);
-		plate(m_bounds, m_metrics.m_radius_mark, { well, well, border }, m_border);
-
 		// a slider's track has room for a gap, a progress bar has none
-		const bool slim = m_bounds.height() <= nearest(static_cast<double>(m_metrics.m_progress) * m_scale) + 1.f;
+		const bool enabled = m_paint.m_enabled, slim = m_bounds.height() <= nearest(static_cast<double>(m_metrics.m_progress) * m_scale) + 1.f;
+		const auto& well = color(slim ? ui_color::surface_inset : ui_color::surface_window);
+		plate(m_bounds, m_metrics.m_radius_mark, { well, well, color(slim || !enabled ? ui_color::border_control : ui_color::border_strong) }, m_border);
 		const float gap = slim ? m_border : m_border + pixels(1.f);
 		s_box fill = m_bounds.inset(gap);
 		const float from = clamp_unit(m_paint.m_value), to = clamp_unit(m_paint.m_value_end), left = fill.m_left;
@@ -507,8 +524,10 @@ namespace {
 		fill.m_left = left + nearest(width * from);
 		fill.m_right = left + nearest(width * to);
 		const float radius = (std::max)(m_metrics.m_radius_mark - gap / m_scale, 0.f);
+		if (!slim)
+			plate(m_bounds.inset(gap), radius, color(ui_color::surface_edit));
 		if (!enabled)
-			plate(fill, radius, color(ui_color::border_control));
+			plate(fill, radius, faded(ui_color::accent));
 		else if (slim)
 			plate(fill, radius, color(ui_color::accent));
 		else
@@ -546,9 +565,12 @@ namespace {
 		const auto touched = [&](ui_color hot) { return fade(mix(color(hot), color(ui_color::surface_control_down), m_press), (std::max)(m_hover, m_press)); };
 		const bool is_touched = m_hover > 0.f || m_press > 0.f;
 
-		// full height but for a few pixels
-		const auto edge_bar = [&](float inset) {
-			s_box bar = m_bounds.inset(0.f, pixels(inset));
+		// the first and last one lie in the round corners of their list
+		const float entry_radius = (std::max)(m_metrics.m_radius_control - m_metrics.m_border - entry_gap, 0.f);
+
+		// full height but for a few pixels, and for the corners if they are very round
+		const auto edge_bar = [&] {
+			s_box bar = m_bounds.inset(0.f, pixels((std::max)(3.f, entry_radius * 0.5f)));
 			bar.m_right = bar.m_left + pixels(m_metrics.m_accent_bar_width);
 			quad(bar, mark);
 		};
@@ -556,25 +578,27 @@ namespace {
 		switch (look) {
 		case ui_item_look::list:
 			if (selected)
-				quad(m_bounds, color(m_paint.m_enabled ? ui_color::selection : ui_color::surface_control_off));
+				plate(m_bounds, entry_radius, color(m_paint.m_enabled ? ui_color::selection : ui_color::surface_control_off));
 			else if (is_touched)
-				quad(m_bounds, touched(ui_color::surface_hover));
+				plate(m_bounds, entry_radius, touched(ui_color::surface_hover));
 			if (selected)
-				edge_bar(3.f);
+				edge_bar();
 			break;
 
 		case ui_item_look::menu:
 			if (m_hover > 0.f)
-				quad(m_bounds, fade(color(ui_color::popup_hover), m_hover));
+				plate(m_bounds, entry_radius, fade(color(ui_color::popup_hover), m_hover));
 			if (selected)
-				edge_bar(4.f);
+				edge_bar();
 			break;
 
 		case ui_item_look::navigation: {
 			const s_box box = m_bounds.inset(0.f, pixels(1.f));
 			if (selected) {
 				const auto& fill = color(ui_color::nav_selected);
-				plate(box, m_metrics.m_radius_container, { fill, fill, color(ui_color::border_strong) }, m_border);
+				const s_color none{ 0.f, 0.f, 0.f, 0.f };
+				sideways_plate(box.inset(m_border), covered_radius(m_metrics.m_radius_container), fill, color(ui_color::surface_inset));
+				plate(box, m_metrics.m_radius_container, { none, none, mix(fill, mark, nav_rim) }, m_border);
 				accent_bar(box.inset(m_border), mark);
 			} else if (is_touched) {
 				plate(box, m_metrics.m_radius_container, touched(ui_color::surface_hover));
@@ -583,6 +607,8 @@ namespace {
 		}
 
 		case ui_item_look::tab:
+			if (selected)
+				plate(m_inner, m_metrics.m_radius_control, fade(mix(color(ui_color::surface_hover), mark, tab_tint), tab_opacity));
 			if (is_touched)
 				plate(m_inner, m_metrics.m_radius_control, touched(ui_color::surface_hover));
 			if (selected) {
@@ -602,10 +628,16 @@ namespace {
 	}
 
 	void c_painter::scroll_thumb() const {
+		auto bounds = m_paint.m_bounds;
+		const float spare = (std::max)((static_cast<float>(bounds.width()) - m_metrics.m_scrollbar) * 0.5f, 0.f);
+		bounds.m_left += spare;
+		bounds.m_right -= spare;
+		s_box box = steady_box(bounds);
 		// wider at once, half a step would be a blurred edge
-		const float inset = pixels(m_hover > 0.5f || m_press > 0.5f ? thumb_inset * 0.5f : thumb_inset);
-		const s_box box = steady_box().inset(inset, pixels(thumb_inset));
-		plate(box, box.width(), m_paint.m_enabled ? lit(ui_color::border_control, ui_color::text_secondary, ui_color::accent) : color(ui_color::border_strong));
+		if (m_hover > 0.5f || m_press > 0.5f)
+			box = box.inset(-(std::min)(pixels(thumb_growth), std::floor(spare * m_scale)), 0.f);
+		const auto rest = fade(color(m_paint.m_enabled ? ui_color::text_muted : ui_color::text_disabled), thumb_opacity);
+		plate(box, box.width(), mix(mix(rest, color(ui_color::text_secondary), m_hover), color(ui_color::accent), m_press));
 	}
 
 	void c_painter::focus() const {
@@ -740,7 +772,7 @@ namespace {
 		case ui_part::popup: {
 			const auto& fill = color(ui_color::surface_popup);
 			shadow(m_metrics.m_radius_control, 1.f);
-			plate(m_bounds, m_metrics.m_radius_control, { fill, fill, color(ui_color::border_control) }, m_border);
+			plate(m_bounds, m_metrics.m_radius_control, { fill, fill, color(ui_color::border_strong) }, m_border);
 			break;
 		}
 		case ui_part::group: group(); break;
@@ -753,7 +785,7 @@ namespace {
 		case ui_part::blade: blade(); break;
 		case ui_part::list: {
 			const auto& fill = color(ui_color::surface_inset);
-			plate(m_bounds, m_metrics.m_radius_control, { fill, fill, color(m_paint.m_enabled ? ui_color::border_control : ui_color::border_strong) }, m_border);
+			plate(m_bounds, m_metrics.m_radius_control, { fill, fill, color(ui_color::border_control) }, m_border);
 			break;
 		}
 		case ui_part::row_hover: band(); break;

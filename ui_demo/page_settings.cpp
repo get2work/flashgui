@@ -5,21 +5,18 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 using namespace fgui;
 
 static constexpr const char* scale_names[] = { "As the monitor", "100 %", "125 %", "150 %", "175 %", "200 %" };
 static constexpr float scales[] = { 0.f, 1.f, 1.25f, 1.5f, 1.75f, 2.f };
-static constexpr const char* theme_names[] = { "Slate", "Vermilion", "Basalt", "Cinder", "Tundra", "Nebula", "Mint" }; // in the order of ui_preset
+static constexpr const char* theme_names[] = { "Azure", "Slate", "Vermilion", "Basalt", "Cinder", "Tundra", "Nebula", "Mint" };
+static constexpr ui_preset themes[] = { default_ui_preset, ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint };
+static_assert(std::size(themes) == std::size(theme_names));
 
-// both take it over at their next begin_frame
-static void apply_settings(c_ui_context& ui, const s_settings_page& page) {
-	if (page.m_scale)
-		ui.renderer().set_dpi_scale(scales[page.m_scale]);
-	else
-		ui.renderer().use_window_dpi();
-
-	auto palette = make_palette(static_cast<ui_preset>(page.m_theme));
+s_ui_style make_style(const s_settings_page& page) {
+	auto palette = make_palette(themes[page.m_theme]);
 	palette.m_accent = page.m_accent;
 	s_ui_style style;
 	style.m_theme = make_theme(palette);
@@ -28,8 +25,18 @@ static void apply_settings(c_ui_context& ui, const s_settings_page& page) {
 	style.m_metrics.m_radius_mark = std::clamp(radius - 1.f, 0.f, 4.f); // a rounder check box would look like a radio button
 	style.m_metrics.m_radius_control = radius;
 	style.m_metrics.m_radius_container = radius > 0.f ? radius + 2.f : 0.f;
+	style.m_metrics.m_notice_bottom = status_height;
 	style.m_motion.m_enabled = page.m_motion;
-	ui.set_style(style);
+	return style;
+}
+
+// both take it over at their next begin_frame
+static void apply_settings(c_ui_context& ui, const s_settings_page& page) {
+	if (page.m_scale)
+		ui.renderer().set_dpi_scale(scales[page.m_scale]);
+	else
+		ui.renderer().use_window_dpi();
+	ui.set_style(make_style(page));
 }
 
 static bool draw_sizes(c_ui_context& ui, s_gallery& gallery) {
@@ -55,8 +62,8 @@ static bool draw_theme(c_ui_context& ui, s_gallery& gallery) {
 
 	auto& page = gallery.m_settings;
 	bool changed = false;
-	if (note(gallery, "Theme", ui.list_box("theme", page.m_theme, theme_names, 7)).m_changed) {
-		page.m_accent = make_palette(static_cast<ui_preset>(page.m_theme)).m_accent;
+	if (note(gallery, "Theme", ui.list_box("theme", page.m_theme, theme_names, 8)).m_changed) {
+		page.m_accent = make_palette(themes[page.m_theme]).m_accent;
 		changed = true;
 	}
 	changed |= note(gallery, "Accent", ui.color_field("accent", "Accent", page.m_accent, false)).m_changed;

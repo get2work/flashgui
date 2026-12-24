@@ -79,40 +79,49 @@ double s_ui_numbers::limited(uint8_t index, double value) const noexcept {
 
 // one edit per call ------------------------------------------------------------------------------------------------
 
+void fgui::hold_back(s_ui_state& state, s_ui_event& event, bool ends_now) {
+	const bool owned = event.m_owner != ui_nobody && event.m_owner != ui_used;
+	const bool cancels = event.m_input.m_type == input_event_type::cancel;
+	auto& delayed = state.m_delayed;
+	if (cancels) {
+		// for everybody, now and after what waits. what comes behind it waits as well, so it ends nothing that began later
+		if (std::any_of(delayed.begin(), delayed.end(), [&](const s_ui_event& other) { return other.m_input.m_order == event.m_input.m_order; }))
+			return;
+	} else if (!owned && !event.m_opened && (!event.m_ended || ends_now)) {
+		return;
+	}
+
+	auto& without = ends_now ? delayed.emplace_back(event) : (delayed.push_back(event), event);
+	without.m_ended = 0;
+	without.m_ending = ui_ending::none;
+	event.m_opened = 0;
+	if (owned)
+		event.m_owner = ui_used;
+	if (!cancels && !event.m_ended)
+		event.m_input.m_type = input_event_type::none; // a recording takes also what is not its own
+	state.redraw_after(0.f);
+}
+
 void fgui::postpone(s_ui_state& state, uint64_t id, const s_ui_event* first, bool menus) {
 	auto& events = state.m_events;
-	bool any = false;
+	bool more = false;
 	for (size_t i = static_cast<size_t>(first - events.data()); i < events.size(); ++i) {
 		auto& event = events[i];
 		const auto& input = event.m_input;
-		auto later = event;
-		if (input.m_type == input_event_type::cancel) {
-			// for this control alone, the others had theirs. Escape ends the same, but for what is typed, and that goes on
-			later.m_input.m_type = input_event_type::key_down;
-			later.m_input.m_key = VK_ESCAPE;
-			later.m_input.m_modifiers = 0;
-			later.m_owner = id;
-		} else if (event.m_opened != id && event.m_ended != id && (event.m_owner != id || (!menus && (input.m_button || (input.m_type == input_event_type::key_down && input.m_key == VK_APPS))))) {
+		const bool told = event.m_owner == id && !menus && (input.m_button || (input.m_type == input_event_type::key_down && input.m_key == VK_APPS));
+		const bool own = event.m_owner == id || event.m_opened == id;
+		if (told || (!more && !own && event.m_ended != id))
 			continue;
-		}
-
-		// Tab can be the end of this one and the start of another
-		if (event.m_owner == id)
-			event.m_owner = ui_used;
-		else if (later.m_owner != id)
-			later.m_owner = ui_used;
-		(event.m_opened == id ? event : later).m_opened = 0;
-		(event.m_ended == id ? event : later).m_ended = 0;
-		state.m_edit.m_waiting.push_back(later);
-		any = true;
+		const bool first_one = !more;
+		more = true;
+		if (!own && state.called(event.m_opened ? event.m_opened : event.m_owner))
+			continue; // that one has taken it already
+		hold_back(state, event, first_one && own); // Tab can be the end of one edit and the start of another
 	}
-	if (any)
-		state.redraw_after(0.f);
 }
 
 bool fgui::waits(const s_ui_state& state, uint64_t id) noexcept {
-	const auto& waiting = state.m_edit.m_waiting;
-	return id && (state.m_edit.m_closed == id || std::any_of(waiting.begin(), waiting.end(), [id](const s_ui_event& event) {
+	return id && (state.m_edit.m_closed == id || std::any_of(state.m_delayed.begin(), state.m_delayed.end(), [id](const s_ui_event& event) {
 		return event.m_owner == id || event.m_opened == id || event.m_ended == id;
 	}));
 }
@@ -217,7 +226,7 @@ void c_ui_number_typing::take(const s_ui_event& event, s_ui_numbers& numbers, c_
 				opens = drag.used();
 		}
 		if (opens != no_box) {
-			drag.let_go(); // a key can be down, or a release was dropped, see c_router::delay
+			drag.let_go(); // a key can be down
 			if (reported(result)) {
 				postpone(m_state, id, &event);
 				return;

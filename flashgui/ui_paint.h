@@ -5,11 +5,13 @@
 namespace fgui {
 	class c_renderer;
 
+	void complete_theme(s_ui_theme& theme) noexcept; // gives a color to the roles that nobody has chosen
+
 	/*
 	* @param paint - as described at s_ui_paint, and besides:
 	* blade: without m_inner it can lie half a pixel off its track.
 	* row_hover: m_bounds is the row, the band reaches past it.
-	* scroll_thumb: m_bounds is as wide as the gutter.
+	* scroll_thumb: m_bounds is as wide as the free space, s_ui_metrics::m_scrollbar wide it lies in the middle.
 	* focus: m_value 1 for a radio button or toggle, which are round.
 	* field: only a rest of at least 12 units beside m_inner gets a triangle or signs. with something else in it leave m_inner empty.
 	* item: rows of a list or popup keep 2 units to its edge, or their corners cover its rim.

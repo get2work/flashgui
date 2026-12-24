@@ -201,7 +201,7 @@ bool c_ui_editor::typed(const s_ui_event& event) {
 		edit.m_selecting = ui_selecting::none;
 		break;
 	case input_event_type::key_down:
-		edit.m_selecting = ui_selecting::none; // its release can come later than it happened, see c_router::delay
+		edit.m_selecting = ui_selecting::none; // its release can come later than it happened, see c_router::pass
 		changed = key(input);
 		break;
 	case input_event_type::text: {
@@ -464,7 +464,7 @@ s_ui_labelled fgui::place_labelled(s_ui_state& state, std::string_view label, fl
 		result.m_control.m_left += width * ui_label_part;
 		result.m_label.m_right = result.m_control.m_left - metrics.m_control_gap;
 	} else {
-		result.m_control = state.place_below(metrics.m_control);
+		result.m_control = state.place_under(result.m_label, state.label_line(), metrics.m_control);
 		result.m_whole.m_bottom = result.m_control.m_bottom;
 	}
 	return result;
@@ -547,7 +547,9 @@ s_ui_result c_ui_context::text_field(c_ui_key key, std::string_view label, std::
 
 	s_rectf below;
 	if (!desc.m_error.empty()) {
+		const float after = std::exchange(state.m_layout.m_gap, metrics.m_row_gap); // it belongs to the field
 		below = state.place_below(metrics.m_text_small * 1.5f);
+		state.m_layout.m_gap = after;
 		below.m_left = box.m_left;
 	}
 	const auto ink = item.m_enabled ? ui_color::text_primary : ui_color::text_disabled;
@@ -563,7 +565,7 @@ s_ui_result c_ui_context::text_field(c_ui_key key, std::string_view label, std::
 		state.paint(face);
 
 		if (editor.edit() ? editor.edit()->m_line.m_text.empty() : value.empty())
-			state.draw_text(item.m_id, view, desc.m_hint, font, item.m_enabled ? ui_color::text_muted : ui_color::text_disabled, ui_align::start);
+			state.draw_text(item.m_id, view, desc.m_hint, font, !item.m_enabled ? ui_color::text_disabled : editor.edit() ? ui_color::text_secondary : ui_color::text_muted, ui_align::start);
 		if (editor.edit())
 			editor.draw();
 		else

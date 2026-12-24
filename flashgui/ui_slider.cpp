@@ -89,6 +89,9 @@ void c_ui_number_drag::use(uint8_t blade) noexcept {
 // the rules of the router, which does not ask them in the frame in which Tab or a press gave the whole keyboard
 bool c_ui_number_drag::accepts(const s_input_event& event) const noexcept {
 	const uint8_t held = m_state.m_held_key;
+	// another one is stepped until it gets the release, and that can wait although the router saw it
+	if (m_state.m_step.m_id || m_state.m_next_step.m_id)
+		return false;
 	return !(event.m_modifiers & (modifier_ctrl | modifier_alt | modifier_super)) && (!held || m_state.m_key_owners[held] == m_item.m_id);
 }
 
@@ -132,10 +135,27 @@ void c_ui_number_drag::silence(uint8_t key, const s_ui_event& event) noexcept {
 void c_ui_number_drag::escape(const s_ui_event& event) {
 	cancel(m_drag);
 	cancel(m_step);
-	if (m_state.m_press == m_item.m_id)
-		m_state.m_press = 0; // the button stays with the ui, but nobody has it
+	// the button stays with the ui, but nobody has it. not one that goes down after this, the router is through with the frame
+	const s_ui_event* const end = m_state.m_events.data() + m_state.m_events.size();
+	const bool pressed_later = std::any_of(&event + 1, end, [this](const s_ui_event& later) {
+		return later.m_owner == m_item.m_id && later.m_input.m_type == input_event_type::mouse_down && !later.m_input.m_button;
+	});
+	if (m_state.m_press == m_item.m_id && !pressed_later)
+		m_state.m_press = 0;
 	for (uint8_t key = VK_PRIOR; key <= VK_DOWN; ++key)
 		silence(key, event);
+}
+
+// that is still down when another one is let go. the owners are those of the end of the frame, with keys that go down after this
+uint8_t c_ui_number_drag::older_key(const s_ui_event& event) const noexcept {
+	const s_ui_event* const end = m_state.m_events.data() + m_state.m_events.size();
+	for (uint8_t key = VK_PRIOR; key <= VK_DOWN; ++key)
+		if (m_state.m_key_owners[key] == m_item.m_id && std::none_of(&event + 1, end, [key](const s_ui_event& later) {
+				// none: it waits, see hold_back
+				return later.m_input.m_type != input_event_type::key_up && later.m_input.m_key == key && !later.m_input.m_repeat;
+			}))
+			return key;
+	return 0;
 }
 
 uint8_t c_ui_number_drag::sign_at(s_pointf position) const noexcept {
@@ -303,7 +323,7 @@ void c_ui_number_drag::take(const s_ui_event& routed) {
 		break;
 	case input_event_type::key_up:
 		if (m_step.m_id && m_step.m_key == event.m_key) {
-			m_step.m_key = m_state.held_key(m_item.m_id); // an older one that is still down
+			m_step.m_key = older_key(routed);
 			if (!m_step.m_key)
 				commit(m_step);
 		}
@@ -320,7 +340,8 @@ void c_ui_number_drag::finish() {
 		m_state.m_next_drag = m_drag;
 	if (m_step.m_id) {
 		m_state.m_next_step = m_step;
-		m_state.m_held_key = m_step.m_key; // so that Escape finds it, also one that began with a repeat
+		if (m_state.m_key_owners[m_step.m_key] == m_item.m_id) // or its release waits
+			m_state.m_held_key = m_step.m_key; // so that Escape finds it, also one that began with a repeat
 	}
 }
 
@@ -361,7 +382,8 @@ s_ui_result fgui::number_row(s_ui_state& state, const c_ui_key& key, std::string
 		hit = cell;
 	} else {
 		text.m_right = box.m_left - metrics.m_control_gap;
-		hit = state.place_below(metrics.m_control);
+		auto label_row = row; // as high as the value box needs it
+		hit = state.place_under(label_row, static_cast<float>(row.height()), metrics.m_control);
 		cell = state.centred(hit, metrics.m_blade_height);
 	}
 	const auto low_box = s_rectf::from_edges(box.m_left, box.m_top, box.m_left + value_width, box.m_bottom);

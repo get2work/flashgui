@@ -138,7 +138,7 @@ struct s_settings_page {
 	int m_scale = 0; // 0: that of the monitor
 	bool m_compact = false;
 	int m_theme = 0;
-	fgui::s_color m_accent = fgui::make_palette(fgui::ui_preset::slate).m_accent;
+	fgui::s_color m_accent = fgui::make_palette(fgui::default_ui_preset).m_accent;
 	int m_radius = 4;
 	bool m_motion = true;
 	bool m_sleep = true; // draw only when something changes
@@ -175,6 +175,12 @@ struct s_gallery {
 	s_frame_info m_frame;
 	uint32_t m_problems = 0; // that the ui found in the last frame
 };
+
+// of the line at the bottom. notifications stay above it
+constexpr float status_height = 32.f;
+
+// the look that the settings page asks for
+fgui::s_ui_style make_style(const s_settings_page& page);
 
 /*
 * @param ui - between its begin_frame and end_frame.

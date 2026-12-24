@@ -270,27 +270,22 @@ namespace {
 			m_result.m_committed |= now != start && now == now;
 	}
 
-	// what follows a commit within a frame is the next change, and begins with the next frame. of more than there is room for the
-	// press or key is missing, then its release does nothing
+	// what follows a commit within a frame is the next change, and begins with the next frame
 	void c_picker::postpone(s_ui_event& event) {
-		auto& count = m_state.m_delayed_count;
-		if (count < ui_delay_limit) {
-			// the router can have put a release there
-			auto* const end = m_state.m_delayed + count++;
-			auto* const place = std::find_if(m_state.m_delayed, end, [&](const s_ui_event& other) { return other.m_input.m_order > event.m_input.m_order; });
-			std::move_backward(place, end, end + 1);
-			*place = event;
-			place->m_ended = place->m_opened = 0; // that was in this frame
-			m_state.redraw_after(0.f);
-		}
+		// the router can have put something there
+		auto& delayed = m_state.m_delayed;
+		const auto place = std::find_if(delayed.begin(), delayed.end(), [&](const s_ui_event& other) { return other.m_input.m_order > event.m_input.m_order; });
+		auto& later = *delayed.insert(place, event);
+		later.m_ended = later.m_opened = 0; // that was in this frame
+		m_state.redraw_after(0.f);
 		event.m_owner = ui_used;
 	}
 
 	void c_picker::forget_postponed() {
-		auto* const end = m_state.m_delayed + m_state.m_delayed_count;
-		m_state.m_delayed_count = static_cast<uint32_t>(std::remove_if(m_state.m_delayed, end, [&](const s_ui_event& event) {
+		auto& delayed = m_state.m_delayed;
+		delayed.erase(std::remove_if(delayed.begin(), delayed.end(), [&](const s_ui_event& event) {
 			return std::any_of(std::begin(areas), std::end(areas), [&](picker_part part) { return id(part) == event.m_owner; });
-		}) - m_state.m_delayed);
+		}), delayed.end());
 	}
 
 	// lost with frames that the ui did not see, or closed by the application after the last call, or by another one before this one
@@ -372,7 +367,7 @@ namespace {
 
 	void c_picker::press(picker_part part, s_pointf position) {
 		if (std::exchange(m_dragged, picker_part::none) != picker_part::none)
-			end_change(); // its release was dropped, see c_router::delay
+			end_change();
 		begin_change();
 		m_dragged = part;
 
@@ -639,14 +634,17 @@ namespace {
 		const double start = m_state.m_step.m_id && m_state.m_step.m_id == item.m_id ? m_state.m_step.m_start : number.m_values[0];
 		s_ui_result outcome;
 		const s_ui_range range{ 0, 255, 1 };
-		s_ui_number_places places;
-		places.m_track = box;
+		const s_ui_number_places places; // no track, a press types
 		c_ui_number_typing typing(m_state, item, range, box, {}, 1);
 		c_ui_number_drag drag(m_state, item, range, places, number, outcome);
 		typing.begin(outcome);
 		if (m_state.m_has_owned)
-			for (const auto& event : m_state.m_events)
+			for (auto& event : m_state.m_events) {
+				// aimed at the box of the last frame, this one can lie elsewhere
+				if (item.m_id && event.m_owner == item.m_id && event.m_input.m_type == input_event_type::mouse_down && !box.contains(event.m_position))
+					event.m_position = { (box.m_left + box.m_right) * 0.5f, (box.m_top + box.m_bottom) * 0.5f };
 				typing.take(event, number, drag, outcome);
+			}
 		drag.finish();
 		typing.finish(number, outcome);
 		if (closing) {

@@ -14,7 +14,7 @@ namespace fgui {
 		surface_panel,  // group body
 		surface_header_top,
 		surface_header_bottom,
-		surface_inset,  // fields, lists, tracks, empty check boxes
+		surface_inset,  // fields, lists, empty check boxes
 		surface_popup,
 		surface_hover,
 		surface_control_top,
@@ -24,8 +24,8 @@ namespace fgui {
 		surface_control_down,
 		surface_control_off,
 		border_subtle,  // between planes
-		border_strong,  // buttons, windows
-		border_control, // fields and check boxes, 3:1 against the panel
+		border_strong,  // windows and popups, and whatever is under the pointer
+		border_control, // fields and lists, as quiet as the planes
 		text_primary,
 		text_secondary,
 		text_muted,
@@ -47,11 +47,26 @@ namespace fgui {
 		status_warning,
 		status_error,
 		status_info,
+		// later ones stand at the end, so that no number changes. for those that a theme leaves out set_style takes older ones
+		surface_header_hot_top,
+		surface_header_hot_bottom,
+		surface_header_glint, // the middle of its uppermost line
+		surface_edit,   // a field while something is typed in it, the empty part of a slider
+		border_button,
+		border_check,   // empty check boxes and radio buttons, stronger than the others, or nobody finds them
+		border_check_hot,
+		text_header,    // titles of groups
 		count
 	};
 
 	struct s_ui_theme {
 		s_color m_colors[static_cast<size_t>(ui_color::count)]{};
+
+		// an opacity below zero says that nobody has chosen the role, white can be meant
+		s_ui_theme() noexcept {
+			for (size_t i = static_cast<size_t>(ui_color::surface_header_hot_top); i < static_cast<size_t>(ui_color::count); ++i)
+				m_colors[i].m_a = -1.f;
+		}
 
 		s_color& operator[](ui_color role) noexcept { return m_colors[static_cast<size_t>(role)]; }
 		const s_color& operator[](ui_color role) const noexcept { return m_colors[static_cast<size_t>(role)]; }
@@ -61,9 +76,11 @@ namespace fgui {
 	struct s_ui_palette {
 		s_color m_canvas{}, m_sidebar{}, m_surface{}, m_raised{};
 		s_color m_ink{}, m_accent{}, m_accent_ink{}, m_accent_second{};
+		bool m_lifted = false; // the first four as given, with lighter headers. otherwise they get darker, and the headers navy
 	};
 
-	enum class ui_preset : uint8_t { slate, vermilion, basalt, cinder, tundra, nebula, mint };
+	enum class ui_preset : uint8_t { slate, vermilion, basalt, cinder, tundra, nebula, mint, azure };
+	constexpr ui_preset default_ui_preset = ui_preset::azure;
 
 	s_ui_palette make_palette(ui_preset preset) noexcept;
 	s_ui_theme make_theme(const s_ui_palette& palette) noexcept;
@@ -96,9 +113,9 @@ namespace fgui {
 		float m_blade_width = 6.f;
 		float m_blade_height = 16.f;
 		float m_progress = 6.f;
-		float m_accent_bar_width = 3.f;
+		float m_accent_bar_width = 4.f;
 		float m_accent_bar_height = 14.f;
-		float m_scrollbar = 10.f;
+		float m_scrollbar = 4.f;        // thickness, up to 32. it lies in the middle of the free space beside the content, and is wider under the pointer
 		float m_tree_indent = 18.f;
 		float m_radius_mark = 3.f;
 		float m_radius_control = 4.f;
@@ -111,6 +128,7 @@ namespace fgui {
 		float m_popup_items = 8.f;      // rows of a list before it scrolls
 		float m_tooltip_width = 320.f;
 		float m_notice_width = 360.f;
+		float m_notice_bottom = 0.f;    // free below the notifications, for a status line of the application
 	};
 
 	enum class ui_density : uint8_t { normal, compact }; // compact has the text sizes and pitches of the model kit
@@ -200,7 +218,7 @@ namespace fgui {
 	using ui_painter = void (*)(c_ui_context& ui, const s_ui_paint& paint, void* user);
 
 	struct s_ui_style {
-		s_ui_theme m_theme = make_theme(make_palette(ui_preset::slate));
+		s_ui_theme m_theme = make_theme(make_palette(default_ui_preset));
 		s_ui_metrics m_metrics{};
 		s_ui_motion m_motion{};
 		const wchar_t* m_family = L"Segoe UI"; // copied by set_style, at most 63 characters

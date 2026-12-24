@@ -49,16 +49,30 @@ namespace fgui {
 		*/
 		void block_input(bool mouse, bool keyboard);
 
+		/*
+		* @brief Off by default. On: while a mouse button is held the window keeps the mouse (SetCapture), so a drag goes on outside of it.
+		* It is given back with the last button, on a lost focus and by capture_input(false). A window that takes the mouse itself keeps its
+		* own way. Needs capture_input(true), any thread can call it.
+		* Called on another thread than that of the window while the mouse is held, capture_input(false) and the destructor post
+		* WM_CANCELMODE to it: DefWindowProc gives the mouse back, a window that does not pass the message on keeps it.
+		*/
+		void set_mouse_capture(bool enabled) noexcept { m_capture_mouse = enabled; }
+
 		HWND get_window() const { return m_hwnd; }
 
 		// nonzero = the message is swallowed. runs on the window's thread, which is not the render thread for a host window
 		LRESULT window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 	private:
+		friend struct s_win32_input_access;
+
 		// an ansi window's WM_CHAR, in the code page of its keyboard layout
 		void add_ansi_char(WPARAM wparam);
 
 		HWND m_hwnd = nullptr;
 		c_input& m_input;
+
+		std::atomic<bool> m_capture_mouse = false;
+		bool m_has_mouse = false; // by m_capture_mouse and not by the host
 
 		char m_lead_byte = 0; // first half of a dbcs character, window thread only
 

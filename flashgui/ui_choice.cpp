@@ -5,7 +5,7 @@
 using namespace fgui;
 
 namespace {
-	constexpr float text_inset = 10.f; // of an entry
+	constexpr float text_inset = 10.f; // of an entry. the scrollbar lies in it
 	constexpr float arrow_width = 26.f; // of a combo, with the rim
 	constexpr float label_part = 0.4f; // like a slider
 	constexpr float list_padding = 1.f;
@@ -77,8 +77,8 @@ namespace {
 			state.m_records.back().m_keys |= keys_activate;
 
 		const float top = layout.m_start;
-		const bool scrolls = static_cast<float>(list.m_count) * list.m_pitch > static_cast<float>(view.height()) + ui_fit_slack;
-		const float right = view.m_right - (scrolls ? state.m_style.m_metrics.m_scrollbar : 0.f);
+		const s_ui_entry* const area = state.find(list.m_area);
+		const float right = view.m_right - (area && state.overflows(*area, static_cast<float>(view.height())) ? state.missing_lane(text_inset, view.width() - text_inset) : 0.f);
 		int under = -1;
 		if (item.m_hovered) {
 			const float row = std::floor((state.m_pointer.m_y - top) / list.m_pitch);
@@ -287,9 +287,10 @@ s_ui_result c_ui_context::list_box(c_ui_key key, int& index, const c_ui_items& i
 	const float inset = state.snap(metrics.m_border + list_padding); // the same at both sides
 	s_list list{ id, piece_id(id, ui_piece::body), items, entry_count(items.size()), metrics.m_item };
 	list.m_height = static_cast<float>((std::max)(visible_rows, 1)) * list.m_pitch;
-	const auto bounds = state.place(list.m_height + 2.f * inset);
+	const float height = list.m_height + 2.f * inset;
+	const auto bounds = state.centred(state.place(height + 2.f * metrics.m_focus), height); // with room for its ring, like a row
 	if (state.asks_width())
-		state.ask_width(widest(state, items, { metrics.m_text }) + 2.f * (text_inset + inset) + metrics.m_scrollbar);
+		state.ask_width(widest(state, items, { metrics.m_text }) + 2.f * (text_inset + inset) + state.missing_lane(text_inset));
 	const auto view = s_rectf::from_edges(bounds.m_left + inset, bounds.m_top + inset, (std::max)(bounds.m_right - inset, bounds.m_left + inset), bounds.m_bottom - inset);
 
 	const bool first = !state.called(id); // a second one with this key does not react
@@ -324,7 +325,7 @@ s_ui_result c_ui_context::list_box(c_ui_key key, int& index, const c_ui_items& i
 	{
 		const auto opened = state.hand_out();
 		if (first) {
-			scope->m_id = state.begin_scroll(list.m_area, key, view, 0.f) ? list.m_area : 0;
+			scope->m_id = state.begin_scroll(list.m_area, key, view, 0.f, view.m_right - text_inset) ? list.m_area : 0;
 			scope->m_has_clip = true;
 		} else {
 			state.m_renderer->push_clip_rect_f(view);
@@ -366,7 +367,7 @@ s_ui_result c_ui_context::combo(c_ui_key key, std::string_view label, int& index
 		field.m_left += width * label_part;
 		text.m_right = field.m_left - metrics.m_control_gap;
 	} else {
-		field = state.centred(state.place_below(line), metrics.m_combo);
+		field = state.place_under(text, state.label_line(), metrics.m_combo);
 	}
 
 	const auto item = state.add_item(key, ui_role::combo, field, field);
@@ -399,6 +400,7 @@ s_ui_result c_ui_context::combo(c_ui_key key, std::string_view label, int& index
 		frame.m_height = static_cast<float>((std::max)(count, 1)) * list.m_pitch;
 		frame.m_shown = (std::max)(std::floor(metrics.m_popup_items), 1.f) * list.m_pitch;
 		frame.m_padding = list_padding;
+		frame.m_beside = text_inset;
 		list.m_height = popup->m_drawn ? static_cast<float>(popup->m_view.height()) : (std::min)(frame.m_height, frame.m_shown);
 		if (hot >= 0)
 			frame.m_scrolled = offset_for(list, hot, 0.f);
@@ -413,7 +415,7 @@ s_ui_result c_ui_context::combo(c_ui_key key, std::string_view label, int& index
 			close_popups(state, depth);
 			commit(result, index, hot);
 			// a key after it is one for the closed combo. a press was aimed at the list that is gone
-			for (auto& event : state.m_edit.m_waiting)
+			for (auto& event : state.m_delayed)
 				if (event.m_owner == list.m_id)
 					event.m_owner = event.m_input.m_type == input_event_type::key_down ? item.m_id : ui_used;
 		} else {

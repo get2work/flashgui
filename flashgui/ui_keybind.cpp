@@ -162,6 +162,9 @@ namespace {
 		void tab(bool back);
 		bool acted(uint64_t owner); // a control that was called before this one
 		bool pressed_after(const s_ui_event& event) const;
+		bool stays_down(const s_ui_event& event) const;
+		void end(s_ui_event& event);
+		bool waited(const s_ui_event& event) const { return static_cast<size_t>(&event - m_state.m_events.data()) < m_state.m_first_event; }
 
 		s_ui_state& m_state;
 		const s_ui_item& m_item;
@@ -187,8 +190,8 @@ namespace {
 	void c_recorder::start(const s_input_event& event) {
 		m_result.m_activated = true;
 		auto& recordings = m_state.m_capture.m_recordings;
-		// the other one can still wait for its call
-		m_recording = recordings[0].m_id && recordings[0].m_frame == m_state.m_last_frame ? &recordings[1] : &recordings[0];
+		// another one can still wait for its call, or have begun in this frame
+		m_recording = std::find_if(std::begin(recordings), std::end(recordings) - 1, [&](const s_ui_recording& other) { return !other.m_id || other.m_frame < m_state.m_last_frame; });
 		*m_recording = {};
 		m_recording->m_id = m_item.m_id;
 		m_recording->m_held = event.m_modifiers;
@@ -289,6 +292,26 @@ namespace {
 		return std::any_of(&event + 1, end, [](const s_ui_event& later) { return later.m_input.m_type == input_event_type::mouse_down && !later.m_input.m_button; });
 	}
 
+	// the router was through the whole frame already. it has to be told only of a press that is held at the end of it, or the same key
+	// pressed once more would lose the owner that it got
+	bool c_recorder::stays_down(const s_ui_event& event) const {
+		const auto& raw = event.m_input;
+		const bool button = raw.m_type == input_event_type::mouse_down;
+		const s_ui_event* const end = m_state.m_events.data() + m_state.m_events.size();
+		return std::none_of(&event + 1, end, [&](const s_ui_event& later) {
+			const auto& other = later.m_input;
+			if (other.m_type == input_event_type::cancel)
+				return button || !ends_buttons_only(other.m_cancel);
+			return button ? other.m_type == input_event_type::mouse_up && other.m_button == raw.m_button
+				: other.m_type == input_event_type::key_up && other.m_key == raw.m_key;
+		});
+	}
+
+	void c_recorder::end(s_ui_event& event) {
+		event.m_ended = m_item.m_id;
+		event.m_ending = ui_ending::cancel;
+	}
+
 	// a release and the repeats go where the press went, also after the end of the recording
 	void c_recorder::follow_up(s_ui_event& event) {
 		const auto& raw = event.m_input;
@@ -300,23 +323,19 @@ namespace {
 			if (raw.m_type == input_event_type::key_up) {
 				m_claimed.reset(key);
 				m_passed.reset(key);
-				m_state.m_key_owners[key] = ui_nobody;
 			}
 		} else if (raw.m_type == input_event_type::mouse_up && ((m_claimed_buttons | m_passed_buttons) & bit)) {
 			event.m_owner = m_claimed_buttons & bit ? m_item.m_id : ui_nobody;
 			m_claimed_buttons &= ~bit;
 			m_passed_buttons &= ~bit;
-			m_state.m_ui_buttons &= ~bit;
 			if (m_state.m_exclusive.m_id == m_item.m_id)
 				m_state.m_exclusive.m_buttons &= ~bit;
 		} else if (raw.m_type == input_event_type::cancel) {
-			m_state.m_ui_buttons &= ~m_claimed_buttons;
+			if (m_recording && m_claimed_buttons) // the router ends it itself, once it knows of it
+				end(event);
 			m_claimed_buttons = m_passed_buttons = 0;
 			if (ends_buttons_only(raw.m_cancel))
 				return;
-			for (size_t i = 0; i < m_claimed.size(); ++i)
-				if (m_claimed[i])
-					m_state.m_key_owners[i] = ui_nobody;
 			m_claimed.reset();
 			m_passed.reset();
 		}
@@ -324,22 +343,22 @@ namespace {
 
 	// after the start in this frame: what the router would have given to the recording
 	void c_recorder::claim(s_ui_event& event) {
+		if (event.m_ended == m_item.m_id) // found out in the frame in which it waited
+			return;
 		const auto& raw = event.m_input;
 		const uint8_t bit = static_cast<uint8_t>(1 << raw.m_button);
-		const auto end = [&] {
-			event.m_ended = m_item.m_id;
-			event.m_ending = ui_ending::cancel;
-		};
 		switch (raw.m_type) {
 		case input_event_type::key_down:
 			if (raw.m_repeat || acted(event.m_owner))
 				return;
 			if (event.m_opened) // a field that Tab opened has the keyboard already
-				return end();
-			event.m_owner = m_state.m_key_owners[raw.m_key] = m_item.m_id;
+				return end(event);
+			event.m_owner = m_item.m_id;
 			m_claimed.set(raw.m_key);
+			if (stays_down(event))
+				m_state.m_key_owners[raw.m_key] = m_item.m_id;
 			if (raw.m_key == VK_ESCAPE)
-				return end();
+				return end(event);
 			m_tabbed |= raw.m_key == VK_TAB && !pressed_after(event);
 			if (raw.m_key == VK_APPS)
 				m_result.m_context = false;
@@ -351,17 +370,19 @@ namespace {
 		case input_event_type::mouse_down:
 			if (!raw.m_button) {
 				if (event.m_owner != m_item.m_id)
-					end();
+					end(event);
 				return;
 			}
-			if (raw.m_button == 1) {
-				m_state.m_right_press = 0;
+			if (raw.m_button == 1)
 				m_result.m_context = false;
-			}
 			event.m_owner = m_item.m_id;
 			m_claimed_buttons |= bit;
-			m_state.m_ui_buttons |= bit;
-			m_state.m_host_buttons &= ~bit;
+			if (stays_down(event)) {
+				m_state.m_ui_buttons |= bit;
+				m_state.m_host_buttons &= ~bit;
+				if (raw.m_button == 1)
+					m_state.m_right_press = 0;
+			}
 			if (m_state.m_exclusive.m_id == m_item.m_id)
 				m_state.m_exclusive.m_buttons |= bit;
 			break;
@@ -387,11 +408,12 @@ namespace {
 		const uint8_t key = raw.m_key, bit = static_cast<uint8_t>(1 << raw.m_button);
 		const uint64_t field = m_state.m_exclusive.m_id; // that a Tab came to
 		const auto give_to = [&](uint64_t owner) {
+			if (owner == ui_nobody && waited(event)) // the host was told that it is used
+				owner = ui_used;
 			event.m_owner = owner;
-			auto& holder = m_state.m_key_owners[key];
-			if (holder != ui_nobody) // it is down still
-				holder = owner;
 			m_passed[key] = owner == ui_nobody;
+			if (stays_down(event))
+				m_state.m_key_owners[key] = owner;
 		};
 		if (event.m_ended == m_item.m_id) {
 			if (raw.m_type != input_event_type::key_down || field)
@@ -432,11 +454,13 @@ namespace {
 			event.m_owner = field && !acted(field) ? field : ui_used;
 			break;
 		case input_event_type::mouse_down:
-			if (raw.m_button && !m_state.m_popups.top() && !m_state.top_record(m_state.m_last, event.m_position)) {
+			if (raw.m_button && !waited(event) && !m_state.m_popups.top() && !m_state.top_record(m_state.m_last, event.m_position)) {
 				event.m_owner = ui_nobody;
 				m_passed_buttons |= bit;
-				m_state.m_host_buttons |= m_state.m_ui_buttons & bit;
-				m_state.m_ui_buttons &= ~bit;
+				if (stays_down(event)) {
+					m_state.m_host_buttons |= bit;
+					m_state.m_ui_buttons &= ~bit;
+				}
 			}
 			break;
 		default:
@@ -453,22 +477,36 @@ namespace {
 		}
 		m_routed = m_recording != nullptr;
 		const bool began_before = m_routed;
+		// one call tells of one recording, the next one and all that belongs to it comes again
+		const s_ui_event* next = nullptr;
+		bool next_goes_on = false;
 		// a modifier can be let go of that the host has
 		if ((m_state.m_has_owned || m_recording) && m_item.m_id && m_item.m_enabled)
 			for (auto& event : m_state.m_events) {
 				follow_up(event);
-				const bool ended = event.m_ended == m_item.m_id;
 				if (m_recording) {
 					if (!m_routed)
 						claim(event);
 					take(event);
+				} else if (next_goes_on) {
+					if (!m_routed)
+						claim(event);
 				} else if (starts(event)) {
-					start(event.m_input);
-				} else if (m_routed) {
+					next_goes_on = reported(m_result);
+					if (!next_goes_on)
+						start(event.m_input);
+					else if (!next)
+						next = &event;
+				} else if (m_routed || waited(event)) {
 					pass_on(event);
 				}
-				m_routed &= !ended;
+				if (event.m_ended == m_item.m_id)
+					m_routed = next_goes_on = false;
+				if (event.m_input.m_type == input_event_type::cancel && !ends_buttons_only(event.m_input.m_cancel))
+					next_goes_on = false;
 			}
+		if (next)
+			postpone(m_state, m_item.m_id, next, true);
 		if (m_tabbed)
 			m_state.set_focus(m_item.m_id, true);
 		// a popup around it can have closed in the meantime
@@ -480,6 +518,129 @@ namespace {
 		if (m_recording->m_refused > 0.f)
 			m_state.redraw_after(m_recording->m_refused);
 	}
+}
+
+// only its release tells that a modifier was pressed for itself, and that is how keybind records it. what goes on in the ui by then comes first
+void s_ui_state::watch_modifiers(s_ui_event& event) noexcept {
+	const auto& raw = event.m_input;
+	auto& down = m_capture.m_down_modifiers;
+	auto& alone = m_capture.m_alone_modifier;
+	const uint8_t bit = modifier_of(plain_key(raw.m_key));
+	switch (raw.m_type) {
+	case input_event_type::key_down:
+		if (raw.m_repeat || (down & bit)) // polled keys have the left one beside the one that stands for both
+			break;
+		down |= bit;
+		alone = raw.m_modifiers & ~bit ? 0 : bit;
+		break;
+	case input_event_type::key_up:
+		if (!bit || (raw.m_modifiers & bit)) // the other one is still held
+			break;
+		event.m_alone = (alone & bit) && !m_exclusive.m_id && !m_popups.modal();
+		down &= ~bit;
+		alone &= ~bit;
+		break;
+	case input_event_type::mouse_down:
+	case input_event_type::wheel:
+	case input_event_type::cancel:
+		alone = 0;
+		break;
+	default:
+		break;
+	}
+}
+
+// the release has to belong to whom its press belonged
+static void follow_shortcut_buttons(s_ui_state& state) {
+	auto& capture = state.m_capture;
+	if (capture.m_shortcut_frame == state.m_frame)
+		return;
+	if (capture.m_shortcut_frame + 1 != state.m_frame)
+		capture.m_shortcut_buttons = 0; // nobody asked meanwhile, and it can be another press
+	capture.m_shortcut_frame = state.m_frame;
+	for (size_t i = state.m_first_event; i < state.m_events.size() && capture.m_shortcut_buttons; ++i) {
+		auto& event = state.m_events[i];
+		const auto& raw = event.m_input;
+		const uint8_t bit = static_cast<uint8_t>(1 << raw.m_button);
+		if (raw.m_type == input_event_type::cancel) {
+			capture.m_shortcut_buttons = 0;
+		} else if (raw.m_type == input_event_type::mouse_up && (capture.m_shortcut_buttons & bit)) {
+			event.m_owner = ui_used;
+			capture.m_shortcut_buttons &= ~bit;
+		}
+	}
+}
+
+// with its text, its repeats and its release
+static void use_press(s_ui_state& state, size_t index) {
+	auto& events = state.m_events;
+	const auto press = events[index].m_input;
+	const bool button = press.m_type == input_event_type::mouse_down;
+	bool types = !button;
+	events[index].m_owner = ui_used;
+	for (size_t i = index + 1; i < events.size(); ++i) {
+		auto& event = events[i];
+		const auto& raw = event.m_input;
+		if (raw.m_type == input_event_type::cancel)
+			return;
+		const bool own = button ? raw.m_type == input_event_type::mouse_up && raw.m_button == press.m_button
+			: (raw.m_type == input_event_type::key_down || raw.m_type == input_event_type::key_up) && raw.m_key == press.m_key;
+		types &= own || raw.m_type != input_event_type::key_down;
+		if (own || (types && raw.m_type == input_event_type::text))
+			event.m_owner = ui_used;
+		if (own && raw.m_type != input_event_type::key_down)
+			return;
+	}
+	if (button) {
+		state.m_capture.m_shortcut_buttons |= static_cast<uint8_t>(1 << press.m_button);
+	} else {
+		state.m_key_owners[press.m_key] = ui_used;
+		state.m_capture.m_shortcut_key = press.m_key;
+	}
+}
+
+// for what has the focus: a field opens by any sign, a number box by those of a number, a list jumps to a letter. the router knows it
+// only by the text, which can come a frame after its key
+static bool is_typed(const s_ui_state& state, const s_input_event& press) {
+	const uint8_t key = press.m_key, command = press.m_modifiers & (modifier_ctrl | modifier_alt | modifier_super);
+	const bool number = (key >= '0' && key <= '9') || (key >= VK_NUMPAD0 && key <= VK_NUMPAD9) || key == VK_SUBTRACT || key == VK_DECIMAL ||
+		key == VK_OEM_MINUS || key == VK_OEM_PERIOD || key == VK_OEM_COMMA;
+	const bool sign = number || key == VK_SPACE || (key >= 'A' && key <= 'Z') || (key >= VK_MULTIPLY && key <= VK_DIVIDE) || (key >= VK_OEM_1 && key <= VK_OEM_102);
+	if (!sign || command)
+		return false;
+	return std::any_of(state.m_last.begin(), state.m_last.end(), [&](const s_ui_record& record) {
+		const bool takes = (record.m_keys & keys_letters) || ((record.m_keys & keys_text) && (number || record.m_role == ui_role::text_field));
+		return takes && record.m_id == state.m_focus;
+	});
+}
+
+bool c_ui_context::shortcut_pressed(s_ui_shortcut shortcut) {
+	auto& state = *m_state;
+	const uint8_t key = plain_key(shortcut.m_key), bit = modifier_of(key);
+	if (!key)
+		return false;
+
+	follow_shortcut_buttons(state);
+	for (size_t i = state.m_first_event; i < state.m_events.size(); ++i) {
+		auto& event = state.m_events[i];
+		const auto& raw = event.m_input;
+		if (event.m_owner != ui_nobody)
+			continue;
+		if (bit) {
+			// not used: the program was told of the press before, and would wait for the release
+			if (raw.m_type == input_event_type::key_up && plain_key(raw.m_key) == key && !(shortcut.m_modifiers & ~bit) && std::exchange(event.m_alone, false))
+				return true;
+			continue;
+		}
+		if (raw.m_modifiers != shortcut.m_modifiers)
+			continue;
+		if ((raw.m_type == input_event_type::key_down && !raw.m_repeat && plain_key(raw.m_key) == key && !is_typed(state, raw)) ||
+			(raw.m_type == input_event_type::mouse_down && raw.m_button >= 2 && mouse_key(raw.m_button) == key)) {
+			use_press(state, i);
+			return true;
+		}
+	}
+	return false;
 }
 
 s_ui_shortcut_text fgui::shortcut_text(s_ui_shortcut shortcut) noexcept {

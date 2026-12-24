@@ -82,16 +82,18 @@ namespace fgui {
 		uint64_t m_blade_id = 0; // range slider that was used last, and which of its blades
 		uint8_t m_blade = 0;
 
-		// for the router, which begins the next frame with them
-		std::vector<s_ui_event> m_waiting; // see postpone
+		// for the router
 		std::vector<uint64_t> m_lost; // m_lost_id has room for one in a frame, the others follow
 		uint64_t m_closed = 0;   // the program closed its popup while it was typed in. it ends there as by a press outside
 		bool m_repeats = false;  // the last key that went down was a repeat, and so is the text that comes with it
 	};
 
-	// ui_values.cpp. one call reports one edit, so that m_committed always comes with the value that it is about. what a control gets
-	// after the end of one waits for the next frame, and nobody else sees it meanwhile. first: the first event to look at. menus: right
-	// clicks and the menu key as well, only before look_at, which tells them
+	// ui_values.cpp. an event comes again in the next frame, and has no meaning in this one. ends_now: but for the edit that it ended
+	void hold_back(s_ui_state& state, s_ui_event& event, bool ends_now);
+
+	// one call reports one edit, so that m_committed always comes with the value that it is about. what this control gets after the end of one
+	// waits for the next frame, and so does everything behind that, for whomever it is: the router has kept those who were called already out
+	// of it. first: the first event to look at. menus: right clicks and the menu key of this control as well, only before look_at, which tells them
 	void postpone(s_ui_state& state, uint64_t id, const s_ui_event* first, bool menus = false);
 	bool waits(const s_ui_state& state, uint64_t id) noexcept; // something will come for it in the next frame
 }
