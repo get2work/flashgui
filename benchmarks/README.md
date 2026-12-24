@@ -24,10 +24,10 @@ From the repository root in `cmd.exe`. The two variables are examples: any outpu
 set OUT=_scratch\bench\session1
 set REV=5886689 dirty
 x64\Release\flashgui_benchmarks.exe --list
-x64\Release\flashgui_benchmarks.exe --backend dx12 --workload ui_scroll --out %OUT% --revision "%REV%"
+x64\Release\flashgui_benchmarks.exe --backend dx12 --workload ui_scroll --out %OUT% --revision "%REV%" --hardware
 ```
 
-`--backend`, `--workload` and `--out` are required. Everything else has a default that is written to the outputs, so a run is reproduced from its meta file alone. In the table a word in capitals stands for a value.
+`--backend`, `--workload`, `--out` and a final `--hardware` are required. **It opens the graphics card and a window, so it needs an [agreed time slot](../docs/testing.md#tests-that-touch-the-desktop)**; without `--hardware` it ends with 2 before anything. Everything else has a default that is written to the outputs, so a run is reproduced from its meta file alone. In the table a word in capitals stands for a value.
 
 | Argument | Default | Meaning |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ x64\Release\flashgui_benchmarks.exe --backend dx12 --workload ui_scroll --out %O
 Run one process at a time and nothing else that uses the GPU. The whole matrix, typed at the prompt (double each `%b` and `%w` to `%%b` and `%%w` in a batch file):
 
 ```bat
-for %b in (dx11 dx12) do for %w in (empty ui_static ui_scroll text_handles text_family image_churn font_churn alt_textures alt_clips quads_large test_card) do x64\Release\flashgui_benchmarks.exe --backend %b --workload %w --out %OUT% --revision "%REV%"
+for %b in (dx11 dx12) do for %w in (empty ui_static ui_scroll text_handles text_family image_churn font_churn alt_textures alt_clips quads_large test_card) do x64\Release\flashgui_benchmarks.exe --backend %b --workload %w --out %OUT% --revision "%REV%" --hardware
 ```
 
 | Exit | Last line | Meaning |

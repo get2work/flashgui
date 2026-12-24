@@ -121,6 +121,7 @@ def launch(binary, out, job, revision, timeout):
 		'--run', job['run'], '--stats', job['stats'], '--seed', str(protocol['seed']), '--revision', revision]
 	if job['delay_ticks']:
 		command.extend(['--delay', job['delay'], '--delay-ticks', str(job['delay_ticks'])])
+	command.append('--hardware') # last, the program insists on it
 	start = time.monotonic_ns()
 	try:
 		done = subprocess.run(command, capture_output=True, timeout=timeout, shell=False)

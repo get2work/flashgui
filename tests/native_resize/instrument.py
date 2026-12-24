@@ -279,6 +279,9 @@ def instrument(source, work):
 	_edit(texts, 'gpu_fixture.cpp', [
 		('#include "gpu_fixture.h"', '#include "gpu_fixture.h"\n#include "probe.h"'),
 		('FAIL DX12 host completion', 'UNSAFE DX12 host completion'),
+		# the frozen fixture was written for the user's desktop. on the private one every Present says occluded
+		('FGUI_CHECK(m_swapchain->Present(0, 0) == S_OK);',
+			'{ const auto shown = m_swapchain->Present(0, 0); FGUI_CHECK(shown == S_OK || shown == DXGI_STATUS_OCCLUDED); }'),
 		('const auto hr = m_queue->Signal(m_fence.Get(), ++m_value);',
 			'const auto hr = @checked(operation, m_queue->Signal(m_fence.Get(), ++m_value));'),
 		('FGUI_HR(m_dx12->GetDeviceRemovedReason());\n\t\tFGUI_CHECK(m_fence->GetCompletedValue() != UINT64_MAX);',

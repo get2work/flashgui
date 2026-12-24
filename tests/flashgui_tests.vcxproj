@@ -83,6 +83,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="test.h" />
+    <ClInclude Include="desktop_batch.h" />
+    <ClInclude Include="graphics_card.h" />
     <ClInclude Include="gpu_fixture.h" />
     <ClInclude Include="hosted_dx12_cases.h" />
     <ClInclude Include="hosted_dx12_fixture.h" />
@@ -90,12 +92,17 @@
     <ClInclude Include="pixel_scene.h" />
     <ClInclude Include="gpu_watchdog.h" />
     <ClInclude Include="owned_process.h" />
+    <ClInclude Include="ui_fixture.h" />
     <ClInclude Include="retention_policy.h" />
     <ClCompile Include="runner.cpp" />
+    <ClCompile Include="case_needs.cpp" />
+    <ClCompile Include="batch_tests.cpp" />
+    <ClCompile Include="card_tests.cpp" />
     <ClCompile Include="legacy_consumer.cpp" />
     <ClCompile Include="renderer_tests.cpp" />
     <ClCompile Include="stats_tests.cpp" />
     <ClCompile Include="input_tests.cpp" />
+    <ClCompile Include="input_event_tests.cpp" />
     <ClCompile Include="ansi_tests.cpp" />
     <ClCompile Include="gpu_tests.cpp" />
     <ClCompile Include="dx11_wait_tests.cpp" />
@@ -103,6 +110,7 @@
     <ClCompile Include="lifecycle_tests.cpp" />
     <ClCompile Include="combination_tests.cpp" />
     <ClCompile Include="context_tests.cpp" />
+    <ClCompile Include="layer_tests.cpp" />
     <ClCompile Include="frame_outcome_tests.cpp" />
     <ClCompile Include="hosted_dx11_tests.cpp" />
     <ClCompile Include="hosted_dx12_fixture.cpp" />
@@ -114,6 +122,17 @@
     <ClCompile Include="hosted_fixture.cpp" />
     <ClCompile Include="hosted_frames_tests.cpp" />
     <ClCompile Include="retention_policy_tests.cpp" />
+    <ClCompile Include="rounded_tests.cpp" />
+    <ClCompile Include="ui_control_tests.cpp" />
+    <ClCompile Include="ui_notice_tests.cpp" />
+    <ClCompile Include="ui_behavior_tests.cpp" />
+    <ClCompile Include="ui_edit_tests.cpp" />
+    <ClCompile Include="ui_choice_tests.cpp" />
+    <ClCompile Include="ui_color_tests.cpp" />
+    <ClCompile Include="ui_layout_tests.cpp" />
+    <ClCompile Include="ui_pixel_tests.cpp" />
+    <ClCompile Include="ui_style_tests.cpp" />
+    <ClCompile Include="ui_tests.cpp" />
     <ClCompile Include="owned_tests.cpp" />
   </ItemGroup>
   <ItemGroup>

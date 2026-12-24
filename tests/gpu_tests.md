@@ -2,7 +2,7 @@
 
 These seven cases use the public FlashGUI entry points with **real D3D11 and D3D12 WARP devices**, not the CPU recorder. Each host owns its hidden, non-activated 96 × 64 popup, device, flip-discard swapchain and (DX12) creating direct queue. No desktop capture, input capture or hooks. Run in a separate test process, not alongside unrelated GPU work in the same process. Use Windows with WARP, Graphics Tools and Verdana installed.
 
-Build `flashgui_tests` as in [README](README.md), then run from the repository root in `cmd.exe`. Repeat with `Release` and check each exit code separately. Rerun twice to compare counts.
+Build `flashgui_tests` as in [README](README.md), then run from the repository root in `cmd.exe`. Each command goes through the [batch](README.md#desktop), on a private desktop: `Present` may answer `DXGI_STATUS_OCCLUDED`. Repeat with `Release` and check each exit code separately. Rerun twice to compare counts.
 
 ```bat
 x64\Debug\flashgui_tests.exe --case gpu_abandon_dx11

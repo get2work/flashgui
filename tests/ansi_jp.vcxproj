@@ -78,7 +78,10 @@
   <ItemGroup>
     <Manifest Include="ansi_jp.manifest" />
     <ClInclude Include="test.h" />
+    <ClInclude Include="desktop_batch.h" />
+    <ClInclude Include="graphics_card.h" />
     <ClCompile Include="runner.cpp" />
+    <ClCompile Include="case_needs.cpp" />
     <ClCompile Include="ansi_tests.cpp" />
   </ItemGroup>
   <ItemGroup>

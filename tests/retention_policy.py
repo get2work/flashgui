@@ -11,7 +11,7 @@ import subprocess
 
 here = Path(__file__).resolve().parent
 root = here.parent
-inputs = ('runner.cpp', 'test.h', 'retention_policy_tests.cpp', 'retention_policy.h')
+inputs = ('runner.cpp', 'desktop_batch.h', 'graphics_card.h', 'case_needs.cpp', 'test.h', 'retention_policy_tests.cpp', 'retention_policy.h')
 flags = {'Debug': ['/MTd', '/Od', '/D_DEBUG'], 'Release': ['/MT', '/O2', '/DNDEBUG']}
 
 
@@ -43,7 +43,7 @@ def build(out, configuration, *, overrides=None):
 		(out / name).write_bytes(overrides[name] if name in overrides else (here / name).read_bytes())
 	exe = out / 'retention_policy.exe'
 	command = ['cl', '/nologo', '/std:c++17', '/WX', '/W4', '/permissive-', '/EHsc', '/utf-8',
-		*flags[configuration], '/Fe:' + exe.name, 'runner.cpp', 'retention_policy_tests.cpp', '/link', '/WX']
+		*flags[configuration], '/Fe:' + exe.name, 'runner.cpp', 'case_needs.cpp', 'retention_policy_tests.cpp', '/link', '/WX']
 	try:
 		result = subprocess.run(command, cwd=out, env=environment(out), timeout=120,
 			stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

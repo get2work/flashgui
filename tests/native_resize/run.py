@@ -7,9 +7,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import desktop_batch
+
 root = here.parents[1]
 manifest_sha256 = '0250a328beafd1a8dea8aa934e50e51ceeb55896e6142164bcf7d3b9043c41b9'
 archives = {
@@ -17,6 +21,9 @@ archives = {
 	'Release': '14fecd623cbaf63edd40bf5f9167557995033f34de613f0753b3e14673263c0c',
 }
 
+
+# the present runner, not that of the frozen source: it keeps the workers off the graphics card
+support = [here.parent / name for name in ('runner.cpp', 'desktop_batch.h', 'graphics_card.h', 'test.h')]
 
 # the accepted source with phase 3 slice 1a, which left these modes as they were
 merged = dict(folder='merge1', manifest='3dc354eda99f212c0f3bac38b752f37e46beb7eb7415ba8e4d58676024f9f573', count=262, archives={
@@ -101,7 +108,7 @@ def compiler(source, work, archive, debug, worker, units):
 	link = ['/OPT:NOICF', '/OPT:NOREF'] if debug else ['/LTCG']
 	return ['cl', '/nologo', '/std:c++latest', '/permissive-', '/utf-8', '/EHsc', '/W3', '/WX', '/sdl',
 		*flags, '/DNOMINMAX', '/DUNICODE', '/D_UNICODE', '/I', work, '/I', here, '/I', lib, '/I', lib / 'include',
-		'/I', tests, '/I', deps / 'include', here / f'{worker}.cpp', tests / 'runner.cpp', *units, '/link', *link, archive,
+		'/I', tests, '/I', deps / 'include', here / f'{worker}.cpp', support[0], *units, '/link', *link, archive,
 		f'/LIBPATH:{deps / ("debug/lib" if debug else "lib")}', 'DirectX-Guids.lib', 'd3d11.lib', 'd3d12.lib',
 		'dxgi.lib', 'dxguid.lib', 'dcomp.lib', 'd3dcompiler.lib', 'dwrite.lib', 'user32.lib', 'gdi32.lib']
 
@@ -166,6 +173,15 @@ def fault_lines(case, count, pipeline=False):
 	return lines + ['[flashgui] Failed to recreate the render targets: ' + reason]
 
 
+def shutdown_lines(case, partial):
+	"""What surrounds the fault block of an owned worker that ends without a retry."""
+	site = case.removeprefix('shutdown_').split('_owned_')[0]
+	gets = 0 if site == 'assign' else int(site[-1])
+	end = 'abandon' if case == 'shutdown_get0_owned_2' else 'end'
+	return ['flush=release value=6', f'skipped {end} generation=1 assigned={int(site != "assign")} gets={gets} reused_rtv_prefix={gets if partial else 0}',
+		'flush=shutdown value=7', 'teardown complete caller=alive']
+
+
 def classify(case, expected_slots, code, text, pipeline=False):
 	if code is None:
 		return 'timeout'
@@ -189,6 +205,7 @@ def classify(case, expected_slots, code, text, pipeline=False):
 		start = trace.index(expected[0])
 		if trace[start:start + len(expected)] != expected:
 			return 'error'
+		around = trace[max(start - 1, 0):start] + [line for line in trace[start + len(expected):] if line]
 		del trace[start:start + len(expected)]
 	# only the exact fault block may contain a diagnostic
 	diagnostic = r'\[flashgui\]|\b(inject|fail|failed|warn|warning|error|HRESULT|mismatch|exception|fatal)\b|(?:D3D|DXGI) #'
@@ -209,10 +226,12 @@ def classify(case, expected_slots, code, text, pipeline=False):
 		return 'error'
 	if (healthy or owned) and not shutdown and retry != 'verified':
 		return 'error'
+	if owned and shutdown and around != shutdown_lines(case, partial == '1'):
+		return 'error'
 	red = partial == '1' or retry in ('false_ready', 'rejected')
 	if failed:
 		file = 'owned_probe.cpp' if owned else 'probe.cpp'
-		check = '!partial' if owned or shutdown else '!partial && safe && verified == next.BufferCount'
+		check = '!t.m_partial' if owned else '!partial' if shutdown else '!partial && safe && verified == next.BufferCount'
 		pattern = fr'FAIL {case}: {re.escape(file)}:[1-9][0-9]*: {re.escape(check)}'
 		return 'failed' if red and not healthy and re.fullmatch(pattern, markers[-2]) else 'error'
 	if red or markers[-2] != f'PASS {case}':
@@ -233,6 +252,7 @@ def run(args, matrix, module):
 	summary = dict(source=pins['folder'], configuration=args.configuration, owned=args.owned, selected=matrix, sha256=hashes, results=results,
 		unexpected=unexpected, exit=1)
 	try:
+		hashes.update({f'../{path.name}': digest(path) for path in support})
 		for name in ('run.py', 'owned_instrument.py' if args.owned else 'instrument.py', f'{worker}.cpp'):
 			hashes[name] = digest(here / name)
 		if (here / f'{worker}.h').exists():
@@ -254,25 +274,26 @@ def run(args, matrix, module):
 		if not exe.stat().st_size:
 			raise ValueError('empty worker executable')
 		hashes[f'work/{exe.name}'] = digest(exe)
-		for case in matrix:
-			if digest(exe) != hashes[f'work/{exe.name}']:
-				raise ValueError('worker executable changed')
-			log = out / f'{case}.log'
-			code = invoke([exe, '--case', case], work, log, 75)
-			hashes[log.name] = digest(log)
-			text = log.read_text(encoding='utf-8', errors='replace')
-			status = classify(case, 2 if case in module.FORMAT_CASES else 3, code, text, pipeline)
-			markers = [line for line in text.splitlines() if line.startswith(('RESIZE', 'UNSAFE'))]
-			results.append(dict(case=case, status=status, exit=code, log=log.name, markers=markers))
-			print(args.configuration, case, status, flush=True)
-			# a red that turns green, or fails in another way, needs a review just like a new red
-			if status in ('passed', 'failed') and hasattr(module, 'expected'):
-				found = re.search(r'partial=(.) .*retry=(\w+)', markers[0]).groups()
-				if found != module.expected(case):
-					unexpected.append(case)
-					print(f'{case}: expected partial, retry = {module.expected(case)}', flush=True)
-			if code not in (0, 1, 3):
-				break
+		with desktop_batch.c_batch(exe, out, len(matrix), limit=75, folder=work, injected=True) as batch:
+			for case in matrix:
+				if digest(exe) != hashes[f'work/{exe.name}']:
+					raise ValueError('worker executable changed')
+				log = out / f'{case}.log'
+				code = batch.run(case)
+				hashes[log.name] = digest(log)
+				text = desktop_batch.without_adapters(log.read_text(encoding='utf-8', errors='replace'))
+				status = classify(case, 2 if case in module.FORMAT_CASES else 3, code, text, pipeline)
+				markers = [line for line in text.splitlines() if line.startswith(('RESIZE', 'UNSAFE'))]
+				results.append(dict(case=case, status=status, exit=code, log=log.name, markers=markers))
+				print(args.configuration, case, status, flush=True)
+				# a red that turns green, or fails in another way, needs a review just like a new red
+				if status in ('passed', 'failed') and hasattr(module, 'expected'):
+					found = re.search(r'partial=(.) .*retry=(\w+)', markers[0]).groups()
+					if found != module.expected(case):
+						unexpected.append(case)
+						print(f'{case}: expected partial, retry = {module.expected(case)}', flush=True)
+				if code not in (0, 1, 3):
+					break
 		passed = sum(r['status'] == 'passed' for r in results)
 		skipped = sum(r['status'] == 'skipped' for r in results)
 		failed = len(results) - passed - skipped

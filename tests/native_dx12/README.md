@@ -16,7 +16,7 @@ python -B tests\native_dx12\run.py run _scratch\<label>\build --out _scratch\<la
 python -B tests\native_dx12\run.py compare BEFORE _scratch\<label>\traces --source SOURCE
 ```
 
-`SOURCE` is any tree with `flashgui/` and `tests/`. Repeat with `Release` and its own BEFORE. A build takes about 30 s, a run about 30 s. Exit 0 is green or identical, 1 failed or different, 2 a refused input, 3 the debug layer is missing.
+`SOURCE` is any tree with `flashgui/`; the test runner is always the one beside the harness. `run` needs an [agreed time slot](../../docs/testing.md#tests-that-touch-the-desktop) and starts the cases through the [batch](../README.md#desktop), all on one private desktop; `--max N` takes only the first cases. **Keep BEFORE**: `run BUILD --against BEFORE --out NEW` checks it before anything starts, then compares, so nobody records it twice. Repeat with `Release` and its own BEFORE. A build takes about 30 s, a run about 30 s. Exit 0 is green or identical, 1 failed or different, 2 a refused input, 3 the debug layer is missing.
 
 `compare` refuses an AFTER that was not recorded from exactly the present files of `SOURCE` with the present harness, sides recorded by different harness files or configurations, incomplete or red runs, and traces edited after the run. It names every input that differs and the first differing line of each trace. **After changing a harness file, record BEFORE again. Traces depend on the machine** (WARP version, font files): record both sides on one.
 

@@ -1,5 +1,6 @@
 #include "hosted_dx12_fixture.h"
 #include "test.h"
+#include "graphics_card.h"
 #include <intrin.h>
 #include <algorithm>
 #include <array>
@@ -642,7 +643,7 @@ namespace fgui::tests {
 				// some libraries import by ordinal, d3d12.lib for example
 				const char* const name = IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal) ? nullptr : reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData)->Name;
 				const auto found = std::find_if(std::begin(imports), std::end(imports), [&](const char* each) {
-					return name ? !std::strcmp(each, name) : module && reinterpret_cast<void*>(GetProcAddress(module, each)) == *entries;
+					return name ? !std::strcmp(each, name) : module && reinterpret_cast<const void*>(GetProcAddress(module, each)) == card::native_of(*entries);
 				});
 				if (found == std::end(imports))
 					continue;

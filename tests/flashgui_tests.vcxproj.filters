@@ -9,6 +9,12 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="graphics_card.h">
+      <Filter>runner</Filter>
+    </ClInclude>
+    <ClInclude Include="desktop_batch.h">
+      <Filter>runner</Filter>
+    </ClInclude>
     <ClInclude Include="test.h">
       <Filter>runner</Filter>
     </ClInclude>
@@ -33,9 +39,21 @@
     <ClInclude Include="owned_process.h">
       <Filter>cases</Filter>
     </ClInclude>
+    <ClInclude Include="ui_fixture.h">
+      <Filter>cases</Filter>
+    </ClInclude>
     <ClInclude Include="retention_policy.h">
       <Filter>cases</Filter>
     </ClInclude>
+    <ClCompile Include="case_needs.cpp">
+      <Filter>runner</Filter>
+    </ClCompile>
+    <ClCompile Include="card_tests.cpp">
+      <Filter>runner</Filter>
+    </ClCompile>
+    <ClCompile Include="batch_tests.cpp">
+      <Filter>runner</Filter>
+    </ClCompile>
     <ClCompile Include="runner.cpp">
       <Filter>runner</Filter>
     </ClCompile>
@@ -49,6 +67,9 @@
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="input_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="input_event_tests.cpp">
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="ansi_tests.cpp">
@@ -70,6 +91,9 @@
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="context_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="layer_tests.cpp">
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="frame_outcome_tests.cpp">
@@ -103,6 +127,39 @@
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="retention_policy_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="rounded_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_control_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_notice_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_behavior_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_edit_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_choice_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_color_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_layout_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_pixel_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_style_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_tests.cpp">
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="owned_tests.cpp">

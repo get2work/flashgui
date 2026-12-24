@@ -25,22 +25,14 @@ namespace fgui::tests {
 
 	// from any other case a skip is a failure, or a missing capability would look like an ordinary run
 	inline void run_dx12_case(const char* name, void (*worker)()) {
-		bool child = false;
-		try {
-			child = owned_worker(name);
-		} catch (const std::exception&) {
-			throw; // what the child reported
-		} catch (...) {
-			if (may_skip(name))
-				throw;
-			throw std::runtime_error("skipped or not isolated, which is no result here. is a debug layer or the private desktop missing?");
-		}
-		if (child)
+		if (!may_skip(name))
+			forbid_skips();
+		if (owned_worker(name))
 			worker();
 	}
 }
 
-// shared by the hosted d3d12 cases. every case runs in a child on a private desktop
+// shared by the hosted d3d12 cases. every case runs in a process of its own
 #define FGUI_DX12_TEST(name) \
 	static void name##_worker(); \
 	FGUI_TEST(name) { ::fgui::tests::run_dx12_case(#name, name##_worker); } \

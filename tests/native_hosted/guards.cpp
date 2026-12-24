@@ -16,15 +16,23 @@ namespace fgui::tests::hosted {
 		ComPtr<IDXGISwapChain3> m_chain;
 	};
 
-	static s_native_set make_set() {
+	// a window only for those that need the swapchain, the others run without a desktop
+	static s_native_set make_set(bool chain) {
 		s_native_set set;
-		set.m_hwnd = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", nullptr, WS_POPUP, 0, 0, 96, 64, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+		if (chain)
+			set.m_hwnd = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", nullptr, WS_POPUP, 0, 0, 96, 64, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		checked(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context), "device");
 		checked(device.As(&set.m_device), "ID3D11Device1");
 		checked(context.As(&set.m_immediate), "ID3D11DeviceContext1");
 		checked(CreateDXGIFactory2(0, IID_PPV_ARGS(&set.m_factory)), "IDXGIFactory5");
+		name_host("device", set.m_device.Get());
+		name_host("immediate", set.m_immediate.Get());
+		name_host("factory", set.m_factory.Get());
+		if (!chain)
+			return set;
+
 		DXGI_SWAP_CHAIN_DESC1 desc{};
 		desc.Width = 96;
 		desc.Height = 64;
@@ -36,15 +44,12 @@ namespace fgui::tests::hosted {
 		ComPtr<IDXGIDevice> dxgi;
 		ComPtr<IDXGIAdapter> adapter;
 		ComPtr<IDXGIFactory2> factory;
-		ComPtr<IDXGISwapChain1> chain;
+		ComPtr<IDXGISwapChain1> created;
 		checked(device.As(&dxgi), "IDXGIDevice");
 		checked(dxgi->GetAdapter(&adapter), "adapter");
 		checked(adapter->GetParent(IID_PPV_ARGS(&factory)), "factory");
-		checked(factory->CreateSwapChainForHwnd(device.Get(), set.m_hwnd, &desc, nullptr, nullptr, &chain), "swapchain");
-		checked(chain.As(&set.m_chain), "IDXGISwapChain3");
-		name_host("device", set.m_device.Get());
-		name_host("immediate", set.m_immediate.Get());
-		name_host("factory", set.m_factory.Get());
+		checked(factory->CreateSwapChainForHwnd(device.Get(), set.m_hwnd, &desc, nullptr, nullptr, &created), "swapchain");
+		checked(created.As(&set.m_chain), "IDXGISwapChain3");
 		name_host("chain", set.m_chain.Get());
 		return set;
 	}
@@ -70,7 +75,7 @@ namespace fgui::tests::hosted {
 	// null arguments: a call that got through would fail or crash, which is no finding either
 	template <typename t, typename result, typename... args>
 	static void call(result (STDMETHODCALLTYPE t::*method)(args...)) {
-		auto set = make_set();
+		auto set = make_set(std::is_base_of_v<t, IDXGISwapChain3>);
 		auto* object = pick<t>(set);
 		c_scope scope("guard", rules::hosted);
 		(object->*method)(dummy<args>()...);
@@ -106,6 +111,7 @@ namespace fgui::tests::hosted {
 	FORBID_FREE(create_window, CreateWindowExW(0, nullptr, nullptr, 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr))
 	FORBID_FREE(destroy_window, DestroyWindow(nullptr))
 	FORBID_FREE(show_window, ShowWindow(nullptr, SW_HIDE))
+	FORBID_FREE(set_cursor, SetCursor(nullptr))
 	FORBID_FREE(set_window_long, SetWindowLongPtrW(nullptr, GWLP_WNDPROC, 0))
 	FORBID_FREE(set_window_long_a, SetWindowLongPtrA(nullptr, GWLP_WNDPROC, 0))
 	FORBID_FREE(create_event, CreateEventW(nullptr, FALSE, FALSE, nullptr))
@@ -115,7 +121,7 @@ namespace fgui::tests::hosted {
 
 	// a newer interface could submit or flush through a method that no hook knows
 	static void query_unobserved() {
-		auto set = make_set();
+		auto set = make_set(false);
 		c_scope scope("guard", rules::hosted);
 		ComPtr<ID3D11DeviceContext3> context;
 		set.m_immediate.As(&context);
@@ -125,7 +131,7 @@ namespace fgui::tests::hosted {
 
 	// what slice C has to do is allowed: read state, create resources, upload, bind, draw, restore. nothing may fire
 	static void allowed() {
-		auto set = make_set();
+		auto set = make_set(false);
 		{
 			c_scope scope("allowed", rules::hosted);
 			ComPtr<ID3D11Device> device;

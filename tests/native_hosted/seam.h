@@ -25,6 +25,7 @@ extern "C" {
 		HWND parent, HMENU menu, HINSTANCE instance, void* parameter) noexcept;
 	BOOL probe_destroy_window(HWND hwnd) noexcept;
 	BOOL probe_show_window(HWND hwnd, int command) noexcept;
+	HCURSOR probe_set_cursor(HCURSOR cursor) noexcept;
 	LONG_PTR probe_set_window_long(HWND hwnd, int index, LONG_PTR value) noexcept;
 	LONG_PTR probe_set_window_long_a(HWND hwnd, int index, LONG_PTR value) noexcept;
 	HANDLE probe_create_event(SECURITY_ATTRIBUTES* security, BOOL manual, BOOL signaled, const wchar_t* name) noexcept;
@@ -52,6 +53,7 @@ extern "C" {
 #define CreateWindowExW probe_create_window
 #define DestroyWindow probe_destroy_window
 #define ShowWindow probe_show_window
+#define SetCursor probe_set_cursor
 #define SetWindowLongPtrW probe_set_window_long
 #define SetWindowLongPtrA probe_set_window_long_a
 #define CreateEventW probe_create_event

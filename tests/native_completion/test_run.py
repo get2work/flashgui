@@ -238,6 +238,7 @@ class c_launcher(unittest.TestCase):
 		for context in (patch.multiple(run, root=self.root, here=self.here),
 			patch.multiple(run.resize, root=self.root, here=self.here, manifest_sha256=run.resize.digest(self.manifest), archives=archives),
 			patch.dict(os.environ, VSCMD_ARG_TGT_ARCH='x64', CL='/bad', _CL_='/bad', LINK='/bad', _LINK_='/bad'),
+			patch.object(run.desktop_batch, 'c_batch', run.desktop_batch.stand_in(run.resize.invoke)),
 			patch.object(subprocess, 'run', self.execute), redirect_stdout(StringIO()), redirect_stderr(StringIO())):
 			stack.enter_context(context)
 
@@ -265,7 +266,7 @@ def instrument(source, work):
 			self.assertIn(self.source / 'x64' / ('Release' if owned else 'Debug') / 'flashgui.lib', command)
 			self.assertEqual(command[command.index('/I') + 1], cwd)
 			self.assertEqual([p for p in command if str(p).endswith('.cpp')],
-				[self.here / f'{worker}.cpp', self.source / 'tests/runner.cpp', cwd / 'backend.cpp'])
+				[self.here / f'{worker}.cpp', run.resize.support[0], cwd / 'backend.cpp'])
 			(cwd / f'{worker}.exe').write_bytes(b'fake')
 			code, text = self.compiler, 'compiler log\n'
 		else:

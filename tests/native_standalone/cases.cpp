@@ -389,7 +389,7 @@ namespace fgui::tests::standalone {
 
 	static void refused_object(part which) {
 		const c_companion companion;
-		s_allocation found;
+		const void* found = nullptr;
 		{
 			c_context context;
 			c_app app(&context);
@@ -1981,7 +1981,7 @@ namespace fgui::tests::standalone {
 		state("end");
 	}
 
-	static s_allocation renderer_allocation() {
+	static const void* renderer_allocation() {
 		c_context context;
 		c_app app(&context);
 		record_allocations(true);

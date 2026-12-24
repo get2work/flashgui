@@ -12,12 +12,21 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\graphics_card.h">
+      <Filter>runner</Filter>
+    </ClInclude>
+    <ClInclude Include="..\desktop_batch.h">
+      <Filter>runner</Filter>
+    </ClInclude>
     <ClInclude Include="..\test.h">
       <Filter>runner</Filter>
     </ClInclude>
     <ClInclude Include="..\owned_process.h">
       <Filter>runner</Filter>
     </ClInclude>
+    <ClCompile Include="..\case_needs.cpp">
+      <Filter>runner</Filter>
+    </ClCompile>
     <ClCompile Include="..\runner.cpp">
       <Filter>runner</Filter>
     </ClCompile>

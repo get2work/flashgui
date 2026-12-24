@@ -101,15 +101,24 @@ class c_results(unittest.TestCase):
 			('shutdown_get0_owned_2', 2, 'inject GetBuffer(0)', 'Failed to get back buffer 0, HRESULT: -2147467259'),
 			('shutdown_get2_owned_3', 3, 'inject GetBuffer(2)', 'Failed to get back buffer 2, HRESULT: -2147467259')):
 			file = 'owned_probe.cpp' if '_owned_' in case else 'probe.cpp'
-			text = f'{marker}\n{diagnostic}{reason}\nRESIZE case={case} injected=1 partial=1 blocked=1 retry=shutdown slots=0\n'
-			failure = text + f'FAIL {case}: {file}:20: !partial\n' + failed
+			owned = '_owned_' in case
+			check = '!t.m_partial' if owned else '!partial'
+
+			def text(partial):
+				before, *after = run.shutdown_lines(case, partial) if owned else ('flush', '')
+				return '\n'.join([before, marker, diagnostic + reason, '', *after, f'RESIZE case={case} injected=1 partial={partial} blocked=1 retry=shutdown slots=0', ''])
+
+			failure = text(1) + f'FAIL {case}: {file}:20: {check}\n' + failed
 			self.assertEqual(run.classify(case, count, 1, failure), 'failed')
-			success = text.replace('partial=1', 'partial=0') + f'PASS {case}\n' + passed
+			success = text(0) + f'PASS {case}\n' + passed
 			self.assertEqual(run.classify(case, count, 0, success), 'passed')
+			if owned:
+				for old, new in (('flush=release value=6\n', ''), ('value=7', 'value=8'), ('caller=alive\n', 'caller=alive\nmore\n'), ('generation=1', 'generation=2')):
+					self.assertEqual(run.classify(case, count, 0, success.replace(old, new)), 'error')
 			for bad in (failure.replace('slots=0', 'slots=3'), failure.replace('partial=1', 'partial=0'),
 				failure.replace('blocked=1', 'blocked=0'), failure.replace('injected=1', 'injected=0'),
-				failure.replace('shutdown slots=0', f'verified slots={count}'), failure.replace('!partial', assertion),
-				failure.replace(marker, 'inject assign wrong'), failure.replace('!partial', 'balanced')):
+				failure.replace('shutdown slots=0', f'verified slots={count}'), failure.replace(check, assertion),
+				failure.replace(marker, 'inject assign wrong'), failure.replace(check, 'balanced')):
 				self.assertEqual(run.classify(case, count, 1, bad), 'error')
 		self.assertEqual(run.classify('slot_list', 3, 1, red.replace('false_ready', 'shutdown')), 'error')
 
@@ -203,6 +212,7 @@ class c_runner(unittest.TestCase):
 					[f'{worker}.cpp', 'runner.cpp', 'fixture.cpp'])
 				(cwd / f'{worker}.exe').write_bytes(b'fake')
 				code, text = 0, 'compiled\n'
+				self.assertIn(run.support[0], command) # it keeps the worker off the graphics card
 			else:
 				self.assertEqual(command[:2], [cwd / f'{worker}.exe', '--case'])
 				self.assertEqual(timeout, 75)
@@ -215,7 +225,8 @@ class c_runner(unittest.TestCase):
 		out = run.root / '_scratch/logs'
 		args = ['_scratch/night2/source', '--configuration', 'Debug', '--out', str(out)]
 		with patch.dict(sys.modules, instrument=module, owned_instrument=owned), redirect_stdout(StringIO()), \
-			patch.dict(os.environ, VSCMD_ARG_TGT_ARCH='x64'), patch.object(subprocess, 'run', execute):
+			patch.dict(os.environ, VSCMD_ARG_TGT_ARCH='x64'), patch.object(subprocess, 'run', execute), \
+			patch.object(run.desktop_batch, 'c_batch', run.desktop_batch.stand_in(run.invoke)):
 			self.assertEqual(run.main(args), 1)
 			outputs['slot_list'] = (3, skip)
 			self.assertEqual(run.main(args[:-1] + ['_scratch/skip', '--case', 'slot_list']), 3)

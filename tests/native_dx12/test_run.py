@@ -71,7 +71,7 @@ class comparing(unittest.TestCase):
 		self.addCleanup(folder.cleanup)
 		self.m_root = Path(folder.name)
 		self.m_source = self.m_root / 'tree'
-		for name in ('flashgui/dx12_a.cpp', *run.support):
+		for name in ('flashgui/dx12_a.cpp',):
 			(self.m_source / name).parent.mkdir(parents=True, exist_ok=True)
 			(self.m_source / name).write_text(name)
 		self.m_before, self.m_after = (self.record(name, {'a': '1\n2\n', 'b': '1\n'}) for name in ('before', 'after'))
@@ -82,8 +82,9 @@ class comparing(unittest.TestCase):
 		for case, text in traces.items():
 			(out / f'{case}.trace').write_bytes(text.encode())
 		side = dict(configuration='Debug', complete=True, exit=0,
-			inputs={name: run.digest(self.m_source / name) for name in ('flashgui/dx12_a.cpp', *run.support)},
-			harness={'worker.exe': name} | {f'harness/{name}': run.digest(run.here / name) for name in run.harness},
+			inputs={name: run.digest(self.m_source / name) for name in ('flashgui/dx12_a.cpp',)},
+			harness={'worker.exe': name} | {f'harness/{name}': run.digest(run.here / name) for name in run.harness} |
+				{f'support/{name}': run.digest(run.here.parent / name) for name in run.support},
 			results=[dict(case=case, sha256=run.digest(out / f'{case}.trace')) for case in traces])
 		(out / 'summary.json').write_text(json.dumps(side | changes))
 		return out
@@ -133,6 +134,68 @@ class comparing(unittest.TestCase):
 		(self.m_before / 'a.trace').write_bytes(b'1\n3\n')
 		with self.assertRaisesRegex(ValueError, 'changed since the run'):
 			self.compare()
+
+
+class running(unittest.TestCase):
+	"""run() with a worker that is a function, up to the comparison with kept traces."""
+	def setUp(self):
+		scratch = run.root / '_scratch/tracer-tests'
+		scratch.mkdir(parents=True, exist_ok=True)
+		folder = tempfile.TemporaryDirectory(dir=scratch)
+		self.addCleanup(folder.cleanup)
+		self.m_folder = Path(folder.name)
+		self.m_build = self.m_folder / 'build'
+		self.m_build.mkdir()
+		(self.m_build / 'worker.exe').write_bytes(b'not executable')
+		pins = {'worker.exe': run.digest(self.m_build / 'worker.exe')} | {f'harness/{name}': run.digest(run.here / name) for name in run.harness}
+		pins |= {f'support/{name}': run.digest(run.here.parent / name) for name in run.support}
+		run.save(self.m_build / 'build.json', dict(configuration='Debug', mutant=None, inputs={}, sha256=pins, exit=0))
+		self.m_cases, self.m_text, self.m_started = ['a', 'b', 'c'], 'x\nEND\n', []
+
+	def worker(self, command, folder, log, limit):
+		case = command[2]
+		self.m_started.append(case)
+		log.write_text(f'PASS {case}\n')
+		(folder / f'{case}.trace').write_text(self.m_text, newline='\n')
+		return 0
+
+	def launch(self, name, **changes):
+		listed = SimpleNamespace(stdout='\n'.join(self.m_cases))
+		args = SimpleNamespace(**dict(dict(build=self.m_build, out=self.m_folder / name, case=None, max=None, total=60, against=None), **changes))
+		with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(run.subprocess, 'run', return_value=listed), \
+			mock.patch.object(run.desktop_batch, 'c_batch', run.desktop_batch.stand_in(self.worker)):
+			return run.run(args)
+
+	def test_complete(self):
+		self.assertEqual(self.launch('all'), 0)
+		self.assertEqual(self.m_started, self.m_cases)
+		self.assertTrue(json.loads((self.m_folder / 'all/summary.json').read_text())['complete'])
+
+	def test_some(self):
+		self.assertEqual(self.launch('some', max=2), 0)
+		self.assertEqual(self.m_started, ['a', 'b'])
+		self.assertFalse(json.loads((self.m_folder / 'some/summary.json').read_text())['complete'])
+
+	def test_against(self):
+		self.assertEqual((self.launch('kept'), self.launch('same', against=self.m_folder / 'kept')), (0, 0))
+		self.assertEqual(self.launch('part', max=1, against=self.m_folder / 'kept'), 0)
+		self.m_text = 'y\nEND\n'
+		self.assertEqual(self.launch('other', against=self.m_folder / 'kept'), 1)
+		# refused before anything is started
+		self.m_started.clear()
+		(self.m_folder / 'kept/a.trace').write_text('edited')
+		with self.assertRaisesRegex(ValueError, 'changed since the run'):
+			self.launch('late', against=self.m_folder / 'kept')
+		self.assertEqual(self.m_started, [])
+
+	def test_stopped(self):
+		def stop(*_):
+			raise run.desktop_batch.c_stopped('dwm.exe')
+
+		self.worker = stop
+		with self.assertRaises(ValueError):
+			self.launch('stopped')
+		self.assertEqual(json.loads((self.m_folder / 'stopped/summary.json').read_text())['exit'], 2)
 
 
 if __name__ == '__main__':

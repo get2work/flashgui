@@ -55,11 +55,6 @@ namespace fgui::tests::standalone {
 		UINT64 m_held = 0; // bytes of the buffers, textures, descriptors and swapchains that the library has now
 	};
 
-	struct s_allocation {
-		size_t m_size = 0;
-		UINT m_nth = 0; // among those of its size within one initialize
-	};
-
 	// names the public call that is running, for every INJECT and FINDING line
 	class c_scope {
 	public:
@@ -121,9 +116,11 @@ namespace fgui::tests::standalone {
 	[[noreturn]] void unreached() noexcept;
 
 	void record_allocations(bool enabled) noexcept;
-	s_allocation locate(const void* object) noexcept;
-	// throws bad_alloc from that allocation in each of the next `times` initialize calls
-	void refuse(const s_allocation& entry, const char* type, UINT times, bool gated) noexcept;
+	// the place in the library that allocated it, which may not have allocated anything else. a size would not do, that changes
+	// with every member and can be shared
+	const void* locate(const void* object) noexcept;
+	// throws bad_alloc there in each of the next `times` initialize calls
+	void refuse(const void* site, const char* type, UINT times, bool gated) noexcept;
 
 	// keeps that block when the library frees it, filled with a pattern, and hands it out again for the next request of its
 	// size. a real heap gives the same address back only now and then

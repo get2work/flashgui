@@ -19,9 +19,9 @@ python -B tests\native_hosted\run.py run _scratch\<label>\build --out _scratch\<
 python -B tests\native_hosted\run.py compare _scratch\<before>\traces _scratch\<label>\traces --source .
 ```
 
-Tool lock `msbuild` for `build`. `run` takes about 60 s for 82 cases. `SOURCE` is any tree with `flashgui/` and `tests/`. Exit 0 is green or identical, 1 failed or different, 2 a refused input, 3 the debug layer is missing. `compare` refuses sides recorded by different harness files, so record "before" again after changing one. **Traces depend on the machine** (fonts, WARP version): record both sides on one. `--source DIR` also refuses an "after" that was not recorded from exactly the present files of `DIR` with the present harness. Debug and Release leave the same traces.
+Tool lock `msbuild` for `build`. `run` takes about 60 s for 83 cases. `SOURCE` is any tree with `flashgui/`; the test runner is always the one beside the harness. `run` needs an [agreed time slot](../../docs/testing.md#tests-that-touch-the-desktop) and starts the cases through the [batch](../README.md#desktop), all on one private desktop. The 38 cases that make no window run without a desktop; if one tries, it ends with `REFUSED` and exit 5. `--max N` takes only the first cases. **Keep BEFORE**: `run BUILD --against BEFORE --out NEW` checks it before anything starts, then compares. **Debug is enough**, both configurations write the same traces; Release once before a release. Exit 0 is green or identical, 1 failed or different, 2 a refused input, 3 the debug layer is missing. `compare` refuses sides recorded by different harness files, so record "before" again after changing one. **Traces depend on the machine** (fonts, WARP version): record both sides on one. `--source DIR` also refuses an "after" that was not recorded from exactly the present files of `DIR` with the present harness. Debug and Release leave the same traces.
 
-**Recorded on 2026-12-22 after slice C:** "before" is the frozen tree of slice 1a step 1d, with the DX11 backend from before the seam and the same `window.cpp` as the live tree. All 82 traces are identical in Debug and in Release. `compare` names the inputs that differ: the seam, slice C and nothing else.
+**Recorded on 2026-12-22 after slice C:** "before" is the frozen tree of slice 1a step 1d, with the DX11 backend from before the seam and the same `window.cpp` as the live tree. All 82 traces of that version are identical in Debug and in Release. `compare` names the inputs that differ: the seam, slice C and nothing else.
 
 ## How it observes
 
@@ -52,7 +52,7 @@ The modes are `standalone`, `window` (caller window), `composition` (per-pixel a
 ## Controls
 
 - **`rules_external`, `rules_frame`:** today's external backend under the hosted rules. Found at `CreateDeferredContext` and, with setup exempt, at `CreateRenderTargetView`.
-- **`guard_*` (42):** the test itself makes each forbidden call, or asks for an unknown interface. Each must be found at its own call. They say nothing about the library.
+- **`guard_*` (43):** the test itself makes each forbidden call, or asks for an unknown interface. Each must be found at its own call. They say nothing about the library.
 - **`rules_allowed`:** the reads, uploads and bindings that a hosted frame needs do not trip a rule.
 - **`build --mutant NAME`:** ten one-line changes to the backend, such as a missing blend state, two swapped calls or another release order. `compare` must report each as different.
 

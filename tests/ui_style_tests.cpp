@@ -1,0 +1,1656 @@
+#include "hosted_dx12_cases.h"
+#include "../flashgui/backend.h"
+#include "../flashgui/resources.h"
+#include "../flashgui/ui_paint.h"
+#include <crtdbg.h>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <string>
+
+namespace {
+	using namespace fgui;
+	using namespace fgui::tests;
+
+	constexpr size_t role_count = static_cast<size_t>(ui_color::count);
+	constexpr ui_preset presets[] = { ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint };
+
+	// what derive() of the accepted mockup prints, in the order of ui_color
+	constexpr uint32_t expected_values[][role_count] = {
+		{ // slate
+			0x090B0E, 0x0B0D11, 0x12151A, 0x1D2126, 0x171A1F, 0x090B0E, 0x191D24, 0x1F232A, 0x2A2E35, 0x1F232A,
+			0x373B43, 0x2D3138, 0x15191F, 0x14181E, 0x292C30, 0x3B3D42, 0x6B7076, 0xE2E8F0, 0x999EA5, 0x878C93,
+			0x656970, 0x0A0E16, 0x77A1D6, 0x384B64, 0xDC80AD, 0xA7C1E2, 0x2A384A, 0x18202A, 0x1A2029, 0x292D34,
+			0x3C4F68, 0x313F52, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+		},
+		{ // vermilion
+			0x060709, 0x080A0C, 0x0E0F13, 0x1A1C20, 0x141519, 0x060709, 0x13151A, 0x1A1C21, 0x25272D, 0x1A1C21,
+			0x33353B, 0x282B30, 0x111317, 0x101216, 0x282A2C, 0x3A3C3F, 0x6C6F74, 0xE8ECF4, 0x9C9FA5, 0x8A8D93,
+			0x65686D, 0x07090C, 0xE14C50, 0x642528, 0xE78245, 0xE4949A, 0x481C1E, 0x251113, 0x1F1418, 0x24262C,
+			0x612A2F, 0x492328, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+		},
+		{ // basalt
+			0x080809, 0x0A0A0B, 0x111112, 0x1D1D1E, 0x161618, 0x080809, 0x18181A, 0x1F1F20, 0x2A2A2C, 0x1F1F20,
+			0x38383A, 0x2D2D2F, 0x151517, 0x141415, 0x2A2A2C, 0x3D3D3E, 0x707072, 0xECECEF, 0x9F9FA2, 0x8D8D90,
+			0x69696B, 0x0A0A0C, 0xD2D2D5, 0x5F5F61, 0xEABF53, 0xDEDEE1, 0x454546, 0x242426, 0x202022, 0x29292B,
+			0x5F5F61, 0x48484B, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+		},
+		{ // cinder
+			0x080604, 0x0A0706, 0x100C0A, 0x1D1816, 0x161210, 0x080604, 0x17130F, 0x1E1916, 0x2A2521, 0x1E1916,
+			0x38332F, 0x2D2825, 0x14100D, 0x130F0C, 0x2C2826, 0x3F3B38, 0x746E69, 0xF5ECE4, 0xA59E98, 0x938C86,
+			0x6C6661, 0x170C05, 0xDD9765, 0x64442E, 0xEDC159, 0xE8BD9E, 0x483121, 0x261A12, 0x201712, 0x292420,
+			0x624530, 0x4A3526, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+		},
+		{ // tundra
+			0x05070A, 0x06090C, 0x0A0F12, 0x161B1E, 0x0F1517, 0x05070A, 0x0F1519, 0x151C20, 0x21282C, 0x151C20,
+			0x2E363A, 0x242B2F, 0x0D1216, 0x0C1114, 0x252A2D, 0x373C40, 0x687076, 0xE0F0F6, 0x96A1A7, 0x848F94,
+			0x60696D, 0x051116, 0x60B8C7, 0x2C535B, 0xA28CDF, 0x9AD1DC, 0x203C42, 0x111F24, 0x111D20, 0x20272B,
+			0x2E535B, 0x244046, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+		},
+		{ // nebula
+			0x0A0512, 0x0C0716, 0x150C23, 0x21192F, 0x1B1228, 0x0A0512, 0x1E1330, 0x251936, 0x302542, 0x251936,
+			0x3E344F, 0x342945, 0x1A102A, 0x190F28, 0x2D2936, 0x403B49, 0x756F81, 0xF5F0FF, 0xA6A0B1, 0x938D9E,
+			0x6F677B, 0x061610, 0x37D29E, 0x1D5D4E, 0xDB5FFA, 0x8DE0CA, 0x17433C, 0x102226, 0x181C2C, 0x2F2441,
+			0x285B5A, 0x25444D, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+		},
+		{ // mint
+			0x06080A, 0x080B0D, 0x0D1316, 0x181F22, 0x12181C, 0x06080A, 0x172023, 0x1D262A, 0x283135, 0x1D262A,
+			0x363F42, 0x2B3438, 0x131B1E, 0x10181B, 0x282B2D, 0x393D3F, 0x6B7174, 0xE5EEF1, 0x9AA0A3, 0x888E91,
+			0x636B6E, 0x061610, 0x37D29E, 0x1B5F4A, 0x7AC9EE, 0x85DFC3, 0x154536, 0x0D241F, 0x102221, 0x273034,
+			0x236352, 0x1F4E43, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+		},
+	};
+
+	uint32_t to_hex(const s_color& color) {
+		const auto channel = [](float v) { return static_cast<uint32_t>(std::lround(v * 255.f)); };
+		return channel(color.m_r) << 16 | channel(color.m_g) << 8 | channel(color.m_b);
+	}
+
+	double luminance(const s_color& color) {
+		const auto linear = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+		return 0.2126 * linear(color.m_r) + 0.7152 * linear(color.m_g) + 0.0722 * linear(color.m_b);
+	}
+
+	double contrast(const s_color& a, const s_color& b) {
+		const double x = luminance(a), y = luminance(b);
+		return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+	}
+
+	struct s_pair {
+		ui_color m_mark, m_plane;
+		double m_least;
+	};
+
+	// text 4.5, marks and borders of controls 3
+	constexpr s_pair pairs[] = {
+		{ ui_color::text_primary, ui_color::surface_panel, 4.5 }, { ui_color::text_primary, ui_color::surface_control_hot_top, 4.5 },
+		{ ui_color::text_primary, ui_color::selection, 4.5 }, { ui_color::text_primary, ui_color::primary_top, 4.5 },
+		{ ui_color::text_secondary, ui_color::surface_panel, 4.5 }, { ui_color::text_secondary, ui_color::surface_popup, 4.5 },
+		{ ui_color::text_secondary, ui_color::popup_hover, 4.5 }, { ui_color::text_muted, ui_color::surface_panel, 4.5 },
+		{ ui_color::text_muted, ui_color::surface_inset, 4.5 }, { ui_color::text_muted, ui_color::surface_popup, 4.5 },
+		{ ui_color::text_muted, ui_color::surface_hover, 4.5 }, { ui_color::text_on_accent, ui_color::accent, 4.5 },
+		{ ui_color::border_control, ui_color::surface_panel, 3 }, { ui_color::border_control, ui_color::surface_inset, 3 },
+		{ ui_color::border_control, ui_color::surface_popup, 3 }, { ui_color::border_control, ui_color::surface_hover, 3 },
+		{ ui_color::accent, ui_color::surface_panel, 3 }, { ui_color::accent, ui_color::surface_inset, 3 },
+		{ ui_color::accent, ui_color::surface_popup, 3 }, { ui_color::accent, ui_color::check_fill, 3 },
+		{ ui_color::accent, ui_color::selection, 3 }, { ui_color::accent, ui_color::surface_header_top, 3 },
+		{ ui_color::focus_ring, ui_color::surface_panel, 3 }, { ui_color::focus_ring, ui_color::surface_popup, 3 },
+		{ ui_color::accent_capture, ui_color::surface_inset, 4.5 }, { ui_color::status_error, ui_color::surface_panel, 4.5 },
+		{ ui_color::status_warning, ui_color::surface_panel, 4.5 }, { ui_color::status_success, ui_color::surface_chrome, 4.5 }
+	};
+	static_assert(std::size(pairs) == 28);
+
+	enum state { rest, hover, pressed, focused, disabled };
+
+	s_rectf box(float left, float top, float right, float bottom) {
+		return s_rectf::from_edges(left, top, right, bottom);
+	}
+
+	s_ui_paint make(ui_part part, const s_rectf& bounds, float value = 0.f, float value_end = 0.f) {
+		s_ui_paint paint;
+		paint.m_part = part;
+		paint.m_bounds = bounds;
+		paint.m_value = value;
+		paint.m_value_end = value_end;
+		return paint;
+	}
+
+	s_ui_paint make_item(ui_item_look look, const s_rectf& bounds, bool selected = false) {
+		auto paint = make(ui_part::item, bounds, static_cast<float>(look));
+		paint.m_selected = selected;
+		return paint;
+	}
+
+	s_ui_paint with_inner(s_ui_paint paint, const s_rectf& inner) {
+		paint.m_inner = inner;
+		return paint;
+	}
+
+	s_ui_paint colored(s_ui_paint paint, const s_color& color) {
+		paint.m_color = color;
+		return paint;
+	}
+
+	s_ui_paint lit(s_ui_paint paint, float hover, float press) {
+		paint.m_hover = hover;
+		paint.m_press = press;
+		return paint;
+	}
+
+	s_ui_paint chosen(s_ui_paint paint) {
+		paint.m_selected = true;
+		return paint;
+	}
+
+	// every part in every state, next to the panel of the mockup at the same place
+	class c_sheet {
+	public:
+		static constexpr float width = 1860.f, height = 850.f;
+
+		c_sheet(c_renderer& renderer, const s_ui_style& style, bool text = true) : m_renderer(renderer), m_style(style), m_text(text) {}
+
+		void draw() {
+			panel();
+			states();
+			popups();
+		}
+
+	private:
+		enum align { start, centre, end };
+
+		const s_color& color(ui_color role) const { return m_style.m_theme[role]; }
+
+		void put(s_ui_paint paint, state now = rest) {
+			if (now == hover || now == pressed)
+				paint.m_hover = 1.f;
+			if (now == pressed)
+				paint.m_press = 1.f;
+			paint.m_enabled = now != disabled;
+			draw_ui_part(m_renderer, m_style, paint);
+			if (now == focused)
+				draw_ui_part(m_renderer, m_style, make(ui_part::focus, paint.m_bounds, paint.m_part == ui_part::radio || paint.m_part == ui_part::toggle ? 1.f : 0.f));
+		}
+
+		void quad(const s_rectf& bounds, const s_color& fill) { m_renderer.draw_quad_desc({ bounds, fill, 0.f, pixel_snap::nearest }); }
+
+		void text(const char* words, const s_rectf& bounds, ui_color role, align where = start, float size = 14.f, bool semibold = false) {
+			if (!m_text)
+				return;
+
+			const float scale = m_renderer.dpi_scale();
+			const int size_px = static_cast<int>(size * scale + 0.5f);
+			const auto weight = semibold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL;
+			const auto extent = m_renderer.measure_text(words, L"Segoe UI", size_px, weight);
+			const float left = bounds.m_left * scale, right = bounds.m_right * scale, middle = (bounds.m_top + bounds.m_bottom) * 0.5f * scale;
+			const float x = where == start ? left : where == end ? right - extent.x : (left + right - extent.x) * 0.5f;
+			const auto& c = color(role);
+			// the middle of a capital lies 0.73 em below the top of segoe ui's line
+			m_renderer.draw_text(words, { static_cast<int>(std::lround(x)), static_cast<int>(std::lround(middle - 0.73f * size_px)) }, L"Segoe UI", size_px, { c.m_r, c.m_g, c.m_b, c.m_a }, weight);
+		}
+
+		void group(const char* title, const s_rectf& bounds, bool open = true, state now = rest) {
+			const auto head = box(bounds.m_left, bounds.m_top, bounds.m_right, bounds.m_top + 31);
+			put(with_inner(make(ui_part::group, bounds, open ? 1.f : 0.f), head), now);
+			text(title, box(bounds.m_left + 16, head.m_top, head.m_right, head.m_bottom), now == disabled ? ui_color::text_disabled : ui_color::text_primary, start, 14, true);
+		}
+
+		void check_row(const char* label, const s_rectf& bounds, float value, state now = rest, ui_color role = ui_color::text_primary) {
+			if (now == hover)
+				put(make(ui_part::row_hover, bounds), now);
+			text(label, bounds, now == disabled ? ui_color::text_disabled : role);
+			const float middle = (bounds.m_top + bounds.m_bottom) * 0.5f;
+			put(make(ui_part::check, box(bounds.m_right - 16, middle - 8, bounds.m_right, middle + 8), value), now);
+		}
+
+		void slider(const s_rectf& bounds, float value, state now = rest) {
+			put(make(ui_part::track, bounds, 0.f, value), now);
+			const float x = bounds.m_left + 2 + (float(bounds.width()) - 4) * value, y = (bounds.m_top + bounds.m_bottom) * 0.5f;
+			auto blade = make(ui_part::blade, box(x - 3, y - 8, x + 3, y + 8));
+			blade.m_inner = bounds;
+			put(blade, now == focused ? rest : now);
+		}
+
+		void button(const char* label, const s_rectf& bounds, state now = rest, bool primary = false, float size = 14.f) {
+			auto paint = make(ui_part::button, bounds);
+			paint.m_selected = primary;
+			put(paint, now);
+			const float down = now == pressed ? 1.f : 0.f;
+			text(label, box(bounds.m_left, bounds.m_top + down, bounds.m_right, bounds.m_bottom + down), now == disabled ? ui_color::text_disabled : ui_color::text_primary, centre, size);
+		}
+
+		void field(const char* words, s_ui_paint paint, state now = rest, align where = centre, ui_color role = ui_color::text_primary) {
+			put(paint, now);
+			const auto area = paint.m_inner.empty() ? box(paint.m_bounds.m_left + 8, paint.m_bounds.m_top, paint.m_bounds.m_right - 8, paint.m_bounds.m_bottom) : paint.m_inner;
+			text(words, area, now == disabled ? ui_color::text_disabled : role, where);
+		}
+
+		static s_ui_paint make_combo(const s_rectf& bounds) {
+			return with_inner(make(ui_part::field, bounds), box(bounds.m_left + 8, bounds.m_top, bounds.m_right - 27, bounds.m_bottom));
+		}
+
+		static s_ui_paint make_stepper(const s_rectf& bounds) {
+			return with_inner(make(ui_part::field, bounds), box(bounds.m_left + 25, bounds.m_top, bounds.m_right - 25, bounds.m_bottom));
+		}
+
+		// coordinates of the mockup's screenshot, moved by the caller of the scene
+		void panel() {
+			const auto at = [](float left, float top, float right, float bottom) { return box(left - 12, top - 54, right - 12, bottom - 54); };
+			quad(box(0, 0, width, height), s_color::from_rgba8(27, 29, 33));
+			auto frame = with_inner(make(ui_part::window, at(22, 64, 922, 890), 1.f), at(22, 64, 922, 113));
+			put(frame);
+			text("Workbench", at(37, 76, 180, 98), ui_color::text_primary, start, 18, true);
+			for (int i = 0; i < 4; ++i) {
+				const char* names[] = { "General", "Appearance", "Shortcuts", "Statistics" };
+				const float y = 144.f + 32 * i;
+				put(make_item(ui_item_look::navigation, at(29, y, 184, y + 32), i == 1), i == 2 ? hover : rest);
+				text(names[i], at(65, y, 184, y + 32), i == 1 || i == 2 ? ui_color::text_primary : ui_color::text_secondary, start, 14, i == 1);
+			}
+			for (int i = 0; i < 3; ++i) {
+				const char* names[] = { "Theme", "Text", "Motion" };
+				const float x = 203.f + 84 * i;
+				put(with_inner(make_item(ui_item_look::tab, at(x, 65, x + 84, 112), i == 0), at(x + 6, 74, x + 78, 102)), i == 1 ? hover : rest);
+				text(names[i], at(x, 74, x + 84, 102), i < 2 ? ui_color::text_primary : ui_color::text_secondary, centre, 14, i == 0);
+			}
+
+			group("Interface", at(203, 124, 548, 532));
+			text("Theme", at(216, 163, 535, 191), ui_color::text_primary);
+			field("Slate", chosen(make_combo(at(216, 195, 535, 219))), rest, start);
+			check_row("Animate state changes", at(216, 343, 535, 371), 1.f);
+			check_row("Show tooltips", at(216, 375, 535, 403), 1.f, hover);
+			check_row("Follow system contrast", at(216, 407, 535, 435), 0.f, disabled);
+			text("Panel opacity", at(216, 439, 535, 467), ui_color::text_primary);
+			field("84 %", make(ui_part::field, at(479, 441, 535, 465)));
+			slider(at(216, 476, 535, 486), 0.84f);
+			text("Row height", at(216, 495, 535, 523), ui_color::text_primary);
+			field("28", make_stepper(at(423, 497, 535, 521)));
+
+			group("Presets", at(203, 548, 548, 742));
+			put(make(ui_part::list, at(216, 587, 535, 647)));
+			put(make_item(ui_item_look::list, at(218, 589, 533, 617), true));
+			text("Default", at(228, 589, 533, 617), ui_color::text_primary);
+			text("Presentation", at(228, 617, 533, 645), ui_color::text_secondary);
+			button("Apply", at(216, 653, 317, 677), rest, true);
+			button("Duplicate", at(325, 653, 426, 677));
+			button("Delete", at(434, 653, 535, 677), disabled);
+			auto wrong = make(ui_part::field, at(216, 685, 455, 709));
+			wrong.m_error = true;
+			field("Default", wrong, rest, start);
+			button("Rename", at(463, 685, 535, 709));
+			text("A preset with this name already exists.", at(216, 716, 535, 734), ui_color::status_error, start, 12);
+
+			group("Inline settings", at(564, 124, 909, 328));
+			const char* names[] = { "Tint", "Opacity", "Mode", "Shortcut", "Quick search" };
+			for (int i = 0; i < 5; ++i)
+				check_row(names[i], at(577, 163.f + 32 * i, 896, 191.f + 32 * i), 1.f);
+			field("#77A1D6", make(ui_part::field, at(796, 165, 872, 189)));
+			slider(at(649, 204, 812, 214), 0.75f);
+			field("75 %", make(ui_part::field, at(820, 197, 872, 221)));
+			field("Balanced", make_combo(at(649, 229, 872, 253)), rest, start);
+			field("Ctrl + K", make(ui_part::field, at(746, 261, 811, 285)));
+			button("Clear", at(819, 261, 872, 285));
+			auto recording = chosen(make(ui_part::field, at(820, 293, 872, 317)));
+			recording.m_editing = true;
+			field("...", recording, rest, centre, ui_color::accent_capture);
+
+			group("Content filter", at(564, 344, 909, 504));
+			put(with_inner(make(ui_part::item, at(577, 383, 896, 411), static_cast<float>(ui_item_look::tree), 1.f), at(574, 383, 588, 411)));
+			check_row("     Shapes", at(577, 383, 896, 411), 0.5f);
+			check_row("Rectangles", at(595, 411, 896, 439), 1.f);
+			check_row("Ellipses", at(595, 439, 896, 467), 1.f);
+			check_row("Paths", at(595, 467, 896, 495), 0.f, rest, ui_color::text_secondary);
+
+			group("States", at(564, 520, 909, 798));
+			for (int i = 0; i < 5; ++i) {
+				const char* states[] = { "Rest", "Hover", "Pressed", "Focus", "Disabled" };
+				const float x = 577 + 65.4f * i;
+				text(states[i], at(x, 559, x + 57.4f, 575), ui_color::text_muted, centre, 12);
+				button("Save", at(x, 579, x + 57.4f, 603), static_cast<state>(i), false, 12);
+				put(make(ui_part::check, at(x + 20.7f, 611, x + 36.7f, 627), i == 4 ? 0.f : 1.f), static_cast<state>(i));
+			}
+			text("Exporting", at(577, 659, 896, 687), ui_color::text_primary);
+			text("62 %", at(577, 659, 896, 687), ui_color::text_secondary, end);
+			put(make(ui_part::track, at(577, 691, 896, 697), 0.f, 0.62f));
+			put(make(ui_part::tooltip, at(577, 735, 896, 784), 1.f));
+			text("Tooltip: short help for the focused or hovered row.", at(588, 743, 896, 759), ui_color::text_primary, start, 12);
+			group("Advanced", at(564, 814, 909, 846), false);
+
+			// over the rows below it, as its layer puts it
+			put(make(ui_part::popup, at(216, 221, 535, 337)));
+			for (int i = 0; i < 4; ++i) {
+				const char* items[] = { "Slate", "Basalt", "Cinder", "Tundra" };
+				const float y = 223.f + 28 * i;
+				put(make_item(ui_item_look::menu, at(218, y, 533, y + 28), i == 0), i == 1 ? hover : rest);
+				text(items[i], at(228, y, 533, y + 28), i < 2 ? ui_color::text_primary : ui_color::text_secondary);
+			}
+		}
+
+		void states() {
+			quad(box(930, 0, 1500, height), color(ui_color::surface_panel));
+			const char* names[] = { "rest", "hover", "pressed", "focus", "disabled" };
+			for (int i = 0; i < 5; ++i)
+				text(names[i], cell(i, 6, 16), ui_color::text_muted, centre, 12);
+
+			float y = 28;
+			const auto row = [&](const char* name, float size, const auto& each) {
+				text(name, box(940, y, 1040, y + size), ui_color::text_secondary, start, 12);
+				for (int i = 0; i < 5; ++i)
+					each(cell(i, y, size), static_cast<state>(i));
+				y += size + 8;
+			};
+			const auto control = [this](ui_part part, float value, float value_end, float extent) {
+				return [=](const s_rectf& c, state now) {
+					const float x = std::floor((c.m_left + c.m_right - extent) * 0.5f);
+					put(make(part, box(x, c.m_top, x + extent, c.m_bottom), value, value_end), now);
+				};
+			};
+			row("button", 24, [&](const s_rectf& c, state now) { button("Save", c, now); });
+			row("primary", 24, [&](const s_rectf& c, state now) { button("Apply", c, now, true); });
+			row("field", 24, [&](const s_rectf& c, state now) { field("Text", make(ui_part::field, c), now, start); });
+			row("typing", 24, [&](const s_rectf& c, state now) { auto p = make(ui_part::field, c); p.m_editing = true; field("Text", p, now, start); });
+			row("recording", 24, [&](const s_rectf& c, state now) { auto p = chosen(make(ui_part::field, c)); p.m_editing = true; field("...", p, now); });
+			row("error", 24, [&](const s_rectf& c, state now) { auto p = make(ui_part::field, c); p.m_error = true; field("Text", p, now, start); });
+			row("combo", 24, [&](const s_rectf& c, state now) { field("Item", make_combo(c), now, start); });
+			row("combo open", 24, [&](const s_rectf& c, state now) { field("Item", chosen(make_combo(c)), now, start); });
+			row("stepper", 24, [&](const s_rectf& c, state now) { field("28", make_stepper(c), now); });
+			row("stepper at end", 24, [&](const s_rectf& c, state now) { auto p = make_stepper(c); p.m_value = 1.f; field("0", p, now); });
+			row("check", 16, control(ui_part::check, 0, 0, 16));
+			row("check on", 16, control(ui_part::check, 1, 0, 16));
+			row("check mixed", 16, control(ui_part::check, 0.5f, 0, 16));
+			row("radio", 16, control(ui_part::radio, 0, 0, 16));
+			row("radio on", 16, control(ui_part::radio, 1, 0, 16));
+			row("toggle", 16, control(ui_part::toggle, 0, 0, 28));
+			row("toggle on", 16, control(ui_part::toggle, 1, 0, 28));
+			row("slider", 10, [&](const s_rectf& c, state now) { slider(c, 0.15f + 0.2f * static_cast<int>(now), now); });
+			row("range", 10, [&](const s_rectf& c, state now) { put(make(ui_part::track, c, 0.3f, 0.7f), now); });
+			row("progress", 6, control(ui_part::track, 0, 0.62f, 62));
+			row("list item", 24, [&](const s_rectf& c, state now) { put(make_item(ui_item_look::list, c), now); });
+			row("selected", 24, [&](const s_rectf& c, state now) { put(make_item(ui_item_look::list, c, true), now); });
+			row("menu item", 24, [&](const s_rectf& c, state now) { put(make_item(ui_item_look::menu, c), now); });
+			row("current", 24, [&](const s_rectf& c, state now) { put(make_item(ui_item_look::menu, c, true), now); });
+			row("navigation", 26, [&](const s_rectf& c, state now) { put(make_item(ui_item_look::navigation, c), now); });
+			row("selected", 26, [&](const s_rectf& c, state now) { put(make_item(ui_item_look::navigation, c, true), now); });
+			row("tab selected", 26, [&](const s_rectf& c, state now) {
+				put(with_inner(make_item(ui_item_look::tab, c, true), box(c.m_left + 6, c.m_top, c.m_right - 6, c.m_bottom - 6)), now);
+			});
+			y = 28;
+			const auto side = [](float top, float size) { return box(1420, top, 1484, top + size); };
+			for (int i = 0; i < 5; ++i) {
+				const auto now = static_cast<state>(i);
+				put(make(ui_part::scroll_thumb, box(1420.f + 14 * i, 28, 1430.f + 14 * i, 78)), now);
+				for (const float open : { 0.f, 1.f })
+					put(with_inner(make(ui_part::item, side(90.f + 40 * i + 18 * open, 16), static_cast<float>(ui_item_look::tree), open), side(90.f + 40 * i + 18 * open, 16)), now == focused ? rest : now);
+				group("", side(300.f + 44 * i, 38), true, now);
+				group("", side(530.f + 40 * i, 32), false, now);
+			}
+			auto fixed = with_inner(make(ui_part::group, side(735, 38), 1.f, 1.f), side(735, 31));
+			put(fixed);
+			put(make(ui_part::tooltip, side(790, 24), 0.5f));
+			put(make(ui_part::list, side(822, 20)), disabled);
+		}
+
+		// what lies over the rest, and the picker as its control puts it together
+		void popups() {
+			quad(box(1500, 0, width, height), color(ui_color::surface_panel));
+			const auto& accent = color(ui_color::accent);
+			put(make(ui_part::popup, box(1516, 12, 1764, 288)));
+			const auto square = box(1528, 24, 1708, 204), hue = box(1718, 24, 1732, 204), alpha = box(1740, 24, 1754, 204);
+			put(colored(make(ui_part::picker_square, square), { 0.f, 0.44f, 1.f }));
+			put(make(ui_part::picker_bar, hue));
+			put(colored(make(ui_part::picker_bar, alpha, 1.f), accent));
+			put(colored(make(ui_part::picker_marker, box(1602, 47, 1616, 61)), accent));
+			put(with_inner(colored(make(ui_part::picker_marker, box(1716, 124, 1734, 130), 1.f), { 0.f, 0.44f, 1.f }), hue));
+			put(with_inner(colored(make(ui_part::picker_marker, box(1738, 66, 1756, 72), 1.f), accent), alpha));
+			auto faint = accent;
+			faint.m_a = 0.6f;
+			put(colored(make(ui_part::swatch, box(1528, 214, 1564, 238)), accent));
+			put(colored(make(ui_part::swatch, box(1568, 214, 1604, 238)), faint));
+			field("#77A1D699", make(ui_part::field, box(1612, 214, 1754, 238)), rest, start);
+			for (int i = 0; i < 4; ++i)
+				field("119", make(ui_part::field, box(1528.f + 57.5f * i, 252, 1582.f + 57.5f * i, 276)));
+
+			// swatches in every state, clear to opaque
+			for (int i = 0; i < 5; ++i) {
+				auto fill = color(ui_color::accent_capture);
+				fill.m_a = 0.25f * i;
+				put(colored(make(ui_part::swatch, box(1776, 16.f + 28 * i, 1802, 34.f + 28 * i)), fill), static_cast<state>(i));
+				put(colored(chosen(make(ui_part::swatch, box(1816, 16.f + 28 * i, 1842, 34.f + 28 * i))), accent), static_cast<state>(i));
+			}
+			const s_color corners[] = { {}, { 1.f, 1.f, 0.f }, { 0.f, 0.f, 0.f }, { 0.5f, 0.5f, 0.5f }, accent };
+			for (int i = 0; i < 5; ++i) {
+				quad(box(1776, 160.f + 22 * i, 1842, 182.f + 22 * i), corners[i]);
+				put(colored(make(ui_part::picker_marker, box(1782, 164.f + 22 * i, 1796, 178.f + 22 * i)), corners[i]));
+				put(make(ui_part::picker_marker, box(1810, 162.f + 22 * i, 1816, 180.f + 22 * i), 1.f));
+				put(make(ui_part::picker_marker, box(1822, 168.f + 22 * i, 1840, 174.f + 22 * i), 1.f));
+			}
+
+			// the same bars lying down
+			put(make(ui_part::picker_bar, box(1516, 300, 1764, 314)));
+			put(colored(make(ui_part::picker_bar, box(1516, 322, 1764, 336), 1.f), accent));
+			put(with_inner(make(ui_part::picker_marker, box(1637, 298, 1643, 316), 1.f), box(1516, 300, 1764, 314)));
+
+			const ui_color levels[] = { ui_color::status_info, ui_color::status_success, ui_color::status_warning, ui_color::status_error };
+			const char* names[] = { "Information", "Success", "Warning", "Error" };
+			for (int i = 0; i < 4; ++i) {
+				const float y = 350.f + 56 * i;
+				put(colored(make(ui_part::notification, box(1516, y, 1716, y + 48), i == 1 ? 0.5f : 1.f), color(levels[i])));
+				if (i != 1) {
+					text(names[i], box(1528, y + 6, 1712, y + 24), levels[i], start, 14, true);
+					text("The profile was saved.", box(1528, y + 24, 1712, y + 42), ui_color::text_primary, start, 12);
+				}
+				put(colored(make(ui_part::badge, box(1730, y, 1842, y + 18)), color(levels[i])), i == 3 ? disabled : rest);
+				text(i == 3 ? "Disabled" : "Not verified", box(1730, y, 1842, y + 18), i == 3 ? ui_color::text_disabled : levels[i], centre, 12);
+			}
+
+			text("Section", box(1516, 580, 1580, 600), ui_color::text_muted, start, 12);
+			put(make(ui_part::separator, box(1568, 589.5f, 1842, 590.5f)));
+			put(make(ui_part::separator, box(1679, 606, 1680, 700)));
+			put(make(ui_part::popup, box(1516, 606, 1664, 706)));
+			for (int i = 0; i < 3; ++i) {
+				const char* items[] = { "Rename", "Duplicate", "Delete" };
+				const float y = 608.f + 28 * i + (i == 2 ? 9 : 0);
+				put(make_item(ui_item_look::menu, box(1518, y, 1662, y + 28), i == 1), i == 1 ? hover : rest);
+				text(items[i], box(1528, y, 1662, y + 28), ui_color::text_primary);
+			}
+			put(make(ui_part::separator, box(1526, 668, 1654, 669)));
+			put(make(ui_part::list, box(1696, 606, 1842, 694)));
+			for (int i = 0; i < 3; ++i) {
+				const float y = 608.f + 28 * i;
+				put(make_item(ui_item_look::list, box(1698, y, 1828, y + 28), i == 0), i == 1 ? pressed : rest);
+				text(i == 1 ? "Pressed" : "Entry", box(1708, y, 1828, y + 28), ui_color::text_primary);
+			}
+			put(make(ui_part::scroll_thumb, box(1830, 608, 1840, 650)));
+
+			// half dark is still readable below a dialog
+			group("Behind a dialog", box(1516, 720, 1842, 832));
+			button("Save", box(1528, 760, 1620, 784), rest, true);
+			check_row("Follow the system", box(1528, 792, 1830, 820), 1.f);
+			put(make(ui_part::shade, box(1680, 712, width, height), 1.f));
+		}
+
+		static s_rectf cell(int column, float y, float size) {
+			const float x = 1040.f + 74 * column;
+			return box(x, y, x + 66, y + size);
+		}
+
+		c_renderer& m_renderer;
+		const s_ui_style& m_style;
+		const bool m_text;
+	};
+
+	std::string sheet_folder() {
+		char value[MAX_PATH]{};
+		const auto length = GetEnvironmentVariableA("FGUI_SHEETS", value, MAX_PATH);
+		return length && length < MAX_PATH ? value : "";
+	}
+
+	// for the eye, only when a folder is named
+	void save(const std::string& name, const pixels& image, UINT width) {
+		const auto folder = sheet_folder();
+		if (folder.empty())
+			return;
+
+		BITMAPFILEHEADER file{};
+		BITMAPINFOHEADER info{};
+		info.biSize = sizeof(info);
+		info.biWidth = static_cast<LONG>(width);
+		info.biHeight = -static_cast<LONG>(image.size() / width);
+		info.biPlanes = 1;
+		info.biBitCount = 32;
+		file.bfType = 0x4D42;
+		file.bfOffBits = sizeof(file) + sizeof(info);
+		file.bfSize = static_cast<DWORD>(file.bfOffBits + image.size() * 4);
+		auto swapped = image;
+		for (auto& pixel : swapped)
+			std::swap(pixel[0], pixel[2]);
+		std::ofstream out(folder + "\\" + name + ".bmp", std::ios::binary);
+		out.write(reinterpret_cast<const char*>(&file), sizeof(file));
+		out.write(reinterpret_cast<const char*>(&info), sizeof(info));
+		out.write(reinterpret_cast<const char*>(swapped.data()), static_cast<std::streamsize>(swapped.size() * 4));
+		FGUI_CHECK(out.good());
+	}
+
+	class c_look_stage {
+	public:
+		virtual ~c_look_stage() = default;
+		virtual pixels draw(UINT width, UINT height, float scale, const painting& paint) = 0; // over black
+	};
+
+	// the recording backend, and the formulas of pixel.hlsl on the cpu. shows where something lies and in which color, and
+	// says nothing about what a graphics api makes of it
+	class c_cpu_stage final : public c_look_stage {
+	public:
+		c_cpu_stage() {
+			auto backend = std::make_unique<c_cpu_backend>();
+			m_backend = backend.get();
+			m_renderer = s_backend_access::make_renderer(std::move(backend), m_input, {});
+			m_renderer->initialize();
+		}
+
+		void record(UINT width, UINT height, float scale, const painting& paint) {
+			m_backend->m_width = width;
+			m_backend->m_height = height;
+			FGUI_CHECK(m_renderer->set_dpi_scale(scale));
+			m_renderer->begin_frame();
+			paint(*m_renderer);
+			m_renderer->end_frame();
+		}
+
+		pixels draw(UINT width, UINT height, float scale, const painting& paint) override {
+			record(width, height, scale, paint);
+			pixels out(size_t(width) * height, { 0, 0, 0, 255 });
+			for (const auto& cmd : m_backend->m_list.cmds) {
+				const auto* const texture = cmd.texture >= 2 ? &m_backend->m_textures[cmd.texture - 2] : nullptr;
+				for (uint32_t i = 0; i < cmd.instance_count; ++i)
+					blend(out, int(width), cmd.scissor, m_backend->m_list.instances[cmd.first_instance + i], texture);
+			}
+			return out;
+		}
+
+		size_t instances() const { return m_backend->m_list.instances.size(); }
+
+	private:
+		using color4 = std::array<double, 4>; // premultiplied
+
+		struct s_texture {
+			uint32_t m_width = 0, m_height = 0;
+			std::vector<uint8_t> m_pixels;
+		};
+
+		class c_cpu_backend final : public c_backend {
+		public:
+			void begin_frame() override { m_list.clear(); } // an empty frame is not submitted
+			void submit(const s_draw_list& list) override { m_list = list; }
+			void end_frame() override {}
+			void abandon_frame() override {}
+			void post_present() override {}
+			texture_handle create_texture(uint32_t width, uint32_t height, const uint8_t* data) override {
+				m_textures.push_back({ width, height, std::vector<uint8_t>(data, data + size_t(width) * height * 4) });
+				return static_cast<texture_handle>(m_textures.size() + 1);
+			}
+			void destroy_texture(texture_handle) override {}
+			uint32_t texture_free_count() const override { return 0; }
+			void release_resources() override {}
+			void resize(uint32_t, uint32_t) override {}
+			void wait_for_gpu() override {}
+			void shutdown() override {}
+			uint32_t get_width() const override { return m_width; }
+			uint32_t get_height() const override { return m_height; }
+			bool is_device_lost() const override { return false; }
+			void set_vsync(bool) override {}
+
+			s_draw_list m_list;
+			std::vector<s_texture> m_textures;
+			uint32_t m_width = 0, m_height = 0;
+		};
+
+		static double saturate(double v) { return std::clamp(v, 0., 1.); }
+		static color4 premultiply(double r, double g, double b, double a) { return { r * a, g * a, b * a, a }; }
+
+		static color4 unpack(float x, float y) {
+			const double hx = std::floor(x / 4096.), hy = std::floor(y / 4096.);
+			return premultiply(hx / 4080, (x - hx * 4096) / 4080, hy / 4080, (y - hy * 4096) / 4080);
+		}
+
+		static double cover_box(double x, double y, double w, double h) {
+			const auto side = [](double p, double size) { return saturate(std::min(p + 0.5, 1.) + std::min(size - p + 0.5, 1.) - 1); };
+			return side(x, w) * side(y, h);
+		}
+
+		static double corner_distance(double px, double py, double w, double h, const DirectX::XMFLOAT4& r) {
+			const double radii[] = { r.x, r.y, r.z, r.w }, dx[] = { px, w - px, w - px, px }, dy[] = { py, py, h - py, h - py };
+			double nearest = 1e9;
+			for (int i = 0; i < 4; ++i) {
+				const double x = radii[i] - dx[i], y = radii[i] - dy[i];
+				nearest = std::min(nearest, radii[i] - std::hypot(std::max(x, 0.), std::max(y, 0.)) - std::min(std::max(x, y), 0.));
+			}
+			return nearest;
+		}
+
+		static double triangle_distance(const s_shape_instance& s, double x, double y) {
+			const double p[3][2] = { { s.uv.x, s.uv.y }, { s.uv.z, s.uv.w }, { s.params.x, s.params.y } };
+			const auto cross = [](double ax, double ay, double bx, double by) { return ax * by - ay * bx; };
+			const double sign = cross(p[1][0] - p[0][0], p[1][1] - p[0][1], p[2][0] - p[0][0], p[2][1] - p[0][1]) < 0 ? -1 : 1;
+			double nearest = 1e9;
+			for (int i = 0; i < 3; ++i) {
+				const auto &a = p[i], &b = p[(i + 1) % 3];
+				nearest = std::min(nearest, sign * cross(b[0] - a[0], b[1] - a[1], x - a[0], y - a[1]) / std::hypot(b[0] - a[0], b[1] - a[1]));
+			}
+			return nearest;
+		}
+
+		// sx and sy on the target, x and y in the unrotated box
+		static color4 shade(const s_shape_instance& s, const s_texture* texture, double sx, double sy, double x, double y) {
+			const double w = s.size.x, h = s.size.y;
+			double coverage = 0;
+			switch (s.shape_type) {
+			case 0:
+				coverage = saturate(std::min({ x, w - x, y, h - y }) + 0.5);
+				break;
+			case 4: {
+				const double ax = s.params.x, ay = s.params.y, bx = s.params.z - ax, by = s.params.w - ay, dot = bx * bx + by * by;
+				const double t = dot > 0 ? saturate(((sx - ax) * bx + (sy - ay) * by) / dot) : 0;
+				coverage = saturate(0.5 * std::max(double(s.stroke_width), 1.) - std::hypot(sx - ax - bx * t, sy - ay - by * t) + 0.5) * saturate(s.stroke_width);
+				break;
+			}
+			case 5: {
+				if (!texture || x < 0 || y < 0 || x >= w || y >= h)
+					return {};
+				const auto column = static_cast<uint32_t>((s.uv.x + (s.uv.z - s.uv.x) * x / w) * texture->m_width), row = static_cast<uint32_t>((s.uv.y + (s.uv.w - s.uv.y) * y / h) * texture->m_height);
+				coverage = texture->m_pixels[(size_t(std::min(row, texture->m_height - 1)) * texture->m_width + std::min(column, texture->m_width - 1)) * 4 + 3] / 255.;
+				break;
+			}
+			case 6:
+				coverage = saturate(triangle_distance(s, sx, sy) + 0.5);
+				break;
+			case 8: {
+				const double width = s.stroke_width, d = corner_distance(x, y, w, h, s.params);
+				const double outer = std::min(cover_box(x, y, w, h), saturate(d + 0.5));
+				const double inner = std::min(cover_box(x - width, y - width, w - 2 * width, h - 2 * width), saturate(d - width + 0.5));
+				auto fill = premultiply(s.clr.x, s.clr.y, s.clr.z, s.clr.w);
+				const auto border = unpack(s.uv.z, s.uv.w), bottom = unpack(s.uv.x, s.uv.y);
+				for (int c = 0; c < 4; ++c) {
+					if (s.uv.x >= 0)
+						fill[c] += (bottom[c] - fill[c]) * saturate(y / h);
+					fill[c] = fill[c] * inner + border[c] * (outer - inner);
+				}
+				return fill;
+			}
+			default:
+				FGUI_CHECK(!"a shape the painter does not use");
+			}
+			return premultiply(s.clr.x, s.clr.y, s.clr.z, s.clr.w * coverage);
+		}
+
+		static void blend(pixels& out, int width, const s_rect& scissor, const s_shape_instance& s, const s_texture* texture) {
+			const double cx = s.pos.x + s.size.x * 0.5, cy = s.pos.y + s.size.y * 0.5, sine = std::sin(double(s.rotation)), cosine = std::cos(double(s.rotation));
+			const double reach_x = (std::abs(cosine) * s.size.x + std::abs(sine) * s.size.y) * 0.5 + 1, reach_y = (std::abs(sine) * s.size.x + std::abs(cosine) * s.size.y) * 0.5 + 1;
+			const int left = std::max(scissor.left, int(std::floor(cx - reach_x))), right = std::min(scissor.right, int(std::ceil(cx + reach_x)));
+			const int top = std::max(scissor.top, int(std::floor(cy - reach_y))), bottom = std::min(scissor.bottom, int(std::ceil(cy + reach_y)));
+			for (int y = top; y < bottom; ++y)
+				for (int x = left; x < right; ++x) {
+					const double dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+					const auto source = shade(s, texture, x + 0.5, y + 0.5, cosine * dx + sine * dy + s.size.x * 0.5, cosine * dy - sine * dx + s.size.y * 0.5);
+					auto& pixel = out[size_t(y) * width + x];
+					for (int c = 0; c < 4; ++c)
+						pixel[c] = static_cast<uint8_t>(saturate(source[c] + pixel[c] / 255. * (1 - source[3])) * 255 + 0.5);
+				}
+		}
+
+		c_input m_input;
+		c_cpu_backend* m_backend = nullptr;
+		std::unique_ptr<c_renderer> m_renderer;
+	};
+
+	class c_dx11_stage final : public c_look_stage {
+	public:
+		c_dx11_stage() { FGUI_RESULT(initialize_hosted(m_context, m_host.config()), ok); }
+
+		pixels draw(UINT width, UINT height, float scale, const painting& paint) override {
+			const auto target = m_host.make_target(width, height);
+			m_host.clear(target, { 0, 0, 0, 255 });
+			auto& renderer = *m_context.get_renderer();
+			FGUI_CHECK(renderer.set_dpi_scale(scale));
+			FGUI_RESULT(begin_frame_hosted(m_context, target.frame()), ok);
+			paint(renderer);
+			FGUI_RESULT(end_frame_hosted(m_context), ok);
+			return m_host.read(target);
+		}
+
+		void finish() {
+			FGUI_RESULT(shutdown_hosted(m_context), ok);
+			m_host.check_messages();
+			m_host.finish();
+		}
+
+	private:
+		c_dx11_host m_host;
+		c_context m_context;
+	};
+
+	struct s_view {
+		const pixels& m_pixels;
+		int m_width;
+
+		const rgba& at(int x, int y) const { return m_pixels.at(size_t(y) * m_width + x); }
+	};
+
+	rgba to_rgba(const s_color& color) {
+		const uint32_t hex = to_hex(color);
+		return { uint8_t(hex >> 16), uint8_t(hex >> 8), uint8_t(hex), 255 };
+	}
+
+	int distance(const rgba& a, const rgba& b) {
+		int worst = 0;
+		for (int c = 0; c < 4; ++c)
+			worst = std::max(worst, std::abs(a[c] - b[c]));
+		return worst;
+	}
+
+	struct s_margins {
+		int m_left = 1000, m_top = 1000, m_right = 1000, m_bottom = 1000;
+	};
+
+	// how far a mark stays away from the edges of its box. faint edges do not count
+	s_margins find_mark(const s_view& view, int left, int top, int right, int bottom, const rgba& mark) {
+		s_margins margins;
+		for (int y = top; y < bottom; ++y)
+			for (int x = left; x < right; ++x)
+				if (distance(view.at(x, y), mark) < 60) {
+					margins.m_left = std::min(margins.m_left, x - left);
+					margins.m_top = std::min(margins.m_top, y - top);
+					margins.m_right = std::min(margins.m_right, right - 1 - x);
+					margins.m_bottom = std::min(margins.m_bottom, bottom - 1 - y);
+				}
+		return margins;
+	}
+
+	// in double like the renderer, 20.4f * 1.25f would be a tie
+	int to_pixel(float units, float scale) {
+		return static_cast<int>(std::floor(static_cast<double>(units) * scale + 0.5 + 1. / 256.)); // ties like the painter
+	}
+
+	// one unit of a border, a divider or the line below a header
+	int thin_line(float scale) {
+		return scale < 2.f ? 1 : 2;
+	}
+
+	void check_shapes(c_look_stage& stage, float scale, ui_density density) {
+		s_ui_style style;
+		style.m_metrics = make_metrics(density);
+		const auto& theme = style.m_theme;
+		const auto role = [&](ui_color which) { return to_rgba(theme[which]); };
+		constexpr float width = 200, height = 120;
+		const float side = style.m_metrics.m_check;
+		const int border = thin_line(scale), ring = to_pixel(2, scale), columns = to_pixel(width, scale);
+		// odd places, so that edges fall between pixels at every fractional scale
+		const auto button = box(11, 7, 74, 31), check = box(90.3f, 9.6f, 90.3f + side, 9.6f + side), mixed = box(120.7f, 9.1f, 120.7f + side, 9.1f + side);
+		const auto radio = box(150.4f, 9.2f, 150.4f + side, 9.2f + side), head = box(11, 50, 111, 90), combo = box(121, 50, 186, 74);
+		const auto draw = [&](c_renderer& renderer) {
+			renderer.draw_quad_desc({ box(0, 0, width, height), theme[ui_color::surface_panel] });
+			const auto put = [&](const s_ui_paint& paint) { draw_ui_part(renderer, style, paint); };
+			put(make(ui_part::button, button));
+			put(make(ui_part::focus, button));
+			put(make(ui_part::check, check, 1.f));
+			put(make(ui_part::focus, check));
+			put(make(ui_part::check, mixed, 0.5f));
+			put(make(ui_part::radio, radio, 1.f));
+			put(with_inner(make(ui_part::group, head, 1.f), box(11, 50, 111, 81)));
+			put(with_inner(make(ui_part::field, combo), box(129, 50, 159, 74)));
+		};
+		const auto frame = stage.draw(columns, to_pixel(height, scale), scale, draw);
+		const s_view view{ frame, columns };
+
+		// the ring touches the button on all sides and is solid, then one sharp border
+		const int left = to_pixel(button.m_left, scale), top = to_pixel(button.m_top, scale), right = to_pixel(button.m_right, scale), bottom = to_pixel(button.m_bottom, scale);
+		const int x = (left + right) / 2, y = (top + bottom) / 2;
+		const auto edge = [&](int distance_out, const rgba& expected) {
+			FGUI_CHECK(view.at(x, top - 1 - distance_out) == expected && view.at(x, bottom + distance_out) == expected);
+			FGUI_CHECK(view.at(left - 1 - distance_out, y) == expected && view.at(right + distance_out, y) == expected);
+		};
+		edge(ring, role(ui_color::surface_panel));
+		for (int i = 0; i < ring; ++i)
+			edge(i, role(ui_color::focus_ring));
+		for (int i = 0; i < border; ++i)
+			edge(-1 - i, role(ui_color::border_strong));
+		FGUI_CHECK(view.at(x, top + border) != role(ui_color::border_strong) && view.at(left + border, y) != role(ui_color::border_strong));
+
+		// marks sit in the middle to the pixel
+		const int size = to_pixel(side, scale);
+		int number = 0;
+		for (const auto& bounds : { check, mixed, radio }) {
+			const int l = to_pixel(bounds.m_left, scale), t = to_pixel(bounds.m_top, scale), in = border + 1;
+			// an even circle has no pixel that its edge covers completely
+			const int tolerance = number == 2 ? 6 : 0;
+			for (const auto& pixel : { view.at(l + size / 2, t), view.at(l + size / 2, t + size - 1), view.at(l, t + size / 2), view.at(l + size - 1, t + size / 2) }) {
+				if (distance(pixel, role(ui_color::accent)) > tolerance)
+					std::printf("mark %d at %.2f: border [%d,%d,%d]\n", number, scale, pixel[0], pixel[1], pixel[2]);
+				FGUI_CHECK(distance(pixel, role(ui_color::accent)) <= tolerance);
+			}
+			const auto m = find_mark(view, l + in, t + in, l + size - in, t + size - in, role(ui_color::accent));
+			if (m.m_left != m.m_right || m.m_top != m.m_bottom || m.m_left > size / 2)
+				std::printf("mark %d at %.2f: margins %d %d %d %d in %d\n", number, scale, m.m_left, m.m_top, m.m_right, m.m_bottom, size);
+			FGUI_CHECK(m.m_left == m.m_right && m.m_top == m.m_bottom && m.m_left <= size / 2);
+			++number;
+		}
+		// the ring of a small box follows it as well
+		const int cl = to_pixel(check.m_left, scale), ct = to_pixel(check.m_top, scale);
+		FGUI_CHECK(view.at(cl - 1, ct + size / 2) == role(ui_color::focus_ring) && view.at(cl + size, ct + size / 2) == role(ui_color::focus_ring));
+		FGUI_CHECK(view.at(cl + size / 2, ct - 1) == role(ui_color::focus_ring) && view.at(cl + size / 2, ct + size) == role(ui_color::focus_ring));
+
+		// a triangle is its own mirror image, and as far from the top as from the bottom but for the odd pixel
+		// the arcs of the field have nearly its color, so stay clear of them
+		const int clear = to_pixel(4, scale), fl = to_pixel(159, scale) + clear, fr = to_pixel(combo.m_right, scale) - border - clear;
+		const int ft = to_pixel(combo.m_top, scale) + clear, fb = to_pixel(combo.m_bottom, scale) - clear;
+		const auto m = find_mark(view, fl, ft, fr, fb, role(ui_color::text_muted));
+		FGUI_CHECK(m.m_left < 1000 && std::abs(m.m_left - m.m_right) <= 1 && std::abs(m.m_top - m.m_bottom) <= 1);
+		for (int row = ft; row < fb; ++row)
+			for (int i = 0; fl + m.m_left + i < fr - 1 - m.m_right - i; ++i)
+				FGUI_CHECK(distance(view.at(fl + m.m_left + i, row), view.at(fr - 1 - m.m_right - i, row)) <= 1);
+
+		// the header ends with one line, the body starts below it
+		const int hx = to_pixel(60, scale), line = to_pixel(81, scale) - 1;
+		for (int i = 0; i < border; ++i)
+			FGUI_CHECK(view.at(hx, line - i) == role(ui_color::border_subtle));
+		FGUI_CHECK(view.at(hx, line + 1) == role(ui_color::surface_panel) && view.at(hx, line - border) != role(ui_color::border_subtle));
+	}
+
+	// the same size at every position, or a blade breathes while it is dragged and a check box while its window moves
+	void check_blade(c_look_stage& stage, float scale) {
+		s_ui_style style;
+		const int columns = to_pixel(140, scale);
+		for (int step = 0; step < 24; ++step) {
+			const float x = 60 + step * 0.17f;
+			const auto track = box(10.3f, 20.4f, 130, 30.4f);
+			auto blade = make(ui_part::blade, box(x - 3, 17.4f, x + 3, 33.4f));
+			blade.m_inner = track;
+			const auto frame = stage.draw(columns, to_pixel(80, scale), scale, [&](c_renderer& renderer) {
+				draw_ui_part(renderer, style, make(ui_part::check, box(x, 40.3f, x + 18, 58.3f)));
+				draw_ui_part(renderer, style, make(ui_part::track, track, 0.f, 0.f));
+				draw_ui_part(renderer, style, blade);
+			});
+			const s_view view{ frame, columns };
+			const int row = to_pixel(25, scale), border = thin_line(scale);
+			int white_count = 0, check_width = 0, high = 0, low = 0;
+			for (int i = 0; i < columns; ++i) {
+				white_count += view.at(i, row) == rgba{ 255, 255, 255, 255 };
+				check_width += view.at(i, to_pixel(49, scale)) != rgba{ 0, 0, 0, 255 };
+			}
+			FGUI_CHECK(check_width == to_pixel(18, scale));
+			FGUI_CHECK(white_count == to_pixel(6, scale) - 2 * border);
+			const int middle = to_pixel(x, scale) - (to_pixel(6, scale) & 1 ? 0 : 1), top = to_pixel(track.m_top, scale), bottom = to_pixel(track.m_bottom, scale);
+			for (int i = 1; view.at(middle, top - i) == rgba{ 255, 255, 255, 255 }; ++i)
+				++high;
+			for (int i = 0; view.at(middle, bottom + i) == rgba{ 255, 255, 255, 255 }; ++i)
+				++low;
+			if (high != low || !high)
+				std::printf("blade at %.2f, %.2f: %d above, %d below\n", x, scale, high, low);
+			FGUI_CHECK(high == low && high > 0);
+		}
+	}
+
+	constexpr float line_scales[] = { 1.f, 1.25f, 1.5f, 1.75f, 2.f };
+	constexpr float lines_width = 320, lines_height = 280;
+
+	struct s_line_case {
+		const char* m_name;
+		s_ui_paint m_paint;
+		ui_color m_line;
+	};
+
+	// multiples of four units, so that every edge is a whole pixel at all of these scales
+	std::vector<s_line_case> line_cases() {
+		std::vector<s_line_case> cases{
+			{ "button", make(ui_part::button, box(8, 8, 72, 32)), ui_color::border_strong },
+			{ "primary", chosen(make(ui_part::button, box(88, 8, 152, 32))), ui_color::accent },
+			{ "field", make(ui_part::field, box(168, 8, 232, 32)), ui_color::border_control },
+			{ "check", make(ui_part::check, box(248, 8, 264, 24)), ui_color::border_control },
+			{ "check on", make(ui_part::check, box(272, 8, 288, 24), 1.f), ui_color::accent },
+			{ "radio", make(ui_part::radio, box(296, 8, 312, 24)), ui_color::border_control },
+			{ "list", make(ui_part::list, box(8, 44, 72, 76)), ui_color::border_control },
+			{ "popup", make(ui_part::popup, box(88, 44, 152, 76)), ui_color::border_control },
+			{ "tooltip", make(ui_part::tooltip, box(168, 44, 232, 76), 1.f), ui_color::border_strong },
+			{ "toggle", make(ui_part::toggle, box(248, 44, 276, 60)), ui_color::border_control },
+			{ "track", make(ui_part::track, box(248, 68, 312, 80)), ui_color::border_control },
+			{ "blade", make(ui_part::blade, box(292, 44, 300, 60)), ui_color::surface_window },
+			{ "group", with_inner(make(ui_part::group, box(8, 88, 104, 188), 1.f), box(8, 88, 104, 119)), ui_color::border_subtle },
+			{ "closed group", with_inner(make(ui_part::group, box(120, 88, 216, 120)), box(120, 88, 216, 120)), ui_color::border_subtle },
+			{ "window", with_inner(make(ui_part::window, box(120, 128, 216, 192)), box(120, 128, 216, 152)), ui_color::border_strong },
+			{ "stepper", with_inner(make(ui_part::field, box(232, 88, 312, 112)), box(256, 88, 288, 112)), ui_color::border_control },
+			{ "notification", colored(make(ui_part::notification, box(8, 204, 104, 236), 1.f), { 1.f, 0.f, 0.f }), ui_color::border_strong },
+			{ "swatch", colored(make(ui_part::swatch, box(120, 204, 152, 228)), { 1.f, 0.f, 0.f }), ui_color::border_control },
+			{ "open swatch", chosen(colored(make(ui_part::swatch, box(168, 204, 200, 228)), { 1.f, 0.f, 0.f, 0.5f })), ui_color::accent },
+			{ "picker square", colored(make(ui_part::picker_square, box(216, 204, 280, 268)), { 1.f, 0.f, 0.f }), ui_color::border_control },
+			{ "hue", make(ui_part::picker_bar, box(296, 204, 312, 268)), ui_color::border_control },
+			{ "alpha", colored(make(ui_part::picker_bar, box(8, 252, 104, 268), 1.f), { 1.f, 0.f, 0.f }), ui_color::border_control }
+		};
+		return cases;
+	}
+
+	void draw_lines(c_renderer& renderer) {
+		const s_ui_style style;
+		renderer.draw_quad_desc({ box(0, 0, lines_width, lines_height), style.m_theme[ui_color::surface_panel] });
+		for (const auto& each : line_cases())
+			draw_ui_part(renderer, style, each.m_paint);
+		draw_ui_part(renderer, style, make(ui_part::focus, box(240, 140, 304, 164)));
+	}
+
+	// reports every wrong line before it fails
+	void check_lines(const char* api, const pixels& frame, float scale) {
+		const s_ui_theme theme = make_theme(make_palette(ui_preset::slate));
+		const s_view view{ frame, to_pixel(lines_width, scale) };
+		const auto role = [&](ui_color which) { return to_rgba(theme[which]); };
+		int wrong = 0;
+		// counts from the pixel at x, y on. the top of an even circle is not covered completely
+		const auto run = [&](int x, int y, int step_x, int step_y, ui_color color) {
+			int length = 0;
+			for (; length < 16 && distance(view.at(x, y), role(color)) <= 6; ++length, x += step_x, y += step_y) {}
+			return length;
+		};
+		const auto expect = [&](const char* name, const char* place, int length, int wanted) {
+			if (length != wanted) {
+				std::printf("%s %.2f, %s %s: %d pixels instead of %d\n", api, scale, name, place, length, wanted);
+				++wrong;
+			}
+		};
+
+		const int thin = thin_line(scale);
+		for (const auto& each : line_cases()) {
+			const auto& bounds = each.m_paint.m_bounds;
+			const int left = to_pixel(bounds.m_left, scale), top = to_pixel(bounds.m_top, scale), right = to_pixel(bounds.m_right, scale), bottom = to_pixel(bounds.m_bottom, scale);
+			const int x = (left + right) / 2, y = (top + bottom) / 2;
+			expect(each.m_name, "left", run(left, y, 1, 0, each.m_line), thin);
+			expect(each.m_name, "right", run(right - 1, y, -1, 0, each.m_line), thin);
+			expect(each.m_name, "top", run(x, top, 0, 1, each.m_line), thin);
+			expect(each.m_name, "bottom", run(x, bottom - 1, 0, -1, each.m_line), thin);
+		}
+
+		// lines inside of a part end where the part below begins
+		const int header = to_pixel(119, scale) - 1, title = to_pixel(152, scale) - 1, stepper = to_pixel(100, scale) - to_pixel(8, scale);
+		expect("header", "line", run(to_pixel(56, scale), header, 0, -1, ui_color::border_subtle), thin);
+		expect("title bar", "line", run(to_pixel(168, scale), title, 0, -1, ui_color::border_subtle), thin);
+		expect("stepper", "left divider", run(to_pixel(256, scale) - 1, stepper, -1, 0, ui_color::border_subtle), thin);
+		expect("stepper", "right divider", run(to_pixel(288, scale), stepper, 1, 0, ui_color::border_subtle), thin);
+		int sign = 0;
+		for (int y = to_pixel(92, scale); y < to_pixel(108, scale); ++y)
+			sign += view.at(to_pixel(244, scale), y) == role(ui_color::text_primary);
+		expect("stepper", "minus", sign, thin);
+		FGUI_CHECK(view.at(to_pixel(56, scale), header + 1) == role(ui_color::surface_panel));
+
+		// the header fills its container up to the border, the panel's color in between would be a gap
+		const int head_left = to_pixel(8, scale) + thin, head_right = to_pixel(104, scale) - thin, head_top = to_pixel(88, scale) + thin;
+		const int bar = (head_top + header + 1) / 2, closed_bottom = to_pixel(120, scale) - thin;
+		FGUI_CHECK(view.at(head_left, bar) == role(ui_color::accent) && view.at(to_pixel(120, scale) + thin, bar) == role(ui_color::border_control));
+		FGUI_CHECK(distance(view.at(head_right - 1, bar), view.at(head_right - 8, bar)) == 0);
+		for (int y = head_top; y <= header; ++y)
+			FGUI_CHECK(view.at(to_pixel(56, scale), y) != role(ui_color::surface_panel));
+		for (int y = head_top; y < closed_bottom; ++y)
+			FGUI_CHECK(view.at(to_pixel(168, scale), y) != role(ui_color::surface_panel));
+
+		// the ring is no thin line
+		const int ring = to_pixel(2, scale);
+		expect("focus", "left", run(to_pixel(240, scale) - 1, to_pixel(152, scale), -1, 0, ui_color::focus_ring), ring);
+		expect("focus", "top", run(to_pixel(272, scale), to_pixel(140, scale) - 1, 0, -1, ui_color::focus_ring), ring);
+		FGUI_CHECK(!wrong);
+	}
+
+	rgba over(const rgba& below, const s_color& top) {
+		const auto channel = [&](int below_channel, float v) { return static_cast<uint8_t>(std::lround(v * top.m_a * 255 + below_channel * (1 - top.m_a))); };
+		return { channel(below[0], top.m_r), channel(below[1], top.m_g), channel(below[2], top.m_b), 255 };
+	}
+
+	struct s_frame_view {
+		pixels m_pixels;
+		s_view m_view;
+		float m_scale;
+
+		s_frame_view(c_look_stage& stage, float width, float height, float scale, const std::function<void(const std::function<void(const s_ui_paint&)>&)>& paint, const s_ui_style& style = {})
+			: m_pixels(stage.draw(to_pixel(width, scale), to_pixel(height, scale), scale, [&](c_renderer& renderer) {
+				renderer.draw_quad_desc({ box(0, 0, width, height), style.m_theme[ui_color::surface_panel], 0.f, pixel_snap::nearest });
+				paint([&](const s_ui_paint& part) { draw_ui_part(renderer, style, part); });
+			})), m_view{ m_pixels, to_pixel(width, scale) }, m_scale(scale) {}
+		s_frame_view(const s_frame_view&) = delete;
+
+		const rgba& at(int x, int y) const { return m_view.at(x, y); }
+
+		// the first and last column and row with anything in them
+		std::array<int, 4> extent(const rgba& empty) const {
+			std::array<int, 4> e{ 1 << 20, 1 << 20, -1, -1 };
+			for (int y = 0; y < int(m_pixels.size()) / m_view.m_width; ++y)
+				for (int x = 0; x < m_view.m_width; ++x)
+					if (at(x, y) != empty)
+						e = { std::min(e[0], x), std::min(e[1], y), std::max(e[2], x), std::max(e[3], y) };
+			return e;
+		}
+	};
+
+	void expect(const char* what, float scale, const rgba& color, const rgba& wanted, int tolerance = 0) {
+		if (distance(color, wanted) > tolerance)
+			std::printf("%s at %.2f: %d %d %d instead of %d %d %d\n", what, scale, color[0], color[1], color[2], wanted[0], wanted[1], wanted[2]);
+		FGUI_CHECK(distance(color, wanted) <= tolerance);
+	}
+
+	s_color pure_hue(double hue) {
+		const auto channel = [hue](double shift) { return static_cast<float>(std::clamp(std::abs(std::fmod(hue * 6 + shift, 6.) - 3) - 1, 0., 1.)); };
+		return { channel(0), channel(4), channel(2) };
+	}
+
+	void check_colors(c_look_stage& stage, float scale) {
+		const s_ui_style style;
+		const auto role = [&](ui_color which) { return to_rgba(style.m_theme[which]); };
+		const auto panel = role(ui_color::surface_panel), light = role(ui_color::text_muted), dark = role(ui_color::border_strong);
+		const s_color tint{ 0.9f, 0.3f, 0.1f };
+		const int border = thin_line(scale);
+
+		// every color of the square is the one that its place stands for, also if it is none
+		for (const auto& bounds : { box(7.3f, 5.6f, 107.3f, 105.6f), box(7.3f, 5.6f, 107.3f, 79.2f) })
+			for (const s_color& hue : { s_color(0.f, 0.5f, 1.f), s_color(1.f, 0.f, 0.f) }) {
+				const s_frame_view view(stage, 120, 120, scale, [&](const auto& put) { put(colored(make(ui_part::picker_square, bounds), hue)); });
+				const auto e = view.extent(panel);
+				const int columns = e[2] - e[0] + 1, rows = e[3] - e[1] + 1, corner = to_pixel(4, scale);
+				FGUI_CHECK(e[0] == to_pixel(bounds.m_left, scale) && e[1] == to_pixel(bounds.m_top, scale));
+				FGUI_CHECK(std::abs(columns - bounds.width() * scale) <= 1 && std::abs(rows - bounds.height() * scale) <= 1);
+				for (int y = border; y < rows - border; ++y)
+					for (int x = border; x < columns - border; ++x) {
+						if ((x < corner || x >= columns - corner) && (y < corner || y >= rows - corner))
+							continue;
+						const double saturation = (x + 0.5) / columns, value = 1 - (y + 0.5) / rows;
+						const auto channel = [&](float v) { return static_cast<float>(value * (1 + (v - 1) * saturation)); };
+						expect("square", scale, view.at(e[0] + x, e[1] + y), to_rgba({ channel(hue.m_r), channel(hue.m_g), channel(hue.m_b) }), 2);
+					}
+			}
+
+		for (const bool down : { true, false }) {
+			const auto bounds = down ? box(9.3f, 6.6f, 23.3f, 186.6f) : box(6.6f, 9.3f, 186.6f, 23.3f);
+			const s_frame_view hues(stage, 200, 200, scale, [&](const auto& put) { put(make(ui_part::picker_bar, bounds)); });
+			const s_frame_view fade(stage, 200, 200, scale, [&](const auto& put) { put(colored(make(ui_part::picker_bar, bounds, 1.f), tint)); });
+			const auto e = hues.extent(panel);
+			FGUI_CHECK(fade.extent(panel) == e);
+			const int length = (down ? e[3] - e[1] : e[2] - e[0]) + 1, across = (down ? e[2] - e[0] : e[3] - e[1]) + 1, corner = to_pixel(3, scale);
+			FGUI_CHECK(length == to_pixel(180, scale) && std::abs(across - 14 * scale) <= 1);
+			for (int i = corner; i < length - corner; ++i)
+				for (int j = border; j < across - border; ++j) {
+					const int x = down ? e[0] + j : e[0] + i, y = down ? e[1] + i : e[1] + j;
+					const float share = (i + 0.5f) / length;
+					// a corner of the hue can lie half a pixel off
+					expect("hue", scale, hues.at(x, y), to_rgba(pure_hue(share)), static_cast<int>(255 * 6 * 0.5 / length) + 2);
+					const s_color top{ tint.m_r, tint.m_g, tint.m_b, 1 - share };
+					const int off = std::min(distance(fade.at(x, y), over(light, top)), distance(fade.at(x, y), over(dark, top)));
+					if (off > 2)
+						std::printf("alpha at %.2f, %d of %d: off by %d\n", scale, i, length, off);
+					FGUI_CHECK(off <= 2);
+				}
+		}
+
+		// one flat color, or the same over two kinds of cells, and none of it past the rim
+		const auto place = box(10.3f, 8.7f, 36.3f, 26.7f);
+		const auto swatch = [&](const s_color& color) {
+			return std::make_unique<s_frame_view>(stage, 50.f, 40.f, scale, [&](const auto& put) { put(colored(make(ui_part::swatch, place), color)); });
+		};
+		const auto warm = swatch({ 1.f, 0.f, 0.f }), cold = swatch({ 0.f, 0.f, 1.f }), half = swatch({ 1.f, 0.f, 0.f, 0.5f }), clear = swatch({ 1.f, 0.f, 0.f, 0.f });
+		const auto e = warm->extent(panel);
+		FGUI_CHECK(cold->extent(panel) == e && half->extent(panel) == e && clear->extent(panel) == e);
+		int lights = 0, darks = 0, cells = 0;
+		for (int y = e[1]; y <= e[3]; ++y)
+			for (int x = e[0]; x <= e[2]; ++x) {
+				const int edge = std::min({ x - e[0], e[2] - x, y - e[1], e[3] - y });
+				if (edge < border)
+					FGUI_CHECK(distance(warm->at(x, y), cold->at(x, y)) <= 8 && distance(clear->at(x, y), warm->at(x, y)) <= 8);
+				const int corner = to_pixel(4, scale);
+				// the arc of a corner leaves pixels empty that lie further in than the rim is wide
+				const double radius = 4. * scale, px = radius - 0.5 - std::min(x - e[0], e[2] - x), py = radius - 0.5 - std::min(y - e[1], e[3] - y);
+				if (px > 0 && py > 0 && std::hypot(px, py) > radius - 0.5) {
+					const int leak = std::max(distance(warm->at(x, y), cold->at(x, y)), distance(clear->at(x, y), warm->at(x, y)));
+					if (leak > 20)
+						std::printf("corner at %.2f, %d %d: %d of the content\n", scale, x - e[0], y - e[1], leak);
+					FGUI_CHECK(leak <= 20);
+				}
+				if (edge < border || (std::min(x - e[0], e[2] - x) < corner && std::min(y - e[1], e[3] - y) < corner))
+					continue;
+				expect("swatch", scale, warm->at(x, y), { 255, 0, 0, 255 });
+				const bool is_light = clear->at(x, y) == light;
+				++cells;
+				lights += is_light;
+				darks += clear->at(x, y) == dark;
+				expect("half swatch", scale, half->at(x, y), over(is_light ? light : dark, { 1.f, 0.f, 0.f, 0.5f }), 1);
+			}
+		FGUI_CHECK(lights > 0 && darks > 0 && lights + darks == cells && std::min(lights, darks) * 2 > std::max(lights, darks));
+
+		// capsule: a tint inside, and a rim that contains it
+		const s_frame_view badge(stage, 90, 40, scale, [&](const auto& put) { put(colored(make(ui_part::badge, box(10, 10, 74, 28)), tint)); });
+		const int bx = to_pixel(42, scale), by = to_pixel(19, scale), top = to_pixel(10, scale), left = to_pixel(10, scale);
+		expect("badge", scale, badge.at(bx, by), over(panel, { tint.m_r, tint.m_g, tint.m_b, 0.14f }), 1);
+		for (int i = 0; i < border; ++i)
+			expect("badge rim", scale, badge.at(bx, top + i), over(over(panel, { tint.m_r, tint.m_g, tint.m_b, 0.14f }), { tint.m_r, tint.m_g, tint.m_b, 0.6f }), 2);
+		expect("badge", scale, badge.at(bx, top + border), badge.at(bx, by));
+		expect("outside a badge", scale, badge.at(left, top), panel);
+
+		// a window that fills the target reaches into every corner and has no rim. its title bar as well, down to the same line
+		for (const bool fills : { true, false })
+			for (const bool titled : { true, false }) {
+				const s_frame_view filled(stage, 80, 60, scale, [&](const auto& put) {
+					auto part = make(ui_part::window, box(0, 0, 80, 60), 0.f, fills ? 1.f : 0.f);
+					put(titled ? with_inner(part, box(0, 0, 80, 32)) : part);
+				});
+				const int right = to_pixel(80, scale) - 1, bottom = to_pixel(60, scale) - 1, line = to_pixel(32, scale) - 1;
+				const auto above = role(titled ? ui_color::surface_chrome : ui_color::surface_window), below = role(ui_color::surface_window);
+				if (fills) {
+					for (int x = 0; x <= right; ++x) {
+						expect("upper edge of a filling window", scale, filled.at(x, 0), above);
+						expect("lower edge of a filling window", scale, filled.at(x, bottom), below);
+					}
+					for (int y = 0; y <= bottom; ++y)
+						if (!titled || y <= line - border || y > line)
+							for (const int x : { 0, right })
+								expect("side of a filling window", scale, filled.at(x, y), y < line ? above : below);
+				} else {
+					expect("rim of a window", scale, filled.at(right / 2, bottom), role(ui_color::border_strong));
+					FGUI_CHECK(filled.at(0, 0) != role(ui_color::border_strong) && filled.at(0, 0) != above);
+				}
+				if (titled)
+					for (const int x : { fills ? 0 : border, right / 2 })
+						expect("line of a title bar", scale, filled.at(x, line), role(ui_color::border_subtle));
+			}
+
+		// a disabled button is flat, and looks the same whatever its hover and press are
+		const auto button_at = [&](bool enabled, float lit) {
+			auto part = make(ui_part::button, box(10, 10, 74, 34));
+			part.m_enabled = enabled;
+			part.m_hover = part.m_press = lit;
+			return std::make_unique<s_frame_view>(stage, 90.f, 44.f, scale, [&](const auto& put) { put(part); });
+		};
+		const auto off = button_at(false, 0.f), off_lit = button_at(false, 1.f), on = button_at(true, 0.f);
+		const int first = to_pixel(10, scale) + border, final = to_pixel(34, scale) - border - 1;
+		for (int y = first; y <= final; ++y) {
+			expect("disabled button", scale, off->at(bx, y), role(ui_color::surface_control_off));
+			expect("disabled button", scale, off_lit->at(bx, y), role(ui_color::surface_control_off));
+		}
+		expect("rim of a disabled button", scale, off->at(bx, first - 1), role(ui_color::border_subtle));
+		FGUI_CHECK(on->at(bx, first) != off->at(bx, first) && on->at(bx, final) != off->at(bx, final));
+
+		// the thumb is wider under the pointer, on both sides, and as long as before
+		const auto thumb_at = [&](float hover, float press) {
+			auto part = make(ui_part::scroll_thumb, box(10, 10, 20, 90));
+			part.m_hover = hover;
+			part.m_press = press;
+			return s_frame_view(stage, 30.f, 100.f, scale, [&](const auto& put) { put(part); }).extent(panel);
+		};
+		const auto quiet = thumb_at(0.f, 0.f);
+		const int wider = to_pixel(2, scale) - to_pixel(1, scale);
+		FGUI_CHECK(wider > 0 && quiet[2] - quiet[0] + 1 == to_pixel(10, scale) - 2 * to_pixel(2, scale));
+		for (const auto& lit : { thumb_at(1.f, 0.f), thumb_at(0.f, 1.f) })
+			FGUI_CHECK(lit[0] == quiet[0] - wider && lit[2] == quiet[2] + wider && lit[1] == quiet[1] && lit[3] == quiet[3]);
+
+		// in full, half gone, gone
+		const auto notice = box(10, 10, 110, 58);
+		const auto notice_at = [&](float opacity) {
+			return std::make_unique<s_frame_view>(stage, 120.f, 70.f, scale, [&](const auto& put) { put(colored(make(ui_part::notification, notice, opacity), tint)); });
+		};
+		const auto full = notice_at(1.f), fading = notice_at(0.5f), gone = notice_at(0.f);
+		const int nx = left + border, ny = to_pixel(34, scale), bar = to_pixel(3, scale);
+		for (int i = 0; i < bar; ++i)
+			expect("level", scale, full->at(nx + i, ny), to_rgba(tint), 1);
+		expect("notification", scale, full->at(nx + bar, ny), role(ui_color::surface_popup));
+		expect("above the level", scale, full->at(nx, to_pixel(17, scale)), role(ui_color::surface_popup));
+		FGUI_CHECK(distance(fading->at(nx + bar, ny), panel) < distance(full->at(nx + bar, ny), panel) + 1 && fading->at(nx, ny) != full->at(nx, ny));
+		FGUI_CHECK(gone->extent(panel)[2] == -1);
+
+		// half dark in full, whatever the shadows of the theme are
+		for (const float opacity : { 1.f, 0.5f, 0.f, 7.f }) {
+			const s_frame_view shade(stage, 20, 20, scale, [&](const auto& put) { put(make(ui_part::shade, box(0, 0, 20, 20), opacity)); });
+			expect("shade", scale, shade.at(3, 3), over(panel, { 0.f, 0.f, 0.f, 0.5f * std::min(opacity, 1.f) }), 1);
+		}
+
+		// the marker shows its color between two rings
+		const s_frame_view ring(stage, 40, 40, scale, [&](const auto& put) { put(colored(make(ui_part::picker_marker, box(10.4f, 10.4f, 24.4f, 24.4f)), tint)); });
+		const auto r = ring.extent(panel);
+		const int middle = (r[1] + r[3]) / 2;
+		expect("marker", scale, ring.at((r[0] + r[2]) / 2, middle), to_rgba(tint), 1);
+		expect("marker", scale, ring.at(r[0], middle), role(ui_color::surface_window), 12);
+		expect("marker", scale, ring.at(r[0] + border, middle), { 255, 255, 255, 255 }, 40);
+	}
+
+	// parts that a list, a menu, tabs, navigation, a tree and a scroll bar are made of
+	void check_items(c_look_stage& stage, float scale) {
+		const s_ui_style style;
+		const auto role = [&](ui_color which) { return to_rgba(style.m_theme[which]); };
+		const auto panel = role(ui_color::surface_panel), accent = role(ui_color::accent);
+		const int border = thin_line(scale), bar = to_pixel(3, scale);
+
+		// rows two units inside leave the rim alone
+		for (const auto part : { ui_part::list, ui_part::popup })
+			for (const float x : { 8.f, 9.f, 10.f, 11.f }) {
+				const s_frame_view view(stage, 120, 80, scale, [&](const auto& put) { put(make(part, box(x, x, x + 90, x + 60))); });
+				const auto inside = role(part == ui_part::list ? ui_color::surface_inset : ui_color::surface_popup);
+				for (int py = to_pixel(x + 2, scale); py < to_pixel(x + 58, scale); ++py)
+					for (int px = to_pixel(x + 2, scale); px < to_pixel(x + 88, scale); ++px)
+						FGUI_CHECK(distance(view.at(px, py), inside) <= 8);
+			}
+
+		const auto row = box(9.3f, 7.4f, 109.3f, 35.4f);
+		const int left = to_pixel(row.m_left, scale), top = to_pixel(row.m_top, scale), right = to_pixel(row.m_right, scale), bottom = to_pixel(row.m_bottom, scale);
+		const int x = (left + right) / 2, y = (top + bottom) / 2;
+		const auto draw = [&](const s_ui_paint& paint) {
+			return std::make_unique<s_frame_view>(stage, 120.f, 48.f, scale, [&](const auto& put) { put(paint); });
+		};
+		const auto picked = draw(make_item(ui_item_look::list, row, true)), current = draw(lit(make_item(ui_item_look::menu, row, true), 1.f, 0.f));
+		expect("selected row", scale, picked->at(x, y), role(ui_color::selection));
+		expect("current entry", scale, current->at(x, y), role(ui_color::popup_hover));
+		for (const auto* each : { picked.get(), current.get() }) {
+			FGUI_CHECK(each->at(left, y) == accent && each->at(left + bar - 1, y) == accent && each->at(left + bar, y) != accent && each->at(left - 1, y) == panel);
+			FGUI_CHECK((each->extent(panel) == std::array<int, 4>{ left, top, right - 1, bottom - 1 }));
+		}
+		auto off = make_item(ui_item_look::list, row, true);
+		off.m_enabled = false;
+		expect("disabled row", scale, draw(off)->at(x, y), role(ui_color::surface_control_off));
+
+		// what reacts to the pointer shows the press as well
+		const auto plate = box(15.3f, 10.4f, 103.3f, 32.4f);
+		for (const auto look : { ui_item_look::list, ui_item_look::navigation, ui_item_look::tab }) {
+			const auto item = with_inner(make_item(look, row), plate);
+			FGUI_CHECK(draw(item)->extent(panel)[2] == -1);
+			expect("hovered", scale, draw(lit(item, 1.f, 0.f))->at(x, y), role(ui_color::surface_hover));
+			expect("pressed", scale, draw(lit(item, 1.f, 1.f))->at(x, y), role(ui_color::surface_control_down));
+		}
+
+		// the plate of the navigation keeps a unit to its neighbors, its bar sits in the middle
+		const auto place = draw(make_item(ui_item_look::navigation, row, true));
+		const int gap = to_pixel(1, scale);
+		FGUI_CHECK((place->extent(panel) == std::array<int, 4>{ left, top + gap, right - 1, bottom - 1 - gap }));
+		const auto m = find_mark(place->m_view, left + border, top + gap, left + border + bar, bottom - gap, accent);
+		FGUI_CHECK(m.m_left == 0 && m.m_right == 0 && m.m_top == m.m_bottom && m.m_top > border);
+
+		const auto tab = draw(with_inner(make_item(ui_item_look::tab, row, true), plate));
+		const int inset = to_pixel(5, scale), line = to_pixel(2, scale);
+		FGUI_CHECK((tab->extent(panel) == std::array<int, 4>{ left + inset, bottom - line, right - inset - 1, bottom - 1 }));
+		expect("tab", scale, tab->at(x, bottom - line), accent);
+
+		// the triangle of a tree row is its own mirror image, open and closed, and stays inside its cell
+		const auto cell = box(12.3f, 7.4f, 26.3f, 35.4f);
+		for (const float open : { 0.f, 1.f }) {
+			const auto view = draw(with_inner(make(ui_part::item, row, static_cast<float>(ui_item_look::tree), open), cell));
+			const auto e = view->extent(panel);
+			const int cl = to_pixel(cell.m_left, scale), cr = to_pixel(cell.m_right, scale);
+			FGUI_CHECK(e[0] >= cl && e[2] < cr && std::abs((e[0] - cl) - (cr - 1 - e[2])) <= 2 && std::abs((e[1] - top) - (bottom - 1 - e[3])) <= 2);
+			for (int py = e[1]; py <= e[3]; ++py)
+				for (int px = e[0]; px <= e[2]; ++px)
+					FGUI_CHECK(distance(view->at(px, py), open ? view->at(e[0] + e[2] - px, py) : view->at(px, e[1] + e[3] - py)) <= 1);
+		}
+
+		// a rest that is only padding stays empty, whatever is in front of the text
+		c_cpu_stage recorder;
+		const auto shapes = [&](const s_rectf& inner) {
+			recorder.record(to_pixel(120, scale), to_pixel(48, scale), scale, [&](c_renderer& renderer) { draw_ui_part(renderer, style, with_inner(make(ui_part::field, box(10, 10, 110, 34)), inner)); });
+			return recorder.instances();
+		};
+		FGUI_CHECK(shapes({}) == 1 && shapes(box(18, 10, 102, 34)) == 1 && shapes(box(44, 10, 102, 34)) == 1);
+		FGUI_CHECK(shapes(box(18, 10, 83, 34)) == 2);  // a triangle
+		FGUI_CHECK(shapes(box(35, 10, 85, 34)) == 7);  // two dividers, minus, and plus in three pieces
+	}
+
+	// a size that depends on the place is a flicker while something is dragged or scrolled
+	void check_moving(c_look_stage& stage, float scale) {
+		const s_ui_style style;
+		const auto panel = to_rgba(style.m_theme[ui_color::surface_panel]);
+		struct s_mover {
+			const char* m_name;
+			ui_part m_part;
+			float m_width, m_height, m_value;
+			bool m_sideways;
+		};
+		const s_mover movers[] = {
+			{ "ring", ui_part::picker_marker, 14, 14, 0, true }, { "ring", ui_part::picker_marker, 14, 14, 0, false },
+			{ "marker", ui_part::picker_marker, 18, 6, 1, false }, { "marker", ui_part::picker_marker, 6, 18, 1, true },
+			{ "thumb", ui_part::scroll_thumb, 10, 37, 0, false }, { "thumb", ui_part::scroll_thumb, 10, 37, 0, true },
+			{ "line", ui_part::separator, 50, 1, 0, false }, { "line", ui_part::separator, 1, 50, 0, true }
+		};
+		for (const auto& mover : movers) {
+			int width = 0, height = 0;
+			for (int step = 0; step < 24; ++step) {
+				const float x = 10 + (mover.m_sideways ? step * 0.17f : 0.f), y = 10 + (mover.m_sideways ? 0.f : step * 0.17f);
+				const s_frame_view view(stage, 80, 80, scale, [&](const auto& put) { put(make(mover.m_part, box(x, y, x + mover.m_width, y + mover.m_height), mover.m_value)); });
+				const auto e = view.extent(panel);
+				const int now_wide = e[2] - e[0] + 1, now_high = e[3] - e[1] + 1;
+				if (step && (now_wide != width || now_high != height))
+					std::printf("%s at %.2f, step %d: %d x %d instead of %d x %d\n", mover.m_name, scale, step, now_wide, now_high, width, height);
+				FGUI_CHECK(!step || (now_wide == width && now_high == height));
+				width = now_wide;
+				height = now_high;
+				// not more than half a pixel from where it belongs, one with what the rounding adds
+				FGUI_CHECK(std::abs((e[0] + e[2] + 1) * 0.5 - (x + mover.m_width * 0.5) * scale) <= 0.51 && std::abs((e[1] + e[3] + 1) * 0.5 - (y + mover.m_height * 0.5) * scale) <= 0.51);
+			}
+			if (mover.m_part == ui_part::separator)
+				FGUI_CHECK(std::min(width, height) == thin_line(scale));
+		}
+
+		// across a bar it reaches as far on one side as on the other
+		for (const float x : { 10.f, 10.3f, 10.6f, 10.9f }) {
+			const auto bar = box(x, 6, x + 14, 70), lying = box(6, x, 70, x + 14);
+			const s_frame_view up(stage, 80, 80, scale, [&](const auto& put) { put(with_inner(make(ui_part::picker_marker, box(x - 2, 30, x + 16, 36), 1.f), bar)); });
+			const s_frame_view flat(stage, 80, 80, scale, [&](const auto& put) { put(with_inner(make(ui_part::picker_marker, box(30, x - 2, 36, x + 16), 1.f), lying)); });
+			const auto a = up.extent(panel), b = flat.extent(panel);
+			const int from = to_pixel(x, scale), to = to_pixel(x + 14, scale);
+			FGUI_CHECK(from - a[0] == a[2] + 1 - to && from > a[0] && from - b[1] == b[3] + 1 - to && from > b[1]);
+		}
+	}
+
+	// nothing of an application's makes a part vanish or fail
+	void check_odd_values() {
+		c_cpu_stage stage;
+		const s_ui_style style;
+		const auto count = [&](const s_ui_paint& paint) {
+			stage.record(100, 100, 1.f, [&](c_renderer& renderer) { draw_ui_part(renderer, style, paint); });
+			return stage.instances();
+		};
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		for (int i = static_cast<int>(ui_part::shade); i <= static_cast<int>(ui_part::separator); ++i) {
+			const auto part = static_cast<ui_part>(i);
+			const auto good = count(colored(make(part, box(10, 10, 60, 50), 1.f), { 1.f, 0.5f, 0.f }));
+			FGUI_CHECK(good > 0 && good < 300);
+			FGUI_CHECK(count(colored(make(part, box(10, 10, 60, 50), 1.f), { 7.f, nan, -1.f, 2.f })) == good);
+			count(make(part, box(10, 10, 11, 11), 1.f));
+			count(make(part, box(10, 10, 60, 50), nan));
+		}
+		for (int i = 0; i <= static_cast<int>(ui_part::separator); ++i)
+			for (const auto& nothing : { s_rectf(), box(10, 10, 10, 50), box(10, 10, 10, 10), box(20, 10, 10, 50), box(10, 10, nan, 50) })
+				FGUI_CHECK(count(lit(make(static_cast<ui_part>(i), nothing, 1.f), 1.f, 0.f)) == 0);
+		// a swatch as large as a window is no thousands of cells
+		FGUI_CHECK(count(colored(make(ui_part::swatch, box(0, 0, 4000, 4000)), { 1.f, 1.f, 1.f, 0.5f })) < 2100);
+	}
+
+	std::string sheet_name(const char* api, const char* preset, float scale) {
+		return std::string("look_") + api + "_" + preset + "_" + std::to_string(static_cast<int>(scale * 100 + 0.5f));
+	}
+
+	struct s_sheet_run {
+		const char* m_name;
+		ui_preset m_preset;
+		float m_scale;
+	};
+
+	constexpr s_sheet_run sheet_runs[] = {
+		{ "slate", ui_preset::slate, 1.f }, { "slate", ui_preset::slate, 1.25f }, { "slate", ui_preset::slate, 1.5f }, { "slate", ui_preset::slate, 1.75f }, { "slate", ui_preset::slate, 2.f },
+		{ "vermilion", ui_preset::vermilion, 1.f }
+	};
+
+	int allocations = 0;
+
+	int count_allocation(int, void*, size_t, int, long, const unsigned char*, int) {
+		++allocations;
+		return TRUE;
+	}
+
+	// a second time in the same frame everything has its place already
+	void draw_quietly(c_renderer& renderer, const s_ui_style& style) {
+		c_sheet sheet(renderer, style);
+		sheet.draw();
+		c_sheet shapes(renderer, style, false);
+		for (int i = 0; i < 4; ++i)
+			shapes.draw();
+		renderer.push_clip_rect({ 0, 0 }, { 0, 0 });
+		allocations = 0;
+#ifdef _DEBUG
+		const auto previous = _CrtSetAllocHook(count_allocation);
+#endif
+		shapes.draw();
+#ifdef _DEBUG
+		_CrtSetAllocHook(previous);
+#endif
+		renderer.pop_clip_rect();
+		FGUI_CHECK(allocations == 0);
+	}
+}
+
+FGUI_TEST(ui_style_values) {
+	static_assert(std::size(expected_values) == std::size(presets));
+	for (size_t i = 0; i < std::size(presets); ++i) {
+		const auto theme = make_theme(make_palette(presets[i]));
+		for (size_t role = 0; role < role_count; ++role) {
+			const auto& color = theme[static_cast<ui_color>(role)];
+			if (to_hex(color) != expected_values[i][role])
+				std::printf("preset %zu role %zu: %06X instead of %06X\n", i, role, to_hex(color), expected_values[i][role]);
+			FGUI_CHECK(to_hex(color) == expected_values[i][role]);
+			FGUI_CHECK(color.m_a == (static_cast<ui_color>(role) == ui_color::shadow ? 0.18f : 1.f));
+		}
+	}
+
+	const s_ui_style style;
+	FGUI_CHECK(to_hex(style.m_theme[ui_color::accent]) == 0x77A1D6);
+	FGUI_CHECK(to_hex(make_theme(make_palette(static_cast<ui_preset>(200)))[ui_color::accent]) == 0x77A1D6);
+
+	// a palette of the application's may hold anything, the theme can still be drawn
+	s_ui_palette broken;
+	broken.m_accent = { std::numeric_limits<float>::quiet_NaN(), -3.f, std::numeric_limits<float>::infinity() };
+	const auto theme = make_theme(broken);
+	for (const auto& color : theme.m_colors)
+		for (const float channel : { color.m_r, color.m_g, color.m_b, color.m_a })
+			FGUI_CHECK(channel >= 0.f && channel <= 1.f);
+}
+
+FGUI_TEST(ui_style_contrast) {
+	double least_text = 21, least_mark = 21;
+	for (const auto preset : presets) {
+		const auto theme = make_theme(make_palette(preset));
+		for (const auto& pair : pairs) {
+			const double ratio = contrast(theme[pair.m_mark], theme[pair.m_plane]);
+			if (ratio < pair.m_least)
+				std::printf("preset %d: role %d on %d has %.2f\n", int(preset), int(pair.m_mark), int(pair.m_plane), ratio);
+			FGUI_CHECK(ratio >= pair.m_least);
+			auto& least = pair.m_least > 4 ? least_text : least_mark;
+			least = std::min(least, ratio);
+		}
+	}
+	std::printf("lowest: text %.2f, marks %.2f\n", least_text, least_mark);
+}
+
+FGUI_TEST(ui_style_metrics) {
+	const auto normal = make_metrics(ui_density::normal), compact = make_metrics(ui_density::compact);
+	FGUI_CHECK(normal.m_text == 14 && normal.m_text_small == 12 && normal.m_row == 28 && normal.m_row_gap == 4 && normal.m_control == 24 && normal.m_check == 16);
+	FGUI_CHECK(compact.m_text == 12 && compact.m_text_small == 11 && compact.m_text_title == 16 && compact.m_row == 30 && compact.m_row_gap == 0);
+	FGUI_CHECK(compact.m_control == 23 && compact.m_combo == 30 && compact.m_item == 35 && compact.m_panel_padding == 10);
+	FGUI_CHECK(compact.m_group_gap == 10 && compact.m_check == 18 && compact.m_nav_item == 38);
+	FGUI_CHECK(normal.m_value_min == 64 && compact.m_value_min == 56);
+	// both keep the shapes of the look, only text and pitches differ
+	FGUI_CHECK(compact.m_group_header == normal.m_group_header && compact.m_radius_control == normal.m_radius_control && compact.m_track == normal.m_track);
+	for (const auto& metrics : { normal, compact }) {
+		// the ring of a control fits into its row together with the gap
+		FGUI_CHECK(metrics.m_control + 2 * metrics.m_focus <= metrics.m_row);
+		FGUI_CHECK(metrics.m_blade_height + 2 * metrics.m_focus <= metrics.m_row && metrics.m_check < metrics.m_row);
+	}
+}
+
+FGUI_TEST(ui_transitions) {
+	const s_ui_motion motion;
+	const auto run = [&](s_ui_transition from, bool hovered, bool down, float seconds, int frames) {
+		for (int i = 0; i < frames; ++i)
+			advance_transition(from, motion, hovered, down, seconds / frames);
+		return from;
+	};
+	const auto near_to = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+
+	// the same after the same time, whatever the frame rate
+	for (const float seconds : { 0.013f, 0.04f, 0.071f }) {
+		const auto once = run({}, true, true, seconds, 1);
+		for (const int frames : { 2, 5, 17, 100 }) {
+			const auto many = run({}, true, true, seconds, frames);
+			FGUI_CHECK(near_to(once.hover(), many.hover()) && near_to(once.press(), many.press()));
+		}
+	}
+	FGUI_CHECK(near_to(run({}, true, false, 0.04f, 3).hover(), 0.5f)); // half of 80 ms
+	FGUI_CHECK(run({}, true, false, 0.0801f, 4).m_hover == 1.f && run({}, false, true, 0.0301f, 2).m_press == 1.f);
+	FGUI_CHECK(run({ 1.f, 1.f }, false, false, 0.139f, 4).m_hover > 0.f && run({ 1.f, 1.f }, false, false, 0.141f, 4).m_hover == 0.f);
+
+	// turning around goes on from what is shown, in both directions
+	auto turning = run({}, true, false, 0.05f, 5);
+	const float shown = turning.hover();
+	FGUI_CHECK(advance_transition(turning, motion, false, false, 0.f) && turning.hover() == shown);
+	float last = shown;
+	for (int i = 0; i < 6; ++i) {
+		advance_transition(turning, motion, false, false, 0.01f);
+		FGUI_CHECK(turning.hover() < last && last - turning.hover() < 0.12f);
+		last = turning.hover();
+	}
+	advance_transition(turning, motion, true, false, 0.001f);
+	FGUI_CHECK(turning.hover() > last && turning.hover() - last < 0.03f);
+
+	// says when it has arrived, so nothing is redrawn for it any more
+	s_ui_transition moving;
+	FGUI_CHECK(!advance_transition(moving, motion, false, false, 0.016f));
+	FGUI_CHECK(advance_transition(moving, motion, true, false, 0.016f) && !advance_transition(moving, motion, true, false, 0.1f));
+
+	// a frame that took a second is a tenth of one, a broken clock is none
+	s_ui_motion slow;
+	slow.m_hover_in = 200.f;
+	s_ui_transition late;
+	advance_transition(late, slow, true, false, 1.f);
+	FGUI_CHECK(near_to(late.m_hover, 0.5f));
+	for (const float invalid : { -1.f, 0.f, std::numeric_limits<float>::quiet_NaN() })
+		advance_transition(late, slow, true, false, invalid);
+	FGUI_CHECK(near_to(late.m_hover, 0.5f));
+
+	// off, or without a duration: at the end at once
+	slow.m_enabled = false;
+	FGUI_CHECK(!advance_transition(late, slow, true, true, 0.f) && late.hover() == 1.f && late.press() == 1.f);
+	FGUI_CHECK(!advance_transition(late, slow, false, false, 0.f) && late.hover() == 0.f && late.press() == 0.f);
+	slow.m_enabled = true;
+	slow.m_hover_in = 0.f;
+	FGUI_CHECK(!advance_transition(late, slow, true, false, 0.f) && late.hover() == 1.f);
+}
+
+// ui_paint_*: no window and no device, the pictures come from the cpu
+FGUI_TEST(ui_paint_shapes) {
+	c_cpu_stage stage;
+	for (const float scale : line_scales)
+		for (const auto density : { ui_density::normal, ui_density::compact })
+			check_shapes(stage, scale, density);
+}
+
+FGUI_TEST(ui_paint_blade) {
+	c_cpu_stage stage;
+	for (const float scale : line_scales)
+		check_blade(stage, scale);
+}
+
+FGUI_TEST(ui_paint_lines) {
+	c_cpu_stage stage;
+	for (const float scale : line_scales)
+		check_lines("cpu", stage.draw(to_pixel(lines_width, scale), to_pixel(lines_height, scale), scale, draw_lines), scale);
+}
+
+FGUI_TEST(ui_paint_colors) {
+	c_cpu_stage stage;
+	for (const float scale : line_scales)
+		check_colors(stage, scale);
+}
+
+FGUI_TEST(ui_paint_items) {
+	c_cpu_stage stage;
+	for (const float scale : line_scales)
+		check_items(stage, scale);
+}
+
+FGUI_TEST(ui_paint_moving) {
+	c_cpu_stage stage;
+	for (const float scale : line_scales)
+		check_moving(stage, scale);
+}
+
+FGUI_TEST(ui_paint_odd_values) {
+	check_odd_values();
+}
+
+// the whole sheet, its pictures only when a folder is named
+FGUI_TEST(ui_paint_sheet) {
+	c_cpu_stage stage;
+	stage.record(1860, 850, 1.f, [](c_renderer& renderer) { draw_quietly(renderer, s_ui_style{}); });
+	if (sheet_folder().empty())
+		return;
+	for (const auto& run : sheet_runs) {
+		s_ui_style style;
+		style.m_theme = make_theme(make_palette(run.m_preset));
+		const UINT width = to_pixel(c_sheet::width, run.m_scale), height = to_pixel(c_sheet::height, run.m_scale);
+		save(sheet_name("cpu", run.m_name, run.m_scale), stage.draw(width, height, run.m_scale, [&](c_renderer& renderer) { c_sheet(renderer, style).draw(); }), width);
+	}
+}
+
+// ui_look_*: the same on warp, so they need a private desktop and a device
+FGUI_TEST(ui_look_parts_dx11) {
+	if (!owned_worker("ui_look_parts_dx11"))
+		return;
+
+	c_dx11_stage stage;
+	for (const float scale : line_scales) {
+		check_colors(stage, scale);
+		check_items(stage, scale);
+		check_moving(stage, scale);
+	}
+	stage.finish();
+}
+
+FGUI_TEST(ui_look_dx11) {
+	if (!owned_worker("ui_look_dx11"))
+		return;
+
+	c_dx11_stage stage;
+	for (const float scale : line_scales) {
+		for (const auto density : { ui_density::normal, ui_density::compact })
+			check_shapes(stage, scale, density);
+	}
+	stage.finish();
+}
+
+FGUI_TEST(ui_look_blade_dx11) {
+	if (!owned_worker("ui_look_blade_dx11"))
+		return;
+
+	c_dx11_stage stage;
+	for (const float scale : line_scales)
+		check_blade(stage, scale);
+	stage.finish();
+}
+
+// at 1.5 most of all: a line of one unit is one pixel there, not two
+FGUI_DX12_TEST(ui_look_lines) {
+	c_dx12_host host;
+	c_dx12_ui ui(host);
+	ui.start();
+	ui.loose();
+	std::vector<pixels> frames;
+	for (const float scale : line_scales) {
+		const auto target = host.make_target(to_pixel(lines_width, scale), to_pixel(lines_height, scale));
+		FGUI_CHECK(ui.renderer().set_dpi_scale(scale));
+		frames.push_back(host.read(show(host, ui, target, [&] { draw_lines(ui.renderer()); })));
+	}
+	host.check();
+	ui.shutdown();
+	finish(host);
+
+	const c_host_scope scope;
+	c_dx11_stage stage;
+	for (size_t i = 0; i < std::size(line_scales); ++i) {
+		const float scale = line_scales[i];
+		frames.push_back(stage.draw(to_pixel(lines_width, scale), to_pixel(lines_height, scale), scale, draw_lines));
+	}
+	stage.finish();
+	for (size_t i = 0; i < frames.size(); ++i)
+		check_lines(i < std::size(line_scales) ? "dx12" : "dx11", frames[i], line_scales[i % std::size(line_scales)]);
+}
+
+// the whole sheet on both backends. compared without its words, glyphs are not the painter's
+FGUI_DX12_TEST(ui_look_dx12) {
+	c_dx12_host host;
+	c_dx12_ui ui(host);
+	ui.start();
+	ui.loose();
+	std::vector<pixels> frames;
+	for (const auto& run : sheet_runs) {
+		s_ui_style style;
+		style.m_theme = make_theme(make_palette(run.m_preset));
+		const UINT width = to_pixel(c_sheet::width, run.m_scale), height = to_pixel(c_sheet::height, run.m_scale);
+		const auto target = host.make_target(width, height);
+		FGUI_CHECK(ui.renderer().set_dpi_scale(run.m_scale));
+		save(sheet_name("dx12", run.m_name, run.m_scale), host.read(show(host, ui, target, [&] { c_sheet(ui.renderer(), style).draw(); })), width);
+		frames.push_back(host.read(show(host, ui, target, [&] { c_sheet(ui.renderer(), style, false).draw(); })));
+	}
+	host.check();
+	ui.shutdown();
+	finish(host);
+
+	const c_host_scope scope;
+	c_dx11_stage stage;
+	for (size_t i = 0; i < std::size(sheet_runs); ++i) {
+		const auto& run = sheet_runs[i];
+		s_ui_style style;
+		style.m_theme = make_theme(make_palette(run.m_preset));
+		const UINT width = to_pixel(c_sheet::width, run.m_scale), height = to_pixel(c_sheet::height, run.m_scale);
+		save(sheet_name("dx11", run.m_name, run.m_scale), stage.draw(width, height, run.m_scale, [&](c_renderer& renderer) { c_sheet(renderer, style).draw(); }), width);
+		const auto frame = stage.draw(width, height, run.m_scale, [&](c_renderer& renderer) { c_sheet(renderer, style, false).draw(); });
+		int worst = 0;
+		FGUI_CHECK(frame.size() == frames[i].size());
+		for (size_t p = 0; p < frame.size(); ++p)
+			worst = std::max(worst, distance(frame[p], frames[i][p]));
+		std::printf("%s %.2f: worst difference between the backends %d of 255\n", run.m_name, run.m_scale, worst);
+		FGUI_CHECK(worst <= 1);
+	}
+	stage.draw(1860, 850, 1.f, [](c_renderer& renderer) { draw_quietly(renderer, s_ui_style{}); });
+	stage.finish();
+}

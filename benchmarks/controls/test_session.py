@@ -61,7 +61,7 @@ def simulate(fault):
 	real_run = subprocess.run
 
 	def runner(argv, *, capture_output, timeout, shell):
-		if shell or not capture_output or not 0 < timeout <= 300 or not Path(argv[0]).is_absolute():
+		if shell or not capture_output or not 0 < timeout <= 300 or not Path(argv[0]).is_absolute() or argv[-1] != '--hardware':
 			raise AssertionError(argv)
 		args = dict(zip(argv[1::2], argv[2::2]))
 		out, run = Path(args['--out']), args['--run']

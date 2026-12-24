@@ -136,8 +136,8 @@ namespace fgui::tests::standalone {
 		ID3D12InfoQueue* m_messages = nullptr;
 		IDXGIInfoQueue* m_dxgi = nullptr;
 
-		size_t m_refused = 0;
-		UINT m_refused_nth = 0, m_refused_times = 0, m_refused_seen = 0;
+		const void* m_refused = nullptr;
+		UINT m_refused_times = 0;
 		bool m_refused_gated = false;
 		const char* m_refused_type = nullptr;
 	};
@@ -165,7 +165,7 @@ namespace fgui::tests::standalone {
 	static std::atomic<bool> finished = false, rescued = false;
 	static std::atomic<ID3D12Fence*> rescue_gates[max_queues];
 
-	static std::pair<void*, size_t> allocations[65536];
+	static std::pair<void*, const void*> allocations[65536]; // the block and who asked for it
 	static size_t allocation_count = 0;
 	static bool recording_allocations = false;
 
@@ -302,8 +302,6 @@ namespace fgui::tests::standalone {
 	c_scope::c_scope(const char* name) noexcept : m_previous(s.m_scope) {
 		s.m_scope = name;
 		++s.m_calls;
-		if (std::string_view(name) == "initialize")
-			s.m_refused_seen = 0;
 	}
 
 	c_scope::~c_scope() {
@@ -1779,31 +1777,27 @@ namespace fgui::tests::standalone {
 		recording_allocations = enabled;
 	}
 
-	s_allocation locate(const void* object) noexcept {
+	const void* locate(const void* object) noexcept {
 		// an earlier temporary may have had the same address
 		for (size_t i = allocation_count; i-- > 0;) {
 			if (allocations[i].first != object)
 				continue;
-			s_allocation result{ allocations[i].second, 0 };
-			for (size_t k = 0; k <= i; ++k)
-				result.m_nth += allocations[k].second == result.m_size;
-			return result;
+			const void* site = allocations[i].second;
+			require(std::count_if(allocations, allocations + allocation_count, [&](const auto& each) { return each.second == site; }) == 1, "shared allocation site");
+			return site;
 		}
 		stop("allocation not recorded");
 	}
 
-	void refuse(const s_allocation& entry, const char* type, UINT times, bool gated) noexcept {
-		s.m_refused = entry.m_size;
-		s.m_refused_nth = entry.m_nth;
+	void refuse(const void* site, const char* type, UINT times, bool gated) noexcept {
+		s.m_refused = site;
 		s.m_refused_times = times;
 		s.m_refused_type = type;
 		s.m_refused_gated = gated;
 	}
 
-	static bool should_refuse(size_t size) noexcept {
-		if (!ours() || !s.m_refused_times || size != s.m_refused || std::string_view(s.m_scope) != "initialize")
-			return false;
-		return ++s.m_refused_seen == s.m_refused_nth;
+	static bool should_refuse(const void* site) noexcept {
+		return ours() && s.m_refused_times && site == s.m_refused && std::string_view(s.m_scope) == "initialize";
 	}
 
 	static void refused() noexcept {
@@ -2095,26 +2089,6 @@ namespace fgui::tests::standalone {
 		return hr == DXGI_ERROR_SDK_COMPONENT_MISSING || hr == E_NOINTERFACE || hr == HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
 	}
 
-	// a private desktop keeps the library's real window off the user's screen and Present results stable
-	[[noreturn]] static void isolate(const char* test) {
-		const owned_handle job(CreateJobObjectW(nullptr, nullptr), CloseHandle);
-		JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
-		limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-		FGUI_CHECK(job && SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limit, sizeof(limit)));
-		FGUI_CHECK(AssignProcessToJobObject(job.get(), GetCurrentProcess()));
-		auto desktop_name = L"flashgui_owned_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
-		const auto desktop = CreateDesktopW(desktop_name.c_str(), nullptr, nullptr, 0,
-			DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS | DESKTOP_HOOKCONTROL, nullptr);
-		FGUI_CHECK(desktop);
-		HANDLE output = nullptr;
-		FGUI_CHECK(DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_OUTPUT_HANDLE), GetCurrentProcess(), &output, 0, TRUE,
-			DUPLICATE_SAME_ACCESS));
-		const auto child = launch_owned(desktop_name, test, output);
-		DWORD code = 43;
-		require(WaitForSingleObject(child.get(), 65000) == WAIT_OBJECT_0 && GetExitCodeProcess(child.get(), &code), "child timeout");
-		std::_Exit(int(code));
-	}
-
 	static void prerequisites() {
 		ComPtr<ID3D12Debug> debug;
 		ComPtr<IDXGIFactory4> factory;
@@ -2154,8 +2128,7 @@ namespace fgui::tests::standalone {
 
 	void start(const char* test) {
 		s.m_name = test;
-		if (std::wstring_view(GetCommandLineW()).substr(0, 15) != L"flashgui_owned_")
-			isolate(test);
+		require(is_batch_child(), "started without the batch"); // which has given it a desktop, or refuses windows
 		require(!std::setvbuf(stdout, nullptr, _IONBF, 0) && !std::setvbuf(stderr, nullptr, _IONBF, 0), "stdout");
 		end_crashes();
 		observed = true;
@@ -2640,7 +2613,7 @@ void probe_sleep(DWORD time) noexcept {
 
 // replaces the allocator for the whole executable, so a constructor can fail without touching its source
 void* operator new(size_t size) {
-	if (should_refuse(size)) {
+	if (should_refuse(_ReturnAddress())) {
 		refused();
 		throw std::bad_alloc();
 	}
@@ -2651,7 +2624,7 @@ void* operator new(size_t size) {
 	for (;;) {
 		if (void* memory = std::malloc(size ? size : 1)) {
 			if (recording_allocations && ours() && allocation_count < std::size(allocations))
-				allocations[allocation_count++] = { memory, size };
+				allocations[allocation_count++] = { memory, _ReturnAddress() };
 			return memory;
 		}
 		const auto handler = std::get_new_handler();

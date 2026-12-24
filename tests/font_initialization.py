@@ -46,7 +46,9 @@ def main():
 			lib / 'window.cpp', lib / 'input.cpp', lib / 'win32_input.cpp', lib / 'image_decoder.cpp',
 			lib / 'dx12_custody.cpp',
 			tests / 'runner.cpp', 'user32.lib', 'dwrite.lib'], cwd=work, env=env, check=True, timeout=120)
-		result = subprocess.run([work / 'probe.exe'], cwd=work, env=env, timeout=30)
+		# hidden windows for messages. one process for all, on the private desktop of the batch
+		(work / 'cases.txt').write_text(' '.join(re.findall(r'FGUI_TEST\((\w+)\)', cases)) + ' messages\n')
+		result = subprocess.run([work / 'probe.exe', '--batch', 'cases.txt', '--out', 'logs'], cwd=work, env=env, timeout=700)
 		raise SystemExit(result.returncode)
 
 

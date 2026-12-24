@@ -14,7 +14,7 @@ x64\Debug\owned_pixels.exe --case pixels_hosted
 x64\Debug\owned_pixels.exe --case pixels_composition
 ```
 
-For the existing local install only, add `/p:VcpkgManifestInstall=false /p:ForceImportAfterCppProps=%CD%\_scratch\vcpkg_include.props`. Repeat in Release. Run one case at a time, checking each [runner result](../README.md#run). The [private desktop launcher](../owned_process.h) runs each case in a non-input desktop child without switching desktops. Desktop access/heap limits can skip (3); initialization, asset, pixel, diagnostic and timeout failures fail (1). The parent caps each child at 60 s, checks the runner result against its exit status and rejects missing results and truncated logs. No desktop capture or input simulation.
+For the existing local install only, add `/p:VcpkgManifestInstall=false /p:ForceImportAfterCppProps=%CD%\_scratch\vcpkg_include.props`. Repeat in Release. Each command is a [batch](../README.md#desktop) of one; `--batch desktop --out NEW` runs all three on one desktop. They draw on WARP; the [graphics card](../README.md#graphics-card) needs `FGUI_HARDWARE=1`. Check each [runner result](../README.md#run). The [private desktop launcher](../owned_process.h) runs each case in a non-input desktop child without switching desktops. Desktop access/heap limits can skip (3); initialization, asset, pixel, diagnostic and timeout failures fail (1). The parent caps each child at 60 s, checks the runner result against its exit status and rejects missing results and truncated logs. No desktop capture or input simulation.
 
 ### Build isolation
 

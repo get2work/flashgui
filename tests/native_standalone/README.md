@@ -9,6 +9,8 @@ Private WARP workers for the mode where FlashGUI creates its own window, device 
 
 A pass here is not the whole acceptance: the design also asks for reviews, the healthy suites and the other modes.
 
+**Desktop:** `run.py` starts the workers through the [batch](../README.md#desktop) and needs an [agreed time slot](../../docs/testing.md#tests-that-touch-the-desktop). All cases share one private desktop, each has its own process. `--max N` takes only the first cases. `STOPPED` and exit 2 mean that the desktop or a device changed, not that a case is wrong.
+
 ## Replay
 
 Repository-root `cmd.exe`, Python, x64 MSVC, `vcpkg_installed\x64-windows-static`, WARP, Graphics Tools (D3D12 and DXGI debug layers) and the ignored `_scratch\upload-candidate\source`. Choose a **fresh** root. Check each exit separately (no `&&`).
@@ -49,6 +51,7 @@ python -B tests\native_standalone\run.py run %OUT%\build-new --step 1 --out %OUT
 - One file is exempt, `dx12_hosted_backend.cpp`, which records into a host's lists. In return neither it nor `hosted.cpp` is linked (`not_linked` in `build.json`), so a library window that reaches hosted code does not build. Every other file stays checked, the hosted headers too, because custody includes one.
 - **Gated** means the test put a `Wait` on the context's own queue just before the chosen `ExecuteCommandLists`. Only the test can open it. A private fence, signaled after every issue, says what is still in flight.
 - An object counts as in flight only if an unfinished command list really refers to it.
+- **Refused objects** (`backend_object`, `renderer_*`, `startup_shared`, `budget_reused`): a recorded setup shows which place in the library allocates the object, by the return address of `operator new`. That place is refused in later setups. If it allocates more than one block the case is unsafe, and if a later setup never gets there it opens and the case is red.
 - Each case is a separate process on a private, non-input desktop, so the user sees no window.
 
 ## What is judged

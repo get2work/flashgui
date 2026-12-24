@@ -938,6 +938,30 @@ FGUI_TEST(descriptor_geometry) {
 	FGUI_CHECK(triangle(4, -1, 4, 10, 0, 2, 11));
 }
 
+FGUI_TEST(descriptor_equal_fade) {
+	c_renderer_fixture fixture;
+	auto& renderer = fixture.m_renderer;
+	s_rounded_quad_desc desc;
+	desc.m_bounds = s_rectf::from_edges(8, 8, 48, 32);
+	desc.m_color = { 0.957f, 0.3f, 0.7f, 0.969f };
+	renderer.begin_frame();
+	renderer.draw_rounded_quad_desc(desc);
+	desc.m_bottom_color = desc.m_color;
+	renderer.draw_rounded_quad_desc(desc);
+	for (auto channel : { &s_color::m_r, &s_color::m_g, &s_color::m_b, &s_color::m_a }) {
+		desc.m_bottom_color = desc.m_color;
+		(*desc.m_bottom_color).*channel = 0.5f;
+		renderer.draw_rounded_quad_desc(desc);
+	}
+	renderer.end_frame();
+
+	const auto& shapes = fixture.m_frames.at(0).instances;
+	FGUI_CHECK(shapes.size() == 6 && shapes[0].uv.x < 0);
+	FGUI_CHECK(std::memcmp(&shapes[0], &shapes[1], sizeof(s_shape_instance)) == 0);
+	for (int i = 2; i < 6; ++i)
+		FGUI_CHECK(shapes[i].uv.x >= 0);
+}
+
 FGUI_TEST(descriptor_clips) {
 	c_renderer_fixture fixture;
 	auto& renderer = fixture.m_renderer;

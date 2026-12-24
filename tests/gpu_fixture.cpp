@@ -1,5 +1,5 @@
 #include "gpu_fixture.h"
-#include "test.h"
+#include "desktop_batch.h"
 #include <flashgui_dx11.h>
 #include <flashgui_dx12.h>
 #include <d3d11sdklayers.h>
@@ -230,7 +230,12 @@ namespace fgui::tests {
 		if (m_view)
 			check_state();
 		const UINT index = m_swapchain->GetCurrentBackBufferIndex();
-		FGUI_CHECK(m_swapchain->Present(0, 0) == S_OK);
+		const auto hr = m_swapchain->Present(0, 0);
+		// nothing is ever visible on a private desktop, the buffers go on all the same
+		const bool covered = hr == DXGI_STATUS_OCCLUDED && started_as(owned_prefix);
+		if (hr != S_OK && !covered)
+			std::printf("HRESULT 0x%08lx: Present\n", static_cast<unsigned long>(hr));
+		FGUI_CHECK(hr == S_OK || covered);
 		render->post_present();
 		if (m_dx12)
 			FGUI_CHECK(m_swapchain->GetCurrentBackBufferIndex() == (index + 1) % m_desc.BufferCount);

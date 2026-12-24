@@ -1,10 +1,10 @@
 """DX11 call tracer. Run from the repository root with x64 vcvars64.
 
 build SOURCE --configuration Debug|Release [--mutant NAME] --out DIR   (tool lock msbuild)
-run DIR [--case NAME] --out RESULTS
+run DIR [--case NAME] [--max N] [--total SECONDS] [--against BEFORE] --out RESULTS
 compare BEFORE AFTER [--source DIR]
 
-SOURCE is a tree with flashgui/ and tests/. Its library sources are compiled unchanged from a private copy; seam.h is
+SOURCE is a tree with flashgui/. Its library sources are compiled unchanged from a private copy; seam.h is
 force-included instead of editing call sites. --mutant changes one line of that copy, and compare has to notice it.
 --source refuses an AFTER that was not recorded from exactly these files with the present harness.
 """
@@ -17,13 +17,18 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import desktop_batch
+
 root = here.parents[1]
 units = ('cases.cpp', 'trace.cpp', 'guards.cpp')
 harness = ('run.py', 'test_run.py', *units, 'trace.h', 'seam.h', 'methods.inl')
-support = ('tests/runner.cpp', 'tests/test.h', 'tests/owned_process.h')
+# the test runner is ours, not part of the library under test, so the current one is used with every source
+support = ('runner.cpp', 'test.h', 'owned_process.h', 'desktop_batch.h', 'graphics_card.h')
 statuses = ('passed', 'found', 'skipped', 'failed', 'error')
 
 # cases that must end at a call which a hosted context may not make
@@ -31,7 +36,7 @@ violations = {'rules_external': ('CreateDeferredContext', 'initialize_dx11'), 'r
 free = {'create_device': 'D3D11CreateDevice', 'create_device_and_chain': 'D3D11CreateDeviceAndSwapChain', 'create_device12': 'D3D12CreateDevice',
 	'create_factory': 'CreateDXGIFactory', 'create_factory1': 'CreateDXGIFactory1', 'create_factory2': 'CreateDXGIFactory2',
 	'create_composition': 'DCompositionCreateDevice', 'create_composition2': 'DCompositionCreateDevice2', 'register_class': 'RegisterClassExW',
-	'create_window': 'CreateWindowExW', 'destroy_window': 'DestroyWindow', 'show_window': 'ShowWindow', 'set_window_long': 'SetWindowLongPtrW',
+	'create_window': 'CreateWindowExW', 'destroy_window': 'DestroyWindow', 'show_window': 'ShowWindow', 'set_cursor': 'SetCursor', 'set_window_long': 'SetWindowLongPtrW',
 	'set_window_long_a': 'SetWindowLongPtrA',
 	'create_event': 'CreateEventW', 'create_thread': 'CreateThread', 'wait': 'WaitForSingleObject', 'sleep': 'Sleep'}
 
@@ -75,8 +80,12 @@ def census(name, text, known):
 	"""Free functions that bypass seam.h, and methods no hook knows on COM pointers of the DX11 sources."""
 	code = strip(text)
 	missed = set(unseen.findall(code))
+	if name == 'flashgui/win32_input.cpp': # the modifiers of a message that the host passes on, only read
+		missed.discard('GetKeyState')
 	if name in ('flashgui/renderer.cpp', 'flashgui/dx12_custody.cpp'): # GetDpiForWindow, and DX12 only
 		missed.discard('GetProcAddress')
+	if name == 'flashgui/window.cpp': # answers WM_SETCURSOR of the library's own window, which a hosted context never has
+		missed.discard('SetCursor')
 	if re.fullmatch(r'flashgui/(dx11_\w+|hosted\w*)\.(cpp|h)', name):
 		missed |= {method for method in re.findall(r'->\s*([A-Z]\w+)\s*\(', code) if method not in known}
 	if missed:
@@ -113,12 +122,12 @@ def commands(debug, sources):
 	flags = ['cl', '/nologo', '/c', '/MP2', '/std:c++latest', '/permissive-', '/utf-8', '/EHsc', '/W3', '/WX', '/sdl', *mode,
 		'/DNOMINMAX', '/DUNICODE', '/D_UNICODE', '/D_LIB', f'/d1trimfile:{root}\\', '/I', 'source/flashgui', '/I', 'source/flashgui/include',
 		'/I', deps / 'include']
-	tests = ['/I', 'source/tests', '/I', 'harness']
+	tests = ['/I', 'support', '/I', 'harness']
 	link = ['link', '/nologo', '/WX', '/INCREMENTAL:NO', '/OPT:NOICF', f'/LIBPATH:{deps / ("debug/lib" if debug else "lib")}']
 	libraries = [f'{name}.lib' for name in ('DirectX-Guids', 'd3d11', 'd3d12', 'dxgi', 'dxguid', 'dcomp', 'd3dcompiler', 'dwrite',
 		'user32', 'gdi32', 'advapi32')]
 	return [
-		[*flags, *tests, '/bigobj', '/Foworker/', 'harness/cases.cpp', 'harness/trace.cpp', 'source/tests/runner.cpp'],
+		[*flags, *tests, '/bigobj', '/Foworker/', 'harness/cases.cpp', 'harness/trace.cpp', 'support/runner.cpp'],
 		[*flags, *tests, '/Foworker/', '/FI', 'seam.h', 'harness/guards.cpp'],
 		[*flags, '/Folibrary/', 'source/flashgui/shaders/quad_vs.c', 'source/flashgui/shaders/quad_ps.c'],
 		[*flags, '/Folibrary/', '/I', '.', '/FI', 'harness/seam.h', *sources],
@@ -137,6 +146,12 @@ def mutate(name, files):
 	return path, text
 
 
+def changed_harness(pinned):
+	"""What of the harness and the shared runner is not as it was."""
+	files = {**{f'harness/{name}': here / name for name in harness}, **{f'support/{name}': here.parent / name for name in support}}
+	return [name for name, path in files.items() if digest(path) != pinned.get(name)]
+
+
 def library_files(source):
 	return sorted(path.relative_to(source).as_posix() for path in (source / 'flashgui').rglob('*')
 		if path.suffix in ('.cpp', '.h', '.c') and not {'x64', '%AGENT_WORK%'} & set(path.relative_to(source).parts))
@@ -151,7 +166,7 @@ def build(args):
 	try:
 		known = observed()
 		texts = {}
-		for name in [*names, *support]:
+		for name in names:
 			data = (source / name).read_bytes()
 			inputs[name] = hashlib.sha256(data).hexdigest()
 			target = out / 'source' / name
@@ -169,6 +184,10 @@ def build(args):
 		for name in harness:
 			shutil.copyfile(here / name, out / 'harness' / name)
 			hashes[f'harness/{name}'] = digest(out / 'harness' / name)
+		(out / 'support').mkdir()
+		for name in support:
+			shutil.copyfile(here.parent / name, out / 'support' / name)
+			hashes[f'support/{name}'] = digest(out / 'support' / name)
 		summary['stage'] = 'compile'
 		log = out / 'compiler.log'
 		for folder in ('library', 'worker'):
@@ -217,34 +236,65 @@ def judge(case, code, log, trace):
 	return 'failed', f'exit {code}: ' + ' | '.join(line for line in log.splitlines() if re.match('UNSAFE|FAIL|FINDING|D3D11 #|HRESULT', line))[:600]
 
 
+def needs(case):
+	"""A wrong device ends with REFUSED and exit 5, never with a window."""
+	return 'device' if case == 'rules_allowed' or case.startswith('guard_') and not case.startswith('guard_IDXGISwapChain') else 'window'
+
+
+def pins(harness):
+	return {name: pin for name, pin in harness.items() if name != 'worker.exe'}
+
+
+def usable(before, built):
+	"""The kept recording that this build can be compared with. Debug and Release write the same traces."""
+	folder = (root / before).resolve()
+	side = json.loads((folder / 'summary.json').read_text(encoding='utf-8'))
+	if not side['complete'] or side['exit'] != 0 or side['mutant']:
+		raise ValueError(f'{before}: not a complete green run')
+	if {path.stem: digest(path) for path in folder.glob('*.trace')} != {row['case']: row['sha256'] for row in side['results']}:
+		raise ValueError(f'{before}: traces changed since the run')
+	if pins(side['harness']) != pins(built['sha256']):
+		raise ValueError(f'{before} was recorded by another harness, record it once more')
+	return side
+
+
+def report(found, total):
+	for name, reason in found.items():
+		print(name, reason)
+	print(f'traces={total} identical={total - len(found)} different={len(found)}')
+	return 1 if found else 0
+
+
 def run(args):
 	folder, out = (root / args.build).resolve(), root / args.out
 	built = json.loads((folder / 'build.json').read_text(encoding='utf-8'))
 	if built['exit'] != 0 or digest(folder / 'worker.exe') != built['sha256']['worker.exe']:
 		raise ValueError('incomplete or changed build')
-	for name in harness:
-		if digest(here / name) != built['sha256'][f'harness/{name}']:
-			raise ValueError(f'harness changed since the build: {name}')
+	changed = changed_harness(built['sha256'])
+	if changed:
+		raise ValueError(f'harness changed since the build: {", ".join(changed)}')
 	listed = subprocess.run([folder / 'worker.exe', '--list'], capture_output=True, text=True, timeout=30, check=True).stdout.split()
-	matrix = [case for case in listed if not args.case or case in args.case]
-	if args.case and len(matrix) != len(args.case):
+	possible = [case for case in listed if not args.case or case in args.case]
+	matrix = possible[:args.max]
+	if args.case and len(possible) != len(args.case):
 		raise ValueError('unknown case')
+	before = usable(args.against, built) if args.against else None # before anything is started
 	fresh(out)
 	results = []
 	summary = dict(configuration=built['configuration'], mutant=built['mutant'], inputs=built['inputs'], harness=built['sha256'],
-		complete=not args.case, results=results, exit=2)
+		complete=not args.case and len(matrix) == len(possible), results=results, exit=2)
 	try:
-		for case in matrix:
-			log, trace = out / f'{case}.log', out / f'{case}.trace'
-			code = invoke([folder / 'worker.exe', '--case', case], out, log, 120)
-			text = trace.read_text(encoding='utf-8') if trace.is_file() else ''
-			status, reason = judge(case, code, log.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n'), text)
-			results.append(dict(case=case, status=status, exit=code, lines=text.count('\n'), sha256=digest(trace) if trace.is_file() else None, reason=reason))
-			if status not in ('passed', 'found') or args.case:
-				print(built['configuration'], case, status, reason, flush=True)
+		with desktop_batch.c_batch(folder / 'worker.exe', out, len(matrix), limit=120, total=args.total) as batch:
+			for case in matrix:
+				log, trace = out / f'{case}.log', out / f'{case}.trace'
+				code = batch.run(case, needs(case))
+				text = trace.read_text(encoding='utf-8') if trace.is_file() else ''
+				status, reason = judge(case, code, desktop_batch.without_adapters(log.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n')), text)
+				results.append(dict(case=case, status=status, exit=code, lines=text.count('\n'), sha256=digest(trace) if trace.is_file() else None, reason=reason))
+				if status not in ('passed', 'found') or args.case:
+					print(built['configuration'], case, status, reason, flush=True)
 		found = {row['status'] for row in results}
 		summary['exit'] = 1 if found & {'failed', 'error'} else 3 if 'skipped' in found else 0
-		return summary['exit']
 	finally:
 		for status in statuses:
 			summary[status] = sum(row['status'] == status for row in results)
@@ -253,11 +303,15 @@ def run(args):
 			for path in sorted(out.glob('*.trace')):
 				file.write(f'{digest(path)}  {path.name}\n')
 		print(' '.join(f'{key}={summary[key]}' for key in (*statuses, 'exit')), 'traces', digest(out / 'traces.sha256'))
+	if before and summary['exit'] == 0:
+		found, total = differences(root / args.against, out, [row['case'] for row in results])
+		return report(found, total)
+	return summary['exit']
 
 
-def differences(before, after):
+def differences(before, after, only=None):
 	"""Names of the traces that differ or exist on one side only, each with its first differing line."""
-	names = {path.name for folder in (before, after) for path in folder.glob('*.trace')}
+	names = {f'{case}.trace' for case in only} if only else {path.name for folder in (before, after) for path in folder.glob('*.trace')}
 	if not names:
 		raise ValueError('no traces')
 	found = {}
@@ -277,17 +331,16 @@ def differences(before, after):
 
 def stale(side, source):
 	"""What a recorded run did not use in its present form."""
-	files = {name: digest(source / name) for name in [*library_files(source), *support] if (source / name).is_file()}
+	files = {name: digest(source / name) for name in library_files(source)}
 	changed = [name for name in sorted(files.keys() | side['inputs'].keys()) if files.get(name) != side['inputs'].get(name)]
-	changed += [f'harness/{name}' for name in harness if digest(here / name) != side['harness'].get(f'harness/{name}')]
+	changed += changed_harness(side['harness'])
 	return changed + ([f'mutant {side["mutant"]}'] if side['mutant'] else [])
 
 
 def compare(args):
 	before, after = [(root / path).resolve() for path in (args.before, args.after)]
 	sides = [json.loads((path / 'summary.json').read_text(encoding='utf-8')) for path in (before, after)]
-	pins = [{name: pin for name, pin in side['harness'].items() if name != 'worker.exe'} for side in sides]
-	if pins[0] != pins[1]:
+	if pins(sides[0]['harness']) != pins(sides[1]['harness']):
 		raise ValueError('the two sides were recorded by different harnesses')
 	if not all(side['complete'] and side['exit'] == 0 for side in sides) and not args.partial:
 		raise ValueError('both sides need a complete green run, or --partial')
@@ -299,10 +352,7 @@ def compare(args):
 	inputs = {name for side in sides for name in side['inputs'] if sides[0]['inputs'].get(name) != sides[1]['inputs'].get(name)}
 	found, total = differences(before, after)
 	print('inputs that differ:', ', '.join(sorted(inputs)) or 'none')
-	for name, reason in found.items():
-		print(name, reason)
-	print(f'traces={total} identical={total - len(found)} different={len(found)}')
-	return 1 if found else 0
+	return report(found, total)
 
 
 def main(argv=None):
@@ -316,6 +366,9 @@ def main(argv=None):
 	runner = actions.add_parser('run', allow_abbrev=False)
 	runner.add_argument('build', type=Path)
 	runner.add_argument('--case', action='append')
+	runner.add_argument('--max', type=int, help='only the first cases')
+	runner.add_argument('--total', type=int, default=1800, help='seconds for all cases')
+	runner.add_argument('--against', type=Path, metavar='BEFORE', help='kept traces of the accepted state: checked first, then compared, so nobody records it again')
 	runner.add_argument('--out', type=Path, required=True)
 	comparer = actions.add_parser('compare', allow_abbrev=False)
 	comparer.add_argument('before', type=Path)

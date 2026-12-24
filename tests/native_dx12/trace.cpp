@@ -1024,30 +1024,9 @@ namespace fgui::tests::dx12 {
 		note("test: debug layer clean");
 	}
 
-	// a private desktop keeps the library's own window off the user's screen and Present results stable
-	[[noreturn]] static void isolate(const char* test) {
-		const owned_handle job(CreateJobObjectW(nullptr, nullptr), CloseHandle);
-		JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
-		limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-		FGUI_CHECK(job && SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limit, sizeof(limit)));
-		FGUI_CHECK(AssignProcessToJobObject(job.get(), GetCurrentProcess()));
-		auto desktop_name = L"flashgui_owned_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
-		const auto desktop = CreateDesktopW(desktop_name.c_str(), nullptr, nullptr, 0,
-			DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS | DESKTOP_HOOKCONTROL, nullptr);
-		FGUI_CHECK(desktop);
-		HANDLE output = nullptr;
-		FGUI_CHECK(DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_OUTPUT_HANDLE), GetCurrentProcess(), &output, 0, TRUE,
-			DUPLICATE_SAME_ACCESS));
-		const auto child = launch_owned(desktop_name, test, output);
-		DWORD code = 43;
-		require(WaitForSingleObject(child.get(), 100000) == WAIT_OBJECT_0 && GetExitCodeProcess(child.get(), &code), "child timeout");
-		std::_Exit(int(code));
-	}
-
 	void start(const char* test) {
 		s.m_name = test;
-		if (std::wstring_view(GetCommandLineW()).substr(0, 15) != L"flashgui_owned_")
-			isolate(test);
+		require(is_batch_child(), "started without the batch"); // which has given it a desktop, or refuses windows
 		require(!std::setvbuf(stdout, nullptr, _IONBF, 0) && !std::setvbuf(stderr, nullptr, _IONBF, 0), "stdout");
 		// the third window of a process on a private desktop would take two seconds in the text service
 		ImmDisableIME(0);

@@ -117,6 +117,9 @@ class c_launch(unittest.TestCase):
 		temp = tempfile.TemporaryDirectory(dir=scratch)
 		self.addCleanup(temp.cleanup)
 		self.m_folder = Path(temp.name)
+		batch = patch.object(run.desktop_batch, 'c_batch', run.desktop_batch.stand_in(lambda *args: run.resize.invoke(*args)))
+		batch.start()
+		self.addCleanup(batch.stop)
 
 	def check_hashes(self, out, source, before):
 		report = out / 'summary.json'
@@ -129,6 +132,7 @@ class c_launch(unittest.TestCase):
 		if not before:
 			files['expected.py'] = run.here / 'expected.py'
 		files['../native_resize/run.py'] = run.helper
+		files.update({f'../{path.name}': path for path in run.resize.support})
 		files['inputs.tsv'] = source.parent / 'inputs.tsv'
 		for config in ('Debug', 'Release'):
 			name = f'x64/{config}/flashgui.lib'

@@ -1,6 +1,6 @@
 # Lifecycle and static quad regressions (P01-004)
 
-[Cases](lifecycle_tests.cpp) use the [test runner](README.md). Run from the repository root, once per process for isolation; repeat with `Release`. Use Verdana, Windows WARP and Graphics Tools. Success is 0, failure 1, invalid selection 2, missing GPU capability/layer 3. A missing font fails the cache test.
+[Cases](lifecycle_tests.cpp) use the [test runner](README.md). Run from the repository root through the [batch](README.md#desktop); the scripted cases may share a process; repeat with `Release`. Use Verdana, Windows WARP and Graphics Tools. Success is 0, failure 1, invalid selection 2, missing GPU capability/layer 3. A missing font fails the cache test.
 
 ```bat
 x64\Debug\flashgui_tests.exe --case lifecycle_setup_resize

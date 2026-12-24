@@ -1,7 +1,7 @@
 """DX12 standalone fault controls. Run from the repository root with x64 vcvars64.
 
 build SOURCE --configuration Debug|Release [--control NAME] --out DIR   (tool lock msbuild)
-run DIR [--step 1..5] [--case NAME] --out RESULTS                       (about 1 min)
+run DIR [--step 1..5] [--case NAME] [--max N] [--total SECONDS] --out RESULTS
 watchdog DIR --out RESULTS                                              (about 75 s, also provokes three crashes)
 
 SOURCE is the preserved _scratch/upload-candidate/source. The library sources are compiled unchanged from a private
@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 import control
 import expected
@@ -25,6 +26,9 @@ import judge
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import desktop_batch
+
 root = here.parents[1]
 baseline = root / '_scratch/upload-candidate/source'
 manifest = '1a84887840b4fac71b29e345d9c598b8ddc690961f5a67d532e5c1cb7e957f19'
@@ -32,7 +36,7 @@ worker_units = ('cases.cpp', 'trace.cpp', 'vtable.cpp')
 harness = ('run.py', 'judge.py', 'expected.py', 'control.py', 'control.h', 'test_run.py', *worker_units, 'trace.h', 'seam.h', 'vtable.h',
 	'module.cpp', 'module.h', 'baseline.json', 'healthy.trace', 'exit_legacy.trace', 'exit_context.trace')
 # the test runner is ours, not part of the library under test, so the current one is used with every source
-support = ('runner.cpp', 'test.h', 'owned_process.h')
+support = ('runner.cpp', 'test.h', 'owned_process.h', 'desktop_batch.h', 'graphics_card.h')
 traced = ('healthy', 'exit_legacy', 'exit_context')
 # cases that must end unsafe: exit code and last line
 rescues = {'watchdog': (43, 'UNSAFE case=watchdog site=watchdog opened the gate'), 'watchdog_hang': (43, 'UNSAFE case=watchdog_hang site=watchdog'),
@@ -276,7 +280,7 @@ def run(args):
 		raise ValueError('--step is for a candidate or a stand-in: the pinned library is judged case by case' if pinned else
 			'a candidate needs --step')
 	possible = [name for name in expected.selected(args.step or 2) if not built['control'] or name not in expected.counted]
-	matrix = [args.case] if args.case else possible
+	matrix = [args.case] if args.case else possible[:args.max]
 	if not set(matrix) <= set(possible):
 		raise ValueError('choose --case from: ' + ', '.join(possible))
 	recorded = json.loads(read(here / 'baseline.json'))
@@ -285,33 +289,34 @@ def run(args):
 	summary = dict(configuration=built['configuration'], baseline=pinned, control=built['control'], step=args.step,
 		manifest=built['manifest'], selected=matrix, results=results, sha256=hashes, stage='worker', exit=2)
 	try:
-		for case in matrix:
-			log, trace = out / f'{case}.log', out / f'{case}.trace'
-			code = invoke([folder / 'worker.exe', '--case', case], out, log, 75)
-			text = read(log).decode('utf-8', errors='replace')
-			step = args.step or expected.cases[case].step
-			status, reasons = judge.classify(case, step, code, text)
-			hashes[log.name] = digest(log)
-			if trace.is_file():
-				hashes[trace.name] = digest(trace)
-				problem = trace_problem(read(trace), case, pinned, step) if case in traced and status == 'passed' else None
-				if problem:
-					status, reasons = 'error' if pinned else 'red', [f'native call order: {problem}']
-				problem = judge.unbounded_wait(read(trace)) if status == 'passed' and step >= 3 else None
-				if problem:
-					status, reasons = 'red', [problem]
-			elif status not in ('unsafe', 'timeout', 'crash', 'error', 'skipped'):
-				status, reasons = 'error', ['no call trace']
-			if pinned and status not in ('unsafe', 'timeout', 'crash', 'error', 'skipped'):
-				problem = judge.baseline_problem(case, status, code, text, recorded)
-				if problem:
-					status, reasons = 'error', [*reasons, problem]
-			results.append(dict(case=case, step=expected.cases[case].step, status=status, exit=code, log=log.name, reasons=reasons,
-				markers=[line for line in text.splitlines() if judge.marked.match(line)]))
-			print(built['configuration'], case, status, '; '.join(reasons) if status not in ('red',) or not pinned else '', flush=True)
-			# an unproven end leaves nothing to compare the next case with
-			if status in ('unsafe', 'timeout', 'crash'):
-				break
+		with desktop_batch.c_batch(folder / 'worker.exe', out, len(matrix), limit=75, total=args.total) as batch:
+			for case in matrix:
+				log, trace = out / f'{case}.log', out / f'{case}.trace'
+				code = batch.run(case)
+				text = desktop_batch.without_adapters(read(log).decode('utf-8', errors='replace'))
+				step = args.step or expected.cases[case].step
+				status, reasons = judge.classify(case, step, code, text)
+				hashes[log.name] = digest(log)
+				if trace.is_file():
+					hashes[trace.name] = digest(trace)
+					problem = trace_problem(read(trace), case, pinned, step) if case in traced and status == 'passed' else None
+					if problem:
+						status, reasons = 'error' if pinned else 'red', [f'native call order: {problem}']
+					problem = judge.unbounded_wait(read(trace)) if status == 'passed' and step >= 3 else None
+					if problem:
+						status, reasons = 'red', [problem]
+				elif status not in ('unsafe', 'timeout', 'crash', 'error', 'skipped'):
+					status, reasons = 'error', ['no call trace']
+				if pinned and status not in ('unsafe', 'timeout', 'crash', 'error', 'skipped'):
+					problem = judge.baseline_problem(case, status, code, text, recorded)
+					if problem:
+						status, reasons = 'error', [*reasons, problem]
+				results.append(dict(case=case, step=expected.cases[case].step, status=status, exit=code, log=log.name, reasons=reasons,
+					markers=[line for line in text.splitlines() if judge.marked.match(line)]))
+				print(built['configuration'], case, status, '; '.join(reasons) if status not in ('red',) or not pinned else '', flush=True)
+				# an unproven end leaves nothing to compare the next case with
+				if status in ('unsafe', 'timeout', 'crash'):
+					break
 		check()
 		found = {row['status'] for row in results}
 		complete = len(results) == len(matrix)
@@ -341,18 +346,19 @@ def watchdog(args):
 	results, hashes = [], {'build.json': build_digest}
 	summary = dict(configuration=built['configuration'], results=results, sha256=hashes, exit=2)
 	try:
-		for case, (want, last) in rescues.items():
-			log = out / f'{case}.log'
-			code = invoke([folder / 'worker.exe', '--case', case], out, log, 75)
-			text = read(log).decode('utf-8', errors='replace')
-			lines = text.splitlines()
-			# in Release the assertion is compiled out and the abort behind it ends the worker
-			ends = lines[-1:] == [last] if last else judge.crashed(None, text)
-			ok = code == want and ends and judge.classify('healthy', 1, code, text)[0] in ('unsafe', 'timeout') and not any(
-				line.startswith(('FINDING', 'DRAINED', 'VERDICT', 'PASS', 'SKIP')) for line in lines)
-			hashes[log.name] = digest(log)
-			results.append(dict(case=case, exit=code, last=lines[-1] if lines else '', expected=ok))
-			print(built['configuration'], case, f'exit={code}', 'as expected' if ok else 'UNEXPECTED', flush=True)
+		with desktop_batch.c_batch(folder / 'worker.exe', out, len(rescues), limit=75) as batch:
+			for case, (want, last) in rescues.items():
+				log = out / f'{case}.log'
+				code = batch.run(case)
+				text = desktop_batch.without_adapters(read(log).decode('utf-8', errors='replace'))
+				lines = text.splitlines()
+				# in Release the assertion is compiled out and the abort behind it ends the worker
+				ends = lines[-1:] == [last] if last else judge.crashed(None, text)
+				ok = code == want and ends and judge.classify('healthy', 1, code, text)[0] in ('unsafe', 'timeout') and not any(
+					line.startswith(('FINDING', 'DRAINED', 'VERDICT', 'PASS', 'SKIP')) for line in lines)
+				hashes[log.name] = digest(log)
+				results.append(dict(case=case, exit=code, last=lines[-1] if lines else '', expected=ok))
+				print(built['configuration'], case, f'exit={code}', 'as expected' if ok else 'UNEXPECTED', flush=True)
 		check()
 		summary['exit'] = 0 if all(row['expected'] for row in results) else 2
 		return summary['exit']
@@ -373,6 +379,8 @@ def main(argv=None):
 	runner.add_argument('build', type=Path)
 	runner.add_argument('--step', type=int, choices=expected.steps)
 	runner.add_argument('--case')
+	runner.add_argument('--max', type=int, help='only the first cases')
+	runner.add_argument('--total', type=int, default=3600, help='seconds for all cases')
 	runner.add_argument('--out', type=Path, required=True)
 	rescuer = actions.add_parser('watchdog', allow_abbrev=False)
 	rescuer.add_argument('build', type=Path)

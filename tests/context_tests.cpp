@@ -98,6 +98,13 @@ namespace {
 	// windows waits 2 s for its text service, which a private desktop lacks, on nearly every activation. call before any window
 	void disable_text_service() { FGUI_CHECK(ImmDisableIME(0)); }
 
+	// a private desktop shows nothing, and says so
+	bool presented(HRESULT hr) {
+		if (FAILED(hr))
+			std::printf("HRESULT 0x%08lx: Present\n", static_cast<unsigned long>(hr));
+		return hr == S_OK || hr == DXGI_STATUS_OCCLUDED;
+	}
+
 	void check_idle(const c_context& context) {
 		FGUI_CHECK(!context.get_window() && !context.get_renderer());
 		FGUI_CHECK(!is_window_alive(context) && !is_device_lost(context));
@@ -1125,7 +1132,7 @@ FGUI_TEST(context_external_dx11) {
 		renderer.draw_image(image, { 0, 0 }, context.get_window()->get_size());
 		renderer.end_frame();
 		check_frame(renderer, id, 1);
-		FGUI_CHECK(chain->Present(0, 0) == S_OK);
+		FGUI_CHECK(presented(chain->Present(0, 0)));
 		renderer.post_present();
 	};
 	frame(1);
@@ -1288,7 +1295,7 @@ namespace {
 			const D3D12_RANGE no_writes{};
 			staging->Unmap(0, &no_writes);
 			FGUI_CHECK(!mismatches);
-			FGUI_CHECK(chain->Present(0, 0) == S_OK);
+			FGUI_CHECK(presented(chain->Present(0, 0)));
 			renderer.post_present();
 			FGUI_CHECK(chain->GetCurrentBackBufferIndex() == (index + 1) % count && !is_device_lost(context));
 		};
@@ -1396,6 +1403,7 @@ namespace {
 		~c_errors() { std::cerr.rdbuf(m_original); }
 		c_errors(const c_errors&) = delete;
 		c_errors& operator=(const c_errors&) = delete;
+		std::string text() const { return m_log.str(); }
 	private:
 		std::ostringstream m_log;
 		std::streambuf* m_original;
@@ -1445,19 +1453,31 @@ FGUI_TEST(context_config) {
 		}
 		for (const auto& config : accepted) {
 			c_context context(config);
-			// 1 ms is a valid limit, but the uploads of a setup can really take longer. a refused value fails every time
-			bool started = false;
-			for (int tries = config.m_wait_timeout_ms == 1 ? 19 : 0; tries && !started; --tries) {
-				const c_errors quiet;
-				started = start(context, mode, hosts);
-				if (!started)
+			// 1 ms is a valid limit, but an upload of a setup can really take longer. the library then names that upload, and
+			// the longer limits below show that nothing else is wrong with it. a refused value never gets that far
+			const bool tight = mode == kind::standalone12 && config.m_wait_timeout_ms == 1;
+			bool started = false, late = false;
+			for (int tries = tight ? 5 : 1; tries && !started; --tries) {
+				std::string text;
+				{
+					const c_errors errors;
+					started = start(context, mode, hosts);
+					text = errors.text();
+				}
+				late = tight && !started && (text.find("Failed to upload the quad geometry") != std::string::npos ||
+					text.find("Failed to create the white texture") != std::string::npos || text.find("Failed to create the transparent texture") != std::string::npos);
+				if (!started && !late)
+					std::printf("mode %d refused timeout %u attempts %u limit %llu: %s\n", int(mode), config.m_wait_timeout_ms, config.m_recovery_attempts, config.m_memory_limit, text.c_str());
+				FGUI_CHECK(started || late);
+				if (late)
 					Sleep(20);
 			}
-			if (!started)
-				started = start(context, mode, hosts);
-			if (!started)
-				std::printf("mode %d refused timeout %u attempts %u limit %llu\n", int(mode), config.m_wait_timeout_ms, config.m_recovery_attempts, config.m_memory_limit);
-			FGUI_CHECK(started && context.get_renderer());
+			if (late) {
+				std::puts("1 ms was too short for the uploads");
+				check_idle(context);
+				continue;
+			}
+			FGUI_CHECK(context.get_renderer());
 			check_counts(*context.get_renderer(), config.m_resource_capacity, 0, 0, 0);
 			context.shutdown();
 			check_idle(context);

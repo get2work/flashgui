@@ -46,7 +46,7 @@ namespace {
 	void print_usage() {
 		std::cerr <<
 			"Usage: flashgui_benchmarks --list\n"
-			"       flashgui_benchmarks --backend dx11|dx12 --workload <name> --out <directory> [options]\n"
+			"       flashgui_benchmarks --backend dx11|dx12 --workload <name> --out <directory> [options] --hardware\n"
 			"  --run <label>       output file prefix of [A-Za-z0-9._-], default <backend>_<workload>_seed<seed>\n"
 			"  --revision <text>   recorded as given, for the commit and its dirty state\n"
 			"  --seed <n>          default 1\n"
@@ -511,8 +511,14 @@ namespace {
 }
 
 int main(int argc, char** argv) {
+	// the only program of the tests and benchmarks that opens the graphics card without FGUI_HARDWARE=1
+	const bool card = argc > 1 && std::string_view(argv[argc - 1]) == "--hardware";
+	if (!card && !(argc == 2 && std::string_view(argv[1]) == "--list")) {
+		std::cerr << "not run: this program opens the graphics card and a window, which needs --hardware as the last argument\n";
+		return exit_usage;
+	}
 	try {
-		return run(argc, argv);
+		return run(argc - card, argv);
 	} catch (const std::exception& error) {
 		std::cerr << "FAIL " << error.what() << '\n';
 		return exit_failed;

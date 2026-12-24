@@ -15,11 +15,15 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 import instrument
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import desktop_batch
+
 root = here.parents[1]
 helper = here.parent / 'native_resize/run.py'
 spec = importlib.util.spec_from_file_location('native_resize_launcher', helper)
@@ -251,6 +255,7 @@ def run(args):
 		results=results, sha256=hashes, stage='setup', exit=2)
 	inputs = {name: here / name for name in ('run.py', 'test_run.py', 'instrument.py', 'probe.cpp', 'probe.h')}
 	inputs['../native_resize/run.py'] = helper
+	inputs.update({f'../{path.name}': path for path in resize.support})
 	if not args.before:
 		inputs['expected.py'] = here / 'expected.py'
 
@@ -318,22 +323,25 @@ def run(args):
 			print(args.configuration, 'built only, no GPU worker launched')
 			return 0
 		summary['stage'] = 'worker'
-		for case in matrix:
-			if resize.digest(exe) != hashes['work/probe.exe']:
-				raise ValueError('changed worker')
-			log = out / f'{case}.log'
-			code = invoke([exe, '--case', case], log, 75)
-			text = resize.read(log).decode('utf-8', errors='replace')
-			status = classify(case, code, text, before=args.before)
-			results.append(dict(case=case, status=status, exit=code, log=log.name,
-				markers=[line for line in text.splitlines() if line.startswith(('INJECT', 'UPLOAD', 'UNSAFE'))]))
-			print(args.configuration, case, status, flush=True)
-			if status not in ('passed', 'red'):
-				summary['exit'] = 3 if status == 'skipped' else 2
-				break
-		else:
-			verify()
-			summary.update(stage='complete', exit=int(any(row['status'] == 'red' for row in results)))
+		with desktop_batch.c_batch(exe, out, len(matrix), limit=75, folder=work, injected=True) as batch:
+			for case in matrix:
+				if resize.digest(exe) != hashes['work/probe.exe']:
+					raise ValueError('changed worker')
+				log = out / f'{case}.log'
+				code = batch.run(case)
+				inputs[log.name] = log
+				hashes[log.name] = resize.digest(log)
+				text = desktop_batch.without_adapters(resize.read(log).decode('utf-8', errors='replace'))
+				status = classify(case, code, text, before=args.before)
+				results.append(dict(case=case, status=status, exit=code, log=log.name,
+					markers=[line for line in text.splitlines() if line.startswith(('INJECT', 'UPLOAD', 'UNSAFE'))]))
+				print(args.configuration, case, status, flush=True)
+				if status not in ('passed', 'red'):
+					summary['exit'] = 3 if status == 'skipped' else 2
+					break
+			else:
+				verify()
+				summary.update(stage='complete', exit=int(any(row['status'] == 'red' for row in results)))
 		return summary['exit']
 	finally:
 		for status in statuses:

@@ -9,7 +9,7 @@ import re
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import control
 import expected
@@ -433,8 +433,9 @@ class c_launch(unittest.TestCase):
 	def launch(self, worker=None, name='out', case=None, step=None):
 		self.m_step = step
 		out = self.m_folder / name
-		with patch.object(run, 'invoke', side_effect=worker or self.fake) as invoke, redirect_stdout(StringIO()):
-			code = run.run(SimpleNamespace(build=self.m_build, out=out, case=case, step=step))
+		invoke = Mock(side_effect=worker or self.fake)
+		with patch.object(run.desktop_batch, 'c_batch', run.desktop_batch.stand_in(invoke)), redirect_stdout(StringIO()):
+			code = run.run(SimpleNamespace(build=self.m_build, out=out, case=case, step=step, max=None, total=3600))
 		report = out / 'summary.json'
 		self.assertEqual((out / 'summary.sha256').read_text(), f'{hashlib.sha256(report.read_bytes()).hexdigest()}  summary.json\n')
 		return code, json.loads(report.read_text()), invoke.call_count
@@ -538,7 +539,8 @@ class c_launch(unittest.TestCase):
 
 		for name, code, more, result in [('good', None, '', 0), ('red', 42, '', 2), ('skipped', 3, '', 2),
 			('finding', None, 'FINDING case=x\n', 2)]:
-			with patch.object(run, 'invoke', side_effect=lambda *a: worker(*a, code=code, more=more)), redirect_stdout(StringIO()):
+			invoke = Mock(side_effect=lambda *a: worker(*a, code=code, more=more))
+			with patch.object(run.desktop_batch, 'c_batch', run.desktop_batch.stand_in(invoke)), redirect_stdout(StringIO()):
 				self.assertEqual(run.watchdog(SimpleNamespace(build=self.m_build, out=self.m_folder / name)), result)
 			rows = json.loads((self.m_folder / name / 'summary.json').read_text())['results']
 			self.assertEqual([(row['case'], row['exit']) for row in rows], [(case, code or want) for case, (want, _) in run.rescues.items()])

@@ -81,7 +81,7 @@ namespace fgui::ab {
 @@ 1448:1448
 			ab::probe.m_post_present = ab::ticks();
 			ab::probe.m_present_hr = hr;
-@@ benchmarks/main.cpp 4731a1bf3d93cef196fa74f4b80ca174efcb16615ca180b126cf8836730a1238 16717128fb5578123d126b192a421f7f76543bdcc89baf4ab66d8d657905dedc
+@@ benchmarks/main.cpp 2982a1b8092515baecd10f4fd351ac5f11b1e4420b4313106b4d6bbe5deb7586 39f94d5c92ac169933a5dbb1302e17a87f85177b6b70a1fc32b6b3470a5e1266
 @@ 0:0
 // scratch only, P01-006.b. benchmarks/main.cpp's runner with three changes: the statistics mode and a known delay follow
 // a per-block pattern given on the command line, every arm runs the same settle, measured and drain frames, and the clock
@@ -102,7 +102,7 @@ namespace fgui::ab {
 		{ "--warmup", &s_options::m_warmup, 2, 100000 },
 @@ 36:37
 @@ 47:62
-			"Usage: ab_control --backend dx11|dx12 --workload <name> --out <directory> --run <label> [options]\n"
+			"Usage: ab_control --backend dx11|dx12 --workload <name> --out <directory> --run <label> [options] --hardware\n"
 			"  --stats <pattern>   one 0 or 1 per block, 1 = statistics on, default 0110\n"
 			"  --delay <pattern>   one 0 or 1 per block, 1 = busy-wait before Present starts, default all 0\n"
 			"  --delay-ticks <n>   length of that wait in QueryPerformanceCounter ticks\n"

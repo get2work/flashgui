@@ -1,5 +1,6 @@
 #include "gpu_fixture.h"
 #include "gpu_watchdog.h"
+#include "graphics_card.h"
 #include "owned_process.h"
 #include "test.h"
 #include <flashgui_dx11.h>
@@ -376,6 +377,8 @@ namespace {
 
 	// process usage is observable without creating a second device or reaching into the backend
 	void report_adapters() {
+		if (!card::state.m_allowed)
+			return; // it is about the card's memory
 		ComPtr<IDXGIFactory1> factory;
 		FGUI_CHECK(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))));
 		for (UINT index = 0; ; ++index) {

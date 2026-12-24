@@ -1,11 +1,11 @@
 """DX12 call tracer. Run from the repository root with x64 vcvars64.
 
 build SOURCE --configuration Debug|Release --out DIR   (tool lock msbuild)
-run DIR [--case NAME] --out RESULTS
+run DIR [--case NAME] [--max N] [--total SECONDS] [--against BEFORE] --out RESULTS
 compare BEFORE AFTER --source DIR
 mutants DIR BEFORE [--mutant NAME] --out RESULTS
 
-SOURCE is a tree with flashgui/ and tests/. Its library sources are compiled unchanged from a private copy; seam.h is
+SOURCE is a tree with flashgui/. Its library sources are compiled unchanged from a private copy; seam.h is
 force-included instead of editing call sites. compare refuses an AFTER that was not recorded from exactly the present files
 of --source with the present harness. mutants changes one line at a time in the copy inside DIR, whose traces BEFORE has,
 and compare has to notice each.
@@ -19,13 +19,18 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import desktop_batch
+
 root = here.parents[1]
 units = ('cases.cpp', 'trace.cpp')
 harness = ('run.py', *units, 'trace.h', 'seam.h', 'methods.inl')
-support = ('tests/runner.cpp', 'tests/test.h', 'tests/owned_process.h')
+# the test runner is ours, not part of the library under test, so the current one is used with every source
+support = ('runner.cpp', 'test.h', 'owned_process.h', 'desktop_batch.h', 'graphics_card.h')
 statuses = ('passed', 'skipped', 'failed', 'error')
 
 # a call the hooks cannot see would make a clean trace meaningless
@@ -121,7 +126,7 @@ def flags(debug):
 
 
 def compile_worker(debug, names):
-	return [*flags(debug), '/I', 'source/tests', '/I', 'harness', '/bigobj', '/Foworker/', *names]
+	return [*flags(debug), '/I', 'support', '/I', 'harness', '/bigobj', '/Foworker/', *names]
 
 
 def compile_library(debug, names):
@@ -134,6 +139,12 @@ def link(debug):
 		'user32', 'gdi32', 'advapi32')]
 	return ['link', '/nologo', '/WX', '/INCREMENTAL:NO', '/OPT:NOICF', f'/LIBPATH:{deps / ("debug/lib" if debug else "lib")}', '/OUT:worker.exe',
 		'worker/*.obj', 'library/*.obj', *libraries]
+
+
+def changed_harness(pinned):
+	"""What of the harness and the shared runner is not as it was."""
+	files = {**{f'harness/{name}': here / name for name in harness}, **{f'support/{name}': here.parent / name for name in support}}
+	return [name for name, path in files.items() if digest(path) != pinned.get(name)]
 
 
 def library_files(source):
@@ -150,7 +161,7 @@ def build(args):
 	summary = dict(configuration=args.configuration, inputs=inputs, sha256=hashes, stage='copy', exit=2)
 	try:
 		known = observed()
-		for name in [*names, *support]:
+		for name in names:
 			data = (source / name).read_bytes()
 			inputs[name] = hashlib.sha256(data).hexdigest()
 			target = out / 'source' / name
@@ -162,11 +173,15 @@ def build(args):
 		for name in harness:
 			shutil.copyfile(here / name, out / 'harness' / name)
 			hashes[f'harness/{name}'] = digest(out / 'harness' / name)
+		(out / 'support').mkdir()
+		for name in support:
+			shutil.copyfile(here.parent / name, out / 'support' / name)
+			hashes[f'support/{name}'] = digest(out / 'support' / name)
 		summary['stage'] = 'compile'
 		for folder in ('library', 'worker'):
 			(out / folder).mkdir()
 		for command in (
-				compile_worker(debug, [*(f'harness/{name}' for name in units), 'source/tests/runner.cpp']),
+				compile_worker(debug, [*(f'harness/{name}' for name in units), 'support/runner.cpp']),
 				[*flags(debug), '/Folibrary/', 'source/flashgui/shaders/quad_vs.c', 'source/flashgui/shaders/quad_ps.c'],
 				compile_library(debug, [f'source/{name}' for name in names if re.fullmatch(r'flashgui/\w+\.cpp', name)]),
 				link(debug)):
@@ -199,40 +214,57 @@ def built_worker(folder):
 	built = json.loads((folder / 'build.json').read_text(encoding='utf-8'))
 	if built['exit'] != 0 or digest(folder / 'worker.exe') != built['sha256']['worker.exe']:
 		raise ValueError('incomplete or changed build')
-	for name in harness:
-		if digest(here / name) != built['sha256'][f'harness/{name}']:
-			raise ValueError(f'harness changed since the build: {name}')
+	changed = changed_harness(built['sha256'])
+	if changed:
+		raise ValueError(f'harness changed since the build: {", ".join(changed)}')
 	return built
 
 
-def run_case(worker, case, out):
+def run_case(batch, case, out):
 	log, trace = out / f'{case}.log', out / f'{case}.trace'
-	code = invoke([worker, '--case', case], out, log, 150)
+	code = batch.run(case)
 	text = trace.read_text(encoding='utf-8') if trace.is_file() else ''
-	status, reason = judge(case, code, log.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n'), text)
+	status, reason = judge(case, code, desktop_batch.without_adapters(log.read_text(encoding='utf-8', errors='replace').replace('\r\n', '\n')), text)
 	return dict(case=case, status=status, exit=code, lines=text.count('\n'), sha256=digest(trace) if trace.is_file() else None, reason=reason)
+
+
+def usable(before, built):
+	"""The kept recording that this build can be compared with."""
+	side = recorded((root / before).resolve())
+	if pins(side) != pins(dict(harness=built['sha256'])) or side['configuration'] != built['configuration']:
+		raise ValueError(f'{before} was recorded by another harness or in another configuration, record it once more')
+	return side
+
+
+def report(found, total):
+	for name, reason in found.items():
+		print(name, reason)
+	print(f'traces={total} identical={total - len(found)} different={len(found)}')
+	return 1 if found else 0
 
 
 def run(args):
 	folder, out = (root / args.build).resolve(), root / args.out
 	built = built_worker(folder)
 	listed = subprocess.run([folder / 'worker.exe', '--list'], capture_output=True, text=True, timeout=30, check=True).stdout.split()
-	matrix = [case for case in listed if not args.case or case in args.case]
-	if args.case and len(matrix) != len(args.case):
+	possible = [case for case in listed if not args.case or case in args.case]
+	matrix = possible[:args.max]
+	if args.case and len(possible) != len(args.case):
 		raise ValueError('unknown case')
+	before = usable(args.against, built) if args.against else None # before anything is started
 	fresh(out)
 	results = []
-	summary = dict(configuration=built['configuration'], inputs=built['inputs'], harness=built['sha256'], complete=not args.case,
+	summary = dict(configuration=built['configuration'], inputs=built['inputs'], harness=built['sha256'], complete=not args.case and len(matrix) == len(possible),
 		results=results, exit=2)
 	try:
-		for case in matrix:
-			row = run_case(folder / 'worker.exe', case, out)
-			results.append(row)
-			if row['status'] != 'passed' or args.case:
-				print(built['configuration'], case, row['status'], row['reason'], flush=True)
+		with desktop_batch.c_batch(folder / 'worker.exe', out, len(matrix), limit=120, total=args.total) as batch:
+			for case in matrix:
+				row = run_case(batch, case, out)
+				results.append(row)
+				if row['status'] != 'passed' or args.case:
+					print(built['configuration'], case, row['status'], row['reason'], flush=True)
 		found = {row['status'] for row in results}
 		summary['exit'] = 1 if found & {'failed', 'error'} else 3 if 'skipped' in found else 0
-		return summary['exit']
 	finally:
 		for status in statuses:
 			summary[status] = sum(row['status'] == status for row in results)
@@ -241,6 +273,10 @@ def run(args):
 			for path in sorted(out.glob('*.trace')):
 				file.write(f'{digest(path)}  {path.name}\n')
 		print(' '.join(f'{key}={summary[key]}' for key in (*statuses, 'exit')), 'traces', digest(out / 'traces.sha256'))
+	if before and summary['exit'] == 0:
+		found, total = differences(root / args.against, out, [row['case'] for row in results])
+		return report(found, total)
+	return summary['exit']
 
 
 def differences(before, after, only=None):
@@ -280,9 +316,9 @@ def pins(side):
 
 def stale(side, source):
 	"""What a recorded run did not use in its present form."""
-	files = {name: digest(source / name) for name in [*library_files(source), *support] if (source / name).is_file()}
+	files = {name: digest(source / name) for name in library_files(source)}
 	changed = [name for name in sorted(files.keys() | side['inputs'].keys()) if files.get(name) != side['inputs'].get(name)]
-	return changed + [f'harness/{name}' for name in harness if digest(here / name) != side['harness'].get(f'harness/{name}')]
+	return changed + changed_harness(side['harness'])
 
 
 def compare(args):
@@ -301,10 +337,7 @@ def compare(args):
 	inputs = {name for side in sides for name in side['inputs'] if sides[0]['inputs'].get(name) != sides[1]['inputs'].get(name)}
 	found, total = differences(before, after)
 	print('inputs that differ:', ', '.join(sorted(inputs)) or 'none')
-	for name, reason in found.items():
-		print(name, reason)
-	print(f'traces={total} identical={total - len(found)} different={len(found)}')
-	return 1 if found else 0
+	return report(found, total)
 
 
 def mutate(name, files):
@@ -341,7 +374,8 @@ def check_mutants(args):
 			for command in commands:
 				if invoke(command, work, work / 'compiler.log', 600) != 0:
 					raise ValueError(f'mutant {name} does not build')
-			rows = [run_case(work / 'worker.exe', case, work) for case in mutant_cases]
+			with desktop_batch.c_batch(work / 'worker.exe', work, len(mutant_cases), limit=120, injected=True) as batch:
+				rows = [run_case(batch, case, work) for case in mutant_cases]
 			found, _ = differences(before, work, mutant_cases)
 			first = next(iter(found.items()), ('', 'NOT REPORTED'))
 			results.append(dict(mutant=name, file=changed, reported=sorted(found), first=' '.join(first), cases=rows))
@@ -365,6 +399,9 @@ def main(argv=None):
 	runner = actions.add_parser('run', allow_abbrev=False)
 	runner.add_argument('build', type=Path)
 	runner.add_argument('--case', action='append')
+	runner.add_argument('--max', type=int, help='only the first cases')
+	runner.add_argument('--total', type=int, default=1800, help='seconds for all cases')
+	runner.add_argument('--against', type=Path, metavar='BEFORE', help='kept traces of the accepted state: checked first, then compared, so nobody records it again')
 	runner.add_argument('--out', type=Path, required=True)
 	comparer = actions.add_parser('compare', allow_abbrev=False)
 	comparer.add_argument('before', type=Path)

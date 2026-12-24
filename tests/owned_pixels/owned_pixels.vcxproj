@@ -85,7 +85,12 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\test.h" />
+    <ClInclude Include="..\desktop_batch.h" />
+    <ClInclude Include="..\graphics_card.h" />
     <ClInclude Include="..\owned_process.h" />
+    <ClCompile Include="..\case_needs.cpp">
+      <PreprocessorDefinitions>_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="..\runner.cpp">
       <PreprocessorDefinitions>_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>

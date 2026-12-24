@@ -6,9 +6,13 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import desktop_batch
+
 root = here.parents[1]
 
 
@@ -432,7 +436,7 @@ def run(args, cases, module):
 				hashes[log.name] = resize.digest(log)
 
 	try:
-		controls = {'../native_resize/run.py': helper}
+		controls = {'../native_resize/run.py': helper, **{f'../{path.name}': path for path in resize.support}}
 		for path in (here / 'run.py', Path(module.__file__), here / f'{worker}.cpp', here / f'{worker}.h'):
 			controls[path.name] = path
 		for name, path in controls.items():
@@ -468,33 +472,36 @@ def run(args, cases, module):
 			if resize.digest(path) != hashes[name]:
 				raise ValueError(f'changed build input: {name}')
 		summary['stage'] = 'worker'
-		for case in matrix:
-			if resize.digest(exe) != hashes[f'work/{exe.name}']:
-				raise ValueError('worker executable changed')
-			log = out / f'{case}.log'
-			trace = work / f'{case}.trace'
-			key = f'work/{trace.name}'
-			try:
-				if os.path.lexists(trace):
-					raise ValueError(f'unexpected preexisting trace: {case}')
-				code = invoke([exe, '--case', case], log, 75)
-			finally:
-				if trace.is_file():
-					hashes[key] = resize.digest(trace)
-			text = resize.read(log).decode('utf-8', errors='replace')
-			status = classify(case, cases[case], code, text)
-			if status in ('passed', 'failed') and (key not in hashes or trace.stat().st_mtime_ns < exe.stat().st_mtime_ns
-				or not valid_trace(case, cases[case], resize.read(trace))):
-				status = 'error'
-			results.append(dict(case=case, status=status, exit=code, log=log.name, trace=key if key in hashes else None,
-				markers=[line for line in text.splitlines() if line.startswith(('INJECT', 'COMPLETION', 'UNSAFE'))]))
-			print(args.configuration, case, status, flush=True)
-			if status not in ('passed', 'failed'):
-				summary['exit'] = 3 if status == 'skipped' else 2
-				break
-		else:
-			summary['stage'] = 'complete'
-			summary['exit'] = int(any(row['status'] == 'failed' for row in results))
+		with desktop_batch.c_batch(exe, out, len(matrix), limit=75, folder=work, injected=True) as batch:
+			for case in matrix:
+				if resize.digest(exe) != hashes[f'work/{exe.name}']:
+					raise ValueError('worker executable changed')
+				log = out / f'{case}.log'
+				trace = work / f'{case}.trace'
+				key = f'work/{trace.name}'
+				try:
+					if os.path.lexists(trace):
+						raise ValueError(f'unexpected preexisting trace: {case}')
+					code = batch.run(case)
+				finally:
+					if log.is_file():
+						hashes[log.name] = resize.digest(log)
+					if trace.is_file():
+						hashes[key] = resize.digest(trace)
+				text = desktop_batch.without_adapters(resize.read(log).decode('utf-8', errors='replace'))
+				status = classify(case, cases[case], code, text)
+				if status in ('passed', 'failed') and (key not in hashes or trace.stat().st_mtime_ns < exe.stat().st_mtime_ns
+					or not valid_trace(case, cases[case], resize.read(trace))):
+					status = 'error'
+				results.append(dict(case=case, status=status, exit=code, log=log.name, trace=key if key in hashes else None,
+					markers=[line for line in text.splitlines() if line.startswith(('INJECT', 'COMPLETION', 'UNSAFE'))]))
+				print(args.configuration, case, status, flush=True)
+				if status not in ('passed', 'failed'):
+					summary['exit'] = 3 if status == 'skipped' else 2
+					break
+			else:
+				summary['stage'] = 'complete'
+				summary['exit'] = int(any(row['status'] == 'failed' for row in results))
 		return summary['exit']
 	finally:
 		for status in ('passed', 'failed', 'unsafe', 'timeout', 'error', 'skipped'):
