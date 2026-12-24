@@ -460,8 +460,8 @@ if (ui.shortcut_pressed(colors.m_save)) // once per press, with exactly these mo
 It is false for what the UI has: a key while something is typed or recorded, or that would be typed into what has the focus,
 everything behind a dialog, and a mouse button over the UI. A press that it told of counts as used: asked again it is false.
 
-A modifier alone, such as Ctrl, counts when it is **released**, and only if no other key, button or wheel was used since its
-press. So it never fires with Ctrl + C. It does not count as used.
+A modifier alone, such as Ctrl, counts when it is **released**, and only if no other key or button was held or pressed and no
+wheel turned meanwhile. So it never fires with Ctrl + C or during a drag. It does not count as used.
 
 **A key that hides and shows the UI:** a hidden UI still begins and ends its frame, or nobody sees the press.
 
@@ -583,7 +583,7 @@ void draw_files(fgui::c_ui_context& ui, std::vector<std::string>& files, int& ch
   yours to handle.
 - `m_modal` is a centered dialog that dims the rest, stays when pressed outside, and takes every key press.
 - A popup can hold any control, also another popup, up to 8. `close_popup` closes the one being drawn and commits what is
-  typed in it.
+  typed in it. A drag or a held arrow key is committed as well, if the control comes after `close_popup`.
 
 ## Notices and tooltips
 
@@ -807,7 +807,11 @@ bool icon_button(fgui::c_ui_context& ui, fgui::image_handle sheet, int index) {
 - A new control takes its first press in the next frame; a new popup is measured unseen first.
 - `content` tracks and group backgrounds use the size of the last frame.
 - A change can show in a control further up only in the next frame.
-- A click, Space or Enter that follows the end of a text edit in the same frame counts in the next one.
+- A click, Space or Enter that follows the end of a text edit in the same frame counts in the next one. While it waits:
+  - On the track of a slider in a popup that closes in that frame too, the value is that of the press, not of where the pointer
+    went after it.
+  - If your program moves a text field sideways in between, the caret can land some letters off.
+  - Escape or a lost focus right after a click on a track or a stepper does not close the popup around it. The value is right.
 
 **Around recording a shortcut**, when several inputs arrive in one frame:
 

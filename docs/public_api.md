@@ -1099,7 +1099,7 @@ over all windows, whatever is called later. After it closes the focus goes back 
   shortcut the box says so for a moment and goes on recording. FlashGUI only stores it. `shortcut_text` gives its name, in English.
 - `bool shortcut_pressed(s_ui_shortcut shortcut)` is true once per press of the key or mouse button, not for repeats, with exactly these modifiers. The press counts as used then: a second call
   gets false. It is false for what the UI has: typed, recorded, or what would be typed into the control with the focus, everything behind a dialog, and a mouse button over the UI.
-  A modifier alone counts at its release, if no other key, button or wheel was used since its press, and does not count as used. Left and right are the same one.
+  A modifier alone counts at its release, if no other key or button was held or pressed and no wheel turned meanwhile, and does not count as used. Left and right are the same one.
 - Only frames with `ui.begin_frame` see a press. For a key that hides the UI see the [guide](ui.md#colors-and-shortcuts).
 - AltGr is recorded as Ctrl + Alt, and a shortcut with Ctrl + Alt also fires where AltGr writes a sign. A text field with the focus gets the sign as well. Print and what Windows keeps for itself (Win + L) cannot be recorded.
 
@@ -1193,13 +1193,21 @@ If two are lost at once, the second is told in the next frame.
 
 One call reports one edit. If a control gets more in one frame, as after a long one, the next edit follows in the next frame and nothing is lost: three quick clicks on
 a stepper are three calls with `m_committed`. A range that turns invalid during an edit cancels it. `close_popup` commits what is typed in the popup, as a press outside
-does; the field reports it in its next call, so go on calling `popup` in every frame.
+does; the field reports it in its next call, so go on calling `popup` in every frame. A drag or a held arrow key in a popup that
+closes ends with `m_committed` and the last value, or with `m_lost_id` if its control was called before `close_popup` in that frame. The key does nothing more until it is pressed again.
 
 <a id="ui-order"></a>When an edit ends, the order of the inputs is kept also from one control to another: what comes in the same frame for a control that you call **before** the edited one waits for
 the next frame, and everything after it as well. So a number that is typed below a list is written before a click in that list chooses another row, also if the press that
 ends the typing is the only input of its frame. An edit in which nothing was typed ends without that; an item of your own with `ui_role::text_field` always counts as typed in. Frames in which no edit ends never wait. What waits asks for the next
 frame by `m_redraw_after`, and every frame takes at least one of it. It is dropped if the UI misses input in frames without it, if a frame is abandoned, and if more than
 `input_event_capacity` (256) inputs wait because the program sends more in every frame than controls can report. The last two cancel what is being edited, as missed input does.
+
+Scrolling never waits: the wheel, Tab and the page keys move the picture in their own frame. A click that waits is for the control and the row that it was aimed at, wherever they are when it acts. In a
+list, radio group, tabs or navigation it finds the row by its text; if that is gone, or is there more than once at other places, the click does nothing. The same if its control is gone. A click
+into a popup that closes later in the same frame still counts there, but not in a shortcut field, and not if the button is still held and the popup opens again in that frame. After a waiting click on a combo
+Escape closes the popup around it, not the list. If the scale changes, what was typed is kept and the waiting click still counts, but one on a track does not move the blade.
+
+`shortcut_pressed` does not wait either: a shortcut in the same frame as such a click is told before the click has acted.
 
 ### Output for the host
 
@@ -1286,7 +1294,7 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
     **Migration:** a program that starts from `make_theme` or `s_ui_style` and replaces roles has to set the new ones as well, they have the colors of the preset.
     `override_color` for titles of groups, buttons or check boxes needs the new roles too.
   - **A palette of a program's own** gives darker panels and navy headers. `s_ui_palette::m_lifted = true` takes the first four colors as they are.
-    A light palette with a soft ink should set it, or titles of groups can fall below 4.5:1.
+    Titles of groups have at least 4.5:1 in every state if the ink has it on the canvas.
   - **`s_ui_metrics::m_scrollbar` is 4 instead of 10 and means something else:** the thickness of the bar, which lies in free space that is there anyway. Before it was the width of a strip that
     areas kept free of content. **Migration:** remove a value that was chosen for the strip. At most 32; above 8 the content of a window gives way while there is a bar.
   - `s_ui_metrics::m_notice_bottom` is new: free room below the notifications, 0 by default.

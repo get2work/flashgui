@@ -108,7 +108,7 @@ Existing evidence stays valid: the `core-p08-guard` anchor and `font_initializat
 
 ## UI cases
 
-273 cases, `ui_*`, all in [tests/README.md](../tests/README.md#ui-selectors). Most push real `c_input` events into a real `c_renderer` and `c_ui_context` on a recording
+292 cases, `ui_*`, all in [tests/README.md](../tests/README.md#ui-selectors). Most push real `c_input` events into a real `c_renderer` and `c_ui_context` on a recording
 CPU backend and check results and recorded draws. 17 (`ui_pixels_*`, `ui_look_*`) draw through hosted contexts on WARP and read pixels. They open no visible window and need no
 graphics card. For a change in `flashgui/ui*` run all of them, and `tests/header_checks.py`, which also proves that a program without the UI links none of it, compiles the examples of the [UI guide](ui.md) and fails if its text differs from them.
 
