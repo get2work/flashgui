@@ -110,7 +110,8 @@ Existing evidence stays valid: the `core-p08-guard` anchor and `font_initializat
 
 292 cases, `ui_*`, all in [tests/README.md](../tests/README.md#ui-selectors). Most push real `c_input` events into a real `c_renderer` and `c_ui_context` on a recording
 CPU backend and check results and recorded draws. 17 (`ui_pixels_*`, `ui_look_*`) draw through hosted contexts on WARP and read pixels. They open no visible window and need no
-graphics card. For a change in `flashgui/ui*` run all of them, and `tests/header_checks.py`, which also proves that a program without the UI links none of it, compiles the examples of the [UI guide](ui.md) and fails if its text differs from them.
+graphics card. `tests/header_checks.py` also compiles the program of the [README](../README.md#quick-start), between its
+`code:readme` comments; run it after a change to that program or to a call it uses. For a change in `flashgui/ui*` run all of them, and `tests/header_checks.py`, which also proves that a program without the UI links none of it, compiles the examples of the [UI guide](ui.md) and fails if its text differs from them.
 
 **They do not replace a look at a real window** with a real mouse at 100 and 150 %. One trial by hand is [recorded](handoff.md#ui-port), without the display scale.
 
@@ -129,7 +130,7 @@ On the tree with the UI (2026-12-23) the cases without window or device pass (Re
 | The other cases of `flashgui_tests` with a window or device: `gpu_*`, `context_*`, `hosted_*`, `combined_*`, `rounded_*`, `shape_*` and others | No core source changed when the UI was added. The cases for input, window, context, renderer, text and hosted passed on the same core without the UI on that day. **Those runs were not WARP only:** they were normal builds, and where the library makes its own device (`context_*`, `frame_stats_owned_*`, `input_event_close_dx12`, `window_cursor_dx12` and others, about 40 cases) it took the graphics card |
 | `native_standalone`, `native_dx12`, `native_hosted` | As above |
 | `exe_demo`, `hosted_demo` with this library | Built only |
-| `window_live_*` (10 cases: setters, close request, message hook, sent messages, fullscreen, pacing, refusals, child, fixed and borrowed windows) | Written and compiled only. Real windows on the private desktop, but **no device**: their backend only records. The pure rules (`window_*`) and the pacing (`pace_*`) ran without a window |
+| `window_live_*` (10 cases: setters, close request, message hook, sent messages, fullscreen, pacing, refusals, child, fixed and borrowed windows) | Ran once, hidden, on 2026-12-24: nine passed. `window_live_messages` failed on a wrong expectation of the test, corrected since and not run again. Real windows on the private desktop, but **no device**: their backend only records. The pure rules (`window_*`) and the pacing (`pace_*`) ran without a window |
 | `window_chain_*` (7 cases: frames, a new size and closing on both APIs, plain and transparent; on DX12 also a transparent window destroyed in an open frame, a shutdown without proof, a lost device) | Written and compiled only. Hidden windows with a swapchain on WARP, 8 in all |
 | `window_show_*` (8 cases) | Written and compiled only. **They open on the desktop of the user**, so they need `FGUI_SHOW=1` and one name each, see [tests/README.md](../tests/README.md#shown-cases) |
 

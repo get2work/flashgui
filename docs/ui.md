@@ -140,7 +140,7 @@ int main() {
 
 ## Inside your own renderer
 
-In [hosted mode](../README.md#hosted-rendering) you own the device, the window and `Present`. This is D3D11; include
+In [hosted mode](hosted_rendering.md) you own the device, the window and `Present`. This is D3D11; include
 `<flashgui_dx11.h>`. You pump your own messages, and `c_win32_input` copies them into the context's input.
 
 <!--code:hosted-->
@@ -213,7 +213,7 @@ bool stop_overlay(s_overlay& overlay) {
   its own way.
 - **Cursor:** answer `WM_SETCURSOR` from `output().m_cursor`.
 - **D3D12** uses the same UI calls; the frame has a ticket that you report, see the
-  [hosted example](../README.md#hosted-rendering).
+  [hosted example](hosted_rendering.md).
 
 ## Frame rules
 

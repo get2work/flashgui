@@ -6,7 +6,10 @@ Read only the guides relevant to the task, including the applicable [roadmap](ro
 
 | I want to... | Read |
 |---|---|
-| Build, diagnose missing headers or regenerate both shader sets | [Build](build.md) |
+| Start using the library: initialization, drawing, demos, troubleshooting | [Getting started](getting_started.md) |
+| Feed mouse, keyboard and text into the library | [Input](input.md) |
+| Draw inside your own command list or context | [Hosted rendering](hosted_rendering.md) |
+| Build with MSBuild, CMake or vcpkg, diagnose missing headers or regenerate both shader sets | [Build](build.md) |
 | Integrate a window, submit a frame or change a public call | [Public API](public_api.md), then [resource lifetime](resource_lifetime.md) for ownership, resize and teardown |
 | Trace a frame, split a subsystem or understand a trade-off | [Architecture](architecture.md) for current and target boundaries; [decisions](decisions.md) for rationale and alternatives |
 | Change drawing, clipping, blending or HLSL | [Rendering contracts](rendering_contracts.md), [build](build.md) and [testing](testing.md) |
@@ -16,7 +19,7 @@ Read only the guides relevant to the task, including the applicable [roadmap](ro
 | Evaluate an optimization | [Performance](performance.md) for baselines, counters and comparable workloads; [benchmarks](../benchmarks/README.md) to run and read the P01 workloads |
 | Prepare a change or check a regression | [Coding standards](coding_standards.md) and [testing](testing.md) |
 | Decide the gated Phase 3 (DX12 completion) questions | [Owner decisions required](dx12_completion_decisions.md) (answered 2026-12-21; slice 1a accepted on 2026-12-22), with the [completion design](dx12_completion_design.md) |
-| Embed FlashGUI in a host that owns recording and presentation (DX11 and DX12 accepted on 2026-12-22 on WARP, plus short [runs on one graphics card](handoff.md#first-graphics-card-run); no integration guide yet; [P17](roadmap.md#p17--hosted-rendering)) | [Hosted rendering requirements](hosted_rendering_requirements.md), then the [hosted rendering design](hosted_rendering_design.md) (public API frozen; slices A–F accepted) |
+| Embed FlashGUI in a host that owns recording and presentation (DX11 and DX12 accepted on 2026-12-22 on WARP, plus short [runs on one graphics card](handoff.md#first-graphics-card-run); the [hosted rendering guide](hosted_rendering.md) has examples, the full integration guide does not exist yet; [P17](roadmap.md#p17--hosted-rendering)) | [Hosted rendering requirements](hosted_rendering_requirements.md), then the [hosted rendering design](hosted_rendering_design.md) (public API frozen; slices A–F accepted) |
 | Assign implementation, review or verification | [Agents](agents.md) for routing, tools, safety and acceptance |
 | Resume a phase or record evidence and gaps | [Roadmap](roadmap.md) for stable task IDs, dependencies, status and next steps |
 | Continue P01 or find current state and next steps | [Handoff](handoff.md), then [roadmap](roadmap.md) and [tests](../tests/README.md) |

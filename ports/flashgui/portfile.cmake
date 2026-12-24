@@ -1,6 +1,6 @@
 vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 
-# REF / SHA512 need a pushed tag or commit of get2work/flashgui, see README
+# REF / SHA512 need a pushed tag or commit of get2work/flashgui, see docs/build.md
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO get2work/flashgui

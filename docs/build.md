@@ -22,9 +22,63 @@ Use **Visual Studio / MSBuild, x64**, from the repository root. The normal rende
 | `flashgui_benchmarks` | `flashgui_benchmarks.exe` | Seeded workload runner, x64 only; time Release. See [benchmarks/README.md](../benchmarks/README.md). |
 | `dll_demo`, `injector_demo` | `dll_demo.dll`, `injector_demo.exe` | Existing integration and support projects, outside the renderer subset |
 
+## Visual Studio, CMake and vcpkg
+
+### Visual Studio
+
+1. Run `vcpkg integrate install` once, open `flashgui.sln`, set the platform to `x64` and build. vcpkg's MSBuild integration installs `directx-headers` into `vcpkg_installed\`, adds its include dir and links its libs (`DirectX-Guids` provides `IID_ID3D12Device` for `d3dx12.h`).
+2. From a command line:
+   - `MSBuild flashgui.sln /t:Build /p:Configuration=Debug /p:Platform=x64`
+   - outputs land in `x64\Debug` (`flashgui.lib`, `exe_demo.exe`, `hosted_demo.exe`, `ui_demo.exe`, `dll_demo.dll`, `injector_demo.exe`, plus the test and benchmark programs listed above)
+
+### CMake
+
+The local package check is described further down under [maintenance](#project-maintenance-and-exclusions).
+
+- CMake builds the static library (same sources, defines, language standard and system libs as `flashgui.vcxproj`) and installs it with a config package. `exe_demo`, `hosted_demo` and `ui_demo` are available behind `-DFLASHGUI_BUILD_EXAMPLES=ON`.
+- With vcpkg (toolchain file of a vcpkg root, e.g. the one bundled with Visual Studio):
+  ```
+  cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static
+  cmake --build build --config Release
+  cmake --install build --config Release --prefix <prefix>
+  ```
+  Add `-DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR=<repo>/vcpkg_installed` to reuse an existing `vcpkg_installed` instead of installing into the build dir.
+- C runtime: CMake's default, the dynamic CRT (`/MD`, `/MDd`), unless `CMAKE_MSVC_RUNTIME_LIBRARY` is set. `-DFLASHGUI_STATIC_RUNTIME=ON` switches to the static CRT (`/MT`, `/MTd`) without a toolchain. The vcpkg toolchain file does not pick the CRT from the triplet in your own builds (only vcpkg's port builds do), so with a `-static` triplet also pass `-DFLASHGUI_STATIC_RUNTIME=ON` or set `CMAKE_MSVC_RUNTIME_LIBRARY`. `flashgui.vcxproj` stays on the static CRT.
+- Consumers:
+  ```
+  find_package(flashgui CONFIG REQUIRED)
+  target_link_libraries(app PRIVATE flashgui::flashgui)
+  ```
+  The installed tree is self-contained: headers are everything under `flashgui/include/`, and `d3d11`, `d3d12`, `dxgi`, `dcomp`, `d3dcompiler`, `dwrite`, `dxguid` and C++17 come with the target. The library works with either CRT, but the consumer has to use the same one it was built with (a mismatch fails to link with `LNK2038 ... RuntimeLibrary`). Install one configuration per prefix, Debug and Release share the library name.
+
+### FlashGUI through vcpkg
+
+The overlay port has not been restored from a release yet, there is no release tag.
+
+- `ports/flashgui` is an overlay port: it downloads a tagged source archive of `get2work/flashgui` from GitHub and builds the CMake package. `REF` and `SHA512` in `portfile.cmake` are placeholders until a release is pushed.
+1. Release: commit, push and tag it. Keep the tag, `project(flashgui VERSION ...)` in `CMakeLists.txt` and `version-string` in `ports/flashgui/vcpkg.json` in step.
+   ```
+   git push origin master
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+2. Hash: in `portfile.cmake` set `REF v1.0.0` and `SHA512 0`, run the install from step 3 once. The download fails and vcpkg prints the archive's actual hash, copy it into `SHA512`. Every new tag needs both updated.
+3. Consume it as an overlay port:
+   - manifest mode (also the vcpkg bundled with Visual Studio): the consumer's `vcpkg.json` lists `"dependencies": [ "flashgui" ]`, its `vcpkg-configuration.json` has a `default-registry` with a baseline (copy the one from this repo) and `"overlay-ports": [ "<path to flashgui>/ports" ]`. Then `vcpkg install --triplet x64-windows-static` or let the CMake toolchain install it on configure.
+   - classic mode (a standalone vcpkg clone, the Visual Studio copy has none): `vcpkg install flashgui:x64-windows-static --overlay-ports=<path to flashgui>/ports`.
+   - CMake, configured with `-DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=<triplet>`:
+     ```
+     find_package(flashgui CONFIG REQUIRED)
+     target_link_libraries(app PRIVATE flashgui::flashgui)
+     ```
+     With `x64-windows-static` the consumer also needs `set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")` (or the cache variable), CMake's default is the dynamic CRT.
+4. While developing, `vcpkg install flashgui --head --overlay-ports=<path to flashgui>/ports` builds the tip of `master` without a REF / SHA512 (classic mode only, so a standalone vcpkg clone).
+5. Sharing it wider: either keep a git registry of your own (a repo with `ports/` plus a `versions/` database, consumers add it under `"registries"` in `vcpkg-configuration.json`), or send the port as a PR to `microsoft/vcpkg` so it ships in the default registry.
+6. Triplets: `x64-windows-static` (`/MT`), `x64-windows-static-md` and `x64-windows` (`/MD`) all build and pass vcpkg's post-build checks. flashgui is always a static library (`vcpkg_check_linkage(ONLY_STATIC_LIBRARY)`), `x64-windows` just gets a static `flashgui.lib` on the dynamic CRT. x64 only.
+
 ## Portable setup
 
-The root [manifest](../vcpkg.json) has one dependency, `directx-headers`; [vcpkg-configuration.json](../vcpkg-configuration.json) pins the registry baseline. Use vcpkg MSBuild integration with manifest restore enabled. The [README](../README.md) describes `vcpkg integrate install` for a developer managing their own setup; do not change shared machine settings to reproduce the local workaround.
+The root [manifest](../vcpkg.json) has one dependency, `directx-headers`; [vcpkg-configuration.json](../vcpkg-configuration.json) pins the registry baseline. Use vcpkg MSBuild integration with manifest restore enabled. [Visual Studio](#visual-studio) above describes `vcpkg integrate install` for a developer managing their own setup; do not change shared machine settings to reproduce the local workaround.
 
 The x64 renderer projects select `x64-windows-static` under `$(SolutionDir)vcpkg_installed`. With integration configured, select the targets in Visual Studio or use these `cmd.exe` commands, separately:
 

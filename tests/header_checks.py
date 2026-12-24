@@ -156,6 +156,19 @@ def check_guide(work, tools):
 	print(f'PASS {count} code blocks of docs/ui.md match docs/guide_examples.cpp and compile')
 
 
+# the program of the README has to compile as it is printed there
+def check_readme(work, tools):
+	blocks = re.findall(r'<!--code:readme-->\n```cpp\n(.*?)```\n<!--/code-->', (root / 'README.md').read_text(encoding='utf-8'), re.S)
+	if len(blocks) != 1:
+		raise ValueError('README.md: expected one program between <!--code:readme--> and <!--/code-->')
+	source = work / 'readme.cpp'
+	source.write_text(blocks[0], encoding='utf-8')
+	env, flags, _ = tools
+	subprocess.run(['cl', *(flag for flag in flags if flag != '/W3'), '/W4', '/std:c++17', '/c', '/DUNICODE', '/D_UNICODE',
+		'/I', core / 'include', source, f'/Fo{work / "readme.obj"}'], cwd=work, env=env, check=True, timeout=180)
+	print('PASS the program of README.md compiles')
+
+
 def check_core(work, tools, debug):
 	if json.loads((root / 'vcpkg.json').read_text(encoding='utf-8'))['dependencies'] != ['directx-headers']:
 		raise ValueError('unexpected package dependencies')
@@ -275,6 +288,7 @@ def main():
 		tools = toolchain(work, args.debug)
 		check_public(work, tools)
 		check_guide(work, tools)
+		check_readme(work, tools)
 		check_core(work, tools, args.debug)
 		consumer(work, tools, args.library.resolve())
 		negative_controls(work, tools)

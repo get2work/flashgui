@@ -206,7 +206,7 @@ A refused or repeated `initialize` on an active context does not change the mode
 ### Hosted rendering
 
 Implemented, reviewed, accepted on 2026-12-22 for local evidence, WARP only; the null-descriptor check on hardware passed
-on one graphics card on 2026-12-23 ([first graphics card run](handoff.md#first-graphics-card-run)). The [README](../README.md#hosted-rendering) has one example per API and the host's rules,
+on one graphics card on 2026-12-23 ([first graphics card run](handoff.md#first-graphics-card-run)). [Hosted rendering](hosted_rendering.md) has one example per API and the host's rules,
 [hosted.h](../flashgui/include/flashgui/hosted.h) the contract of each call, and
 [design section 4](hosted_rendering_design.md#4-public-api) the statuses and examples. The integration guide
 (P17 slice J) and a demo (slice H) do not exist yet. No overload takes the global `fgui::render`.
