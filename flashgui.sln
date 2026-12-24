@@ -20,6 +20,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "hosted_demo", "hosted_demo\
 		{2AD12FD5-950C-4B7A-8006-99678FE1A127} = {2AD12FD5-950C-4B7A-8006-99678FE1A127}
 	EndProjectSection
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ui_demo", "ui_demo\ui_demo.vcxproj", "{5B0F2A6D-8C57-4E0B-9A53-3D1C7E64F2B8}"
+EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "injector_demo", "injector_demo\injector_demo.vcxproj", "{7622731C-14B1-4B21-B2C7-AA4DB416D89F}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "flashgui_tests", "tests\flashgui_tests.vcxproj", "{1CDC6EB3-8111-4901-B3A7-6632556CD3B3}"
@@ -107,6 +109,12 @@ Global
 		{C9315504-D983-49A9-B20E-23C4B09B7B6B}.Release|x64.ActiveCfg = Release|x64
 		{C9315504-D983-49A9-B20E-23C4B09B7B6B}.Release|x64.Build.0 = Release|x64
 		{C9315504-D983-49A9-B20E-23C4B09B7B6B}.Release|x86.ActiveCfg = Release|x64
+		{5B0F2A6D-8C57-4E0B-9A53-3D1C7E64F2B8}.Debug|x64.ActiveCfg = Debug|x64
+		{5B0F2A6D-8C57-4E0B-9A53-3D1C7E64F2B8}.Debug|x64.Build.0 = Debug|x64
+		{5B0F2A6D-8C57-4E0B-9A53-3D1C7E64F2B8}.Debug|x86.ActiveCfg = Debug|x64
+		{5B0F2A6D-8C57-4E0B-9A53-3D1C7E64F2B8}.Release|x64.ActiveCfg = Release|x64
+		{5B0F2A6D-8C57-4E0B-9A53-3D1C7E64F2B8}.Release|x64.Build.0 = Release|x64
+		{5B0F2A6D-8C57-4E0B-9A53-3D1C7E64F2B8}.Release|x86.ActiveCfg = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

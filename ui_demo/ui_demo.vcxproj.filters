@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClInclude Include="gallery.h" />
+    <ClInclude Include="pace.h" />
+    <ClCompile Include="gallery.cpp" />
+    <ClCompile Include="page_basics.cpp" />
+    <ClCompile Include="page_choices.cpp" />
+    <ClCompile Include="page_color.cpp" />
+    <ClCompile Include="page_example.cpp" />
+    <ClCompile Include="page_layout.cpp" />
+    <ClCompile Include="page_notices.cpp" />
+    <ClCompile Include="page_popups.cpp" />
+    <ClCompile Include="page_settings.cpp" />
+    <ClCompile Include="page_text.cpp" />
+    <ClCompile Include="page_values.cpp" />
+    <ClCompile Include="winmain.cpp" />
+  </ItemGroup>
+</Project>

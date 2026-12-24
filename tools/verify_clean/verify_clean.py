@@ -18,7 +18,7 @@ header = triplet / 'include/directx/d3dx12.h'
 configs = ('Debug', 'Release')
 projects = [Path(name + '.vcxproj') for name in (
 	'flashgui/flashgui', 'tests/flashgui_tests', 'tests/ansi_jp', 'exe_demo/exe_demo',
-	'hosted_demo/hosted_demo', 'benchmarks/flashgui_benchmarks', 'tests/owned_pixels/owned_pixels')]
+	'hosted_demo/hosted_demo', 'ui_demo/ui_demo', 'benchmarks/flashgui_benchmarks', 'tests/owned_pixels/owned_pixels')]
 targets = [project.stem for project in projects[1:]]
 source_types = {'.cpp': 'ClCompile', '.c': 'ClCompile', '.h': 'ClInclude', '.hpp': 'ClInclude',
 	'.inl': 'ClInclude', '.hlsl': 'FxCompile', '.manifest': 'Manifest'}
@@ -64,7 +64,7 @@ def inventory():
 				files.add(path)
 	filters = {p.with_suffix('.vcxproj.filters') for p in projects}
 	require({p for p in files if p.suffix in ('.vcxproj', '.filters')} == set(projects) | filters,
-		'expected exactly seven project/filter pairs')
+		'expected exactly eight project/filter pairs')
 	if Path('.git').exists():
 		result = subprocess.run(['git', '--no-optional-locks', 'check-ignore', '--no-index', '--stdin', '-z'],
 			input=''.join(p.as_posix() + '\0' for p in sorted(files)), text=True, capture_output=True)
@@ -130,7 +130,7 @@ def prepare(work, data):
 	require({p.relative_to(source) for p in source.rglob('*') if p.is_file()} == data.keys(),
 		'unexpected file in isolated tree')
 	check_inputs(source, data)
-	print(f'{source}: {len(data)} byte-matched inputs, seven project/filter pairs.', flush=True)
+	print(f'{source}: {len(data)} byte-matched inputs, eight project/filter pairs.', flush=True)
 	return source
 
 

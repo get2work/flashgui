@@ -5,7 +5,7 @@ if(NOT WIN32)
     message(FATAL_ERROR "flashgui is Win32 only (Direct3D 11 and 12)")
 endif()
 
-option(FLASHGUI_BUILD_EXAMPLES "Build exe_demo and hosted_demo" OFF)
+option(FLASHGUI_BUILD_EXAMPLES "Build exe_demo, hosted_demo and ui_demo" OFF)
 option(FLASHGUI_STATIC_RUNTIME "Use the static crt (/MT, /MTd) when CMAKE_MSVC_RUNTIME_LIBRARY is not set" OFF)
 option(FLASHGUI_INSTALL_FLAT_ARCHIVES "Install all archives directly in lib (requires separate prefixes per configuration)" OFF)
 
@@ -37,6 +37,24 @@ add_library(flashgui STATIC
     flashgui/pch.cpp
     flashgui/renderer.cpp
     flashgui/win32_input.cpp
+    flashgui/ui.cpp
+    flashgui/ui_basic.cpp
+    flashgui/ui_edit.cpp
+    flashgui/ui_choice.cpp
+    flashgui/ui_color.cpp
+    flashgui/ui_keybind.cpp
+    flashgui/ui_layout.cpp
+    flashgui/ui_nav.cpp
+    flashgui/ui_notice.cpp
+    flashgui/ui_paint.cpp
+    flashgui/ui_popup.cpp
+    flashgui/ui_route.cpp
+    flashgui/ui_slider.cpp
+    flashgui/ui_style.cpp
+    flashgui/ui_text.cpp
+    flashgui/ui_text_field.cpp
+    flashgui/ui_values.cpp
+    flashgui/ui_window.cpp
     flashgui/window.cpp
     flashgui/shaders/quad_ps.c
     flashgui/shaders/quad_vs.c
@@ -105,6 +123,26 @@ if(FLASHGUI_BUILD_EXAMPLES)
     target_compile_options(hosted_demo PRIVATE /W3 /sdl /permissive- /utf-8)
     target_precompile_headers(hosted_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/hosted_demo/pch.h)
     target_link_libraries(hosted_demo PRIVATE flashgui)
+
+    # like ui_demo.vcxproj: what the public headers ask of a program, c++17 and no pch
+    add_executable(ui_demo WIN32
+        ui_demo/gallery.cpp
+        ui_demo/page_basics.cpp
+        ui_demo/page_choices.cpp
+        ui_demo/page_color.cpp
+        ui_demo/page_example.cpp
+        ui_demo/page_layout.cpp
+        ui_demo/page_notices.cpp
+        ui_demo/page_popups.cpp
+        ui_demo/page_settings.cpp
+        ui_demo/page_text.cpp
+        ui_demo/page_values.cpp
+        ui_demo/winmain.cpp
+    )
+    set_target_properties(ui_demo PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_compile_definitions(ui_demo PRIVATE NOMINMAX UNICODE _UNICODE)
+    target_compile_options(ui_demo PRIVATE /W4 /sdl /permissive- /utf-8)
+    target_link_libraries(ui_demo PRIVATE flashgui)
 endif()
 
 # keep the release path; vcpkg port builds already install debug under a separate prefix

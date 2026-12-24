@@ -139,6 +139,39 @@
     <ClInclude Include="shaders\quad_ps.h">
       <Filter>src\shaders</Filter>
     </ClInclude>
+    <ClInclude Include="include\flashgui\ui.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\ui_style.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_capture_state.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_edit.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_layout_state.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_notice_state.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_choice.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_popup_state.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_paint.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_state.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_values.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="shaders\quad_vs.h">
       <Filter>src\shaders</Filter>
     </ClInclude>
@@ -193,6 +226,60 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="input.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_basic.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_edit.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_choice.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_nav.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_popup.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_color.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_keybind.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_layout.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_notice.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_paint.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_route.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_slider.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_style.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_text.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_text_field.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_values.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_window.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="win32_input.cpp">

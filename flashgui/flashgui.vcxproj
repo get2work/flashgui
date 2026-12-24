@@ -214,6 +214,17 @@
     <ClInclude Include="resources.h" />
     <ClInclude Include="shaders\dx11_shaders.h" />
     <ClInclude Include="shaders\quad_ps.h" />
+    <ClInclude Include="include\flashgui\ui.h" />
+    <ClInclude Include="include\flashgui\ui_style.h" />
+    <ClInclude Include="ui_capture_state.h" />
+    <ClInclude Include="ui_edit.h" />
+    <ClInclude Include="ui_layout_state.h" />
+    <ClInclude Include="ui_notice_state.h" />
+    <ClInclude Include="ui_popup_state.h" />
+    <ClInclude Include="ui_choice.h" />
+    <ClInclude Include="ui_paint.h" />
+    <ClInclude Include="ui_state.h" />
+    <ClInclude Include="ui_values.h" />
     <ClInclude Include="shaders\quad_vs.h" />
   </ItemGroup>
   <ItemGroup>
@@ -242,6 +253,24 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="ui.cpp" />
+    <ClCompile Include="ui_basic.cpp" />
+    <ClCompile Include="ui_edit.cpp" />
+    <ClCompile Include="ui_choice.cpp" />
+    <ClCompile Include="ui_nav.cpp" />
+    <ClCompile Include="ui_popup.cpp" />
+    <ClCompile Include="ui_color.cpp" />
+    <ClCompile Include="ui_keybind.cpp" />
+    <ClCompile Include="ui_layout.cpp" />
+    <ClCompile Include="ui_notice.cpp" />
+    <ClCompile Include="ui_paint.cpp" />
+    <ClCompile Include="ui_route.cpp" />
+    <ClCompile Include="ui_slider.cpp" />
+    <ClCompile Include="ui_style.cpp" />
+    <ClCompile Include="ui_text.cpp" />
+    <ClCompile Include="ui_text_field.cpp" />
+    <ClCompile Include="ui_values.cpp" />
+    <ClCompile Include="ui_window.cpp" />
     <ClCompile Include="shaders\quad_vs.c">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>

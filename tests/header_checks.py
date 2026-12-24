@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import xml.etree.ElementTree as et
 
 
@@ -20,13 +21,14 @@ core = root / 'flashgui'
 triplet = root / 'vcpkg_installed/x64-windows-static/include'
 interop = {'flashgui_dx11.h', 'flashgui_dx12.h'}
 public = interop | {'flashgui.h', 'flashgui/draw_list.h', 'flashgui/drawing.h', 'flashgui/frame_stats.h', 'flashgui/handles.h',
-	'flashgui/hosted.h', 'flashgui/input.h', 'flashgui/renderer.h', 'flashgui/vec2.h', 'flashgui/win32_input.h', 'flashgui/window.h'}
+	'flashgui/hosted.h', 'flashgui/input.h', 'flashgui/renderer.h', 'flashgui/ui.h', 'flashgui/ui_style.h', 'flashgui/vec2.h', 'flashgui/win32_input.h', 'flashgui/window.h'}
 private = {'ansi_input.h', 'backend.h', 'dx11_backend.h', 'dx11_hosted_backend.h', 'dx11_pipeline.h', 'dx12_backend.h', 'dx12_custody.h', 'dx12_frame_resource.h',
 	'dx12_hosted_backend.h', 'dx12_hosted_inventory.h', 'dx12_pipeline.h', 'dx12_pso_builder.h', 'dx12_root_sig_builder.h', 'dx12_shader_loader.h', 'fonts.h', 'frame_stats.h',
-	'framework.h', 'hosted_backend.h', 'hosted_frames.h', 'hosted_uploads.h', 'image_decoder.h', 'pch.h', 'resources.h',
+	'framework.h', 'hosted_backend.h', 'hosted_frames.h', 'hosted_uploads.h', 'image_decoder.h', 'pch.h', 'resources.h', 'ui_capture_state.h', 'ui_choice.h', 'ui_edit.h', 'ui_layout_state.h', 'ui_notice_state.h', 'ui_paint.h', 'ui_popup_state.h', 'ui_state.h', 'ui_values.h',
 	'shaders/dx11_shaders.h', 'shaders/quad_ps.h', 'shaders/quad_vs.h'}
 sources = {'dx11_backend.cpp', 'dx11_hosted_backend.cpp', 'dx11_pipeline.cpp', 'dx12_backend.cpp', 'dx12_custody.cpp', 'dx12_hosted_backend.cpp', 'dx12_pipeline.cpp', 'flashgui.cpp', 'fonts.cpp',
-	'hosted.cpp', 'image_decoder.cpp', 'input.cpp', 'pch.cpp', 'renderer.cpp', 'win32_input.cpp', 'window.cpp', 'shaders/quad_ps.c', 'shaders/quad_vs.c'}
+	'hosted.cpp', 'image_decoder.cpp', 'input.cpp', 'pch.cpp', 'renderer.cpp', 'ui.cpp', 'ui_basic.cpp', 'ui_edit.cpp', 'ui_choice.cpp', 'ui_nav.cpp', 'ui_popup.cpp', 'ui_color.cpp', 'ui_keybind.cpp', 'ui_layout.cpp', 'ui_notice.cpp', 'ui_paint.cpp', 'ui_route.cpp', 'ui_slider.cpp', 'ui_style.cpp', 'ui_text.cpp', 'ui_text_field.cpp', 'ui_values.cpp', 'ui_window.cpp',
+	'win32_input.cpp', 'window.cpp', 'shaders/quad_ps.c', 'shaders/quad_vs.c'}
 headers = private | {'include/' + name for name in public}
 platform = 'user32 advapi32 d3d11 d3d12 dxgi dxguid dcomp d3dcompiler dwrite'.split()
 
@@ -130,6 +132,30 @@ def check_public(work, tools):
 	print(f'PASS {len(files)} standalone public headers x 2 C++17 modes')
 
 
+def guide_blocks(guide, code):
+	parts = {name: textwrap.dedent(body) for name, body in re.findall(r'^[ \t]*//@(\w+)\n(.*?)^[ \t]*//@end\n', code, re.M | re.S)}
+	blocks = re.findall(r'<!--code:(\w+)-->\n```cpp\n(.*?)```\n<!--/code-->', guide, re.S)
+	if guide.count('```cpp') != len(blocks) or sorted(name for name, _ in blocks) != sorted(parts):
+		raise ValueError('ui guide: its code blocks are not the marked parts of docs/guide_examples.cpp')
+	for name, body in blocks:
+		if body != parts[name]:
+			raise ValueError(f'ui guide: block {name} differs from docs/guide_examples.cpp')
+	return len(blocks)
+
+
+# docs/ui.md shows nothing that is not compiled here
+def check_guide(work, tools):
+	guide = (root / 'docs/ui.md').read_text(encoding='utf-8')
+	source = root / 'docs/guide_examples.cpp'
+	code = source.read_text(encoding='utf-8')
+	count = guide_blocks(guide, code)
+	expect_rejection('differs from', guide_blocks, guide.replace('```cpp\n', '```cpp\n\n', 1), code)
+	env, flags, _ = tools
+	subprocess.run(['cl', *(flag for flag in flags if flag != '/W3'), '/W4', '/std:c++17', '/c', '/DUNICODE', '/D_UNICODE',
+		'/I', core / 'include', source, f'/Fo{work / "guide.obj"}'], cwd=work, env=env, check=True, timeout=180)
+	print(f'PASS {count} code blocks of docs/ui.md match docs/guide_examples.cpp and compile')
+
+
 def check_core(work, tools, debug):
 	if json.loads((root / 'vcpkg.json').read_text(encoding='utf-8'))['dependencies'] != ['directx-headers']:
 		raise ValueError('unexpected package dependencies')
@@ -156,10 +182,35 @@ int main() {
 }
 ''', encoding='utf-8')
 	subprocess.run(['cl', *flags, '/std:c++17', '/Iinclude', 'consumer.cpp', library,
-		*(name + '.lib' for name in platform), '/link', '/WX', '/DEBUG' if '/MTd' in flags else '/LTCG'],
+		*(name + '.lib' for name in platform), '/link', '/WX', '/MAP:consumer.map', '/DEBUG' if '/MTd' in flags else '/LTCG'],
 		cwd=work, env=env, check=True, timeout=120)
 	subprocess.run([work / 'consumer.exe'], cwd=work, env=env, check=True, timeout=10)
 	print('PASS standalone core-only consumer (input and pre-init status)')
+	check_map(work / 'consumer.map')
+
+	# the same with the ui, or a map without its names would prove nothing
+	(work / 'ui_consumer.cpp').write_text('''#include <flashgui/ui.h>
+
+int main() {
+	fgui::c_ui_context ui;
+	return ui.output().m_wants_mouse;
+}
+''', encoding='utf-8')
+	subprocess.run(['cl', *flags, '/std:c++17', '/Iinclude', 'ui_consumer.cpp', library,
+		*(name + '.lib' for name in platform), '/link', '/WX', '/MAP:ui_consumer.map', '/DEBUG' if '/MTd' in flags else '/LTCG'],
+		cwd=work, env=env, check=True, timeout=120)
+	subprocess.run([work / 'ui_consumer.exe'], cwd=work, env=env, check=True, timeout=10)
+	expect_rejection('the ui is linked', check_map, work / 'ui_consumer.map')
+
+
+def check_map(path):
+	text = path.read_text(encoding='utf-8', errors='replace')
+	if 'c_input@fgui' not in text:
+		raise ValueError(f'{path.name}: no names of the library')
+	found = sorted(set(re.findall(r'\S*(?:c_ui_|s_ui_|\bui_\w+\.obj)\S*', text)))
+	if found:
+		raise ValueError(f'the ui is linked, {len(found)} names in {path.name}, first {found[0][:80]}')
+	print(f'PASS no ui in {path.name}')
 
 
 def expect_rejection(reason, check, *args):
@@ -223,6 +274,7 @@ def main():
 		work = Path(temp)
 		tools = toolchain(work, args.debug)
 		check_public(work, tools)
+		check_guide(work, tools)
 		check_core(work, tools, args.debug)
 		consumer(work, tools, args.library.resolve())
 		negative_controls(work, tools)

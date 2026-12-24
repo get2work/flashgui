@@ -1,0 +1,803 @@
+# The UI guide
+
+`flashgui/ui.h` is an immediate-mode UI above the renderer: you call your controls every frame, your values stay in your
+variables, and a program that does not include it links none of it.
+
+**Status: in development.** Tested mainly with a recording backend, on a graphics device only in part
+([what has run](testing.md#ui-cases)). Every name and signature is in the
+[public API](public_api.md#ui) and in [ui.h](../flashgui/include/flashgui/ui.h);
+[ui_demo](../ui_demo/gallery.h) shows all controls. The examples assume C++17, a Unicode build and static linking as in
+[build](build.md). Functions such as `save` are yours.
+
+- [A settings window](#a-settings-window) · [Inside your own renderer](#inside-your-own-renderer) · [Frame rules](#frame-rules)
+- [Keys and ids](#keys-and-ids) · [Results and saving](#results-and-saving) · [Controls](#controls) · [Layout](#layout)
+- [Popups, menus and dialogs](#popups-menus-and-dialogs) · [Notices and tooltips](#notices-and-tooltips) · [Keyboard](#keyboard)
+- [Themes and scale](#themes-scale-and-density) · [Your own controls](#your-own-controls) · [Performance](#performance)
+- [Known limits](#known-limits) · [Coming from ImGui](#coming-from-imgui) · [Common mistakes](#common-mistakes)
+
+## A settings window
+
+A complete program: one window of the library, one UI window in it. First the UI. `settings` is all the state there is.
+
+<!--code:settings-->
+```cpp
+struct s_settings {
+	bool m_animate = true;
+	bool m_window_open = true;
+	float m_volume = 75.f;
+	int m_quality = 1;
+	std::string m_name = "Ada";
+	fgui::s_rectf m_window = fgui::s_rectf::from_extent({ 40.f, 40.f }, { 420.f, 300.f });
+};
+
+void save(const s_settings& settings); // yours
+
+static void draw_settings(fgui::c_ui_context& ui, s_settings& settings) {
+	fgui::s_ui_window_desc desc;
+	desc.m_placement = &settings.m_window;
+	desc.m_open = &settings.m_window_open;
+	if (auto window = ui.window("settings", "Settings", desc)) {
+		if (auto group = ui.group("general", "General")) {
+			bool edited = false;
+			edited |= ui.text_field("name", "Name", settings.m_name).m_committed;
+			edited |= ui.checkbox("animate", "Animate", settings.m_animate).m_committed;
+			edited |= ui.slider("volume", "Volume", settings.m_volume, { 0.f, 100.f, 1.f, " %" }).m_committed;
+			edited |= ui.combo("quality", "Quality", settings.m_quality, { "Draft", "Normal", "Best" }).m_committed;
+			if (edited)
+				save(settings);
+		}
+	}
+}
+```
+<!--/code-->
+
+Then the frame loop. The order is `render->begin_frame`, `ui.begin_frame`, your windows, `ui.end_frame`,
+`render->end_frame`.
+
+<!--code:standalone-->
+```cpp
+static LPCWSTR cursor_id(fgui::ui_cursor cursor) {
+	switch (cursor) {
+	case fgui::ui_cursor::hand: return IDC_HAND;
+	case fgui::ui_cursor::text: return IDC_IBEAM;
+	case fgui::ui_cursor::resize: return IDC_SIZENWSE;
+	default: return IDC_ARROW;
+	}
+}
+
+static void run(s_settings& settings) {
+	fgui::c_ui_context ui; // one per window, kept across frames
+	auto last = std::chrono::steady_clock::now();
+	int frames_left = 3; // drawn after input before the loop may sleep
+
+	for (;;) {
+		MSG msg{};
+		while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+			if (msg.message == WM_QUIT)
+				return;
+			TranslateMessage(&msg);
+			DispatchMessageW(&msg); // the library's window feeds fgui::input itself
+			frames_left = 3;
+		}
+		if (!fgui::is_window_alive() || fgui::is_device_lost())
+			return;
+		if (fgui::window->needs_resize())
+			frames_left = 3;
+
+		const auto now = std::chrono::steady_clock::now();
+		fgui::render->begin_frame();
+		ui.begin_frame(*fgui::render, std::chrono::duration<float>(now - last).count());
+		last = now;
+		draw_settings(ui, settings);
+		ui.end_frame();
+		fgui::render->end_frame();
+
+		const auto& output = ui.output(); // valid until the next ui.begin_frame
+		if (output.m_lost_id)
+			save(settings); // an edit ended without m_committed
+		fgui::window->set_cursor(cursor_id(output.m_cursor));
+
+		// after a long wait for the gpu, standalone dx12 draws again only through this call
+		if (!fgui::try_recover()) {
+			if (fgui::get_context_status().m_state == fgui::context_state::terminal)
+				return;
+			Sleep(10);
+			continue;
+		}
+
+		if (frames_left > 0)
+			--frames_left;
+		const float after = fgui::window->minimized() ? -1.f : output.m_redraw_after;
+		if (!frames_left && after != 0.f) {
+			const DWORD timeout = after < 0.f ? INFINITE : static_cast<DWORD>(std::ceil(after * 1000.f));
+			if (MsgWaitForMultipleObjectsEx(0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_TIMEOUT)
+				frames_left = 3;
+		}
+	}
+}
+
+int main() {
+	// before the first window, or windows stretches the picture on a scaled monitor
+	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	if (!fgui::initialize())
+		return 1;
+	fgui::render->use_window_dpi();
+
+	int result = 0;
+	try {
+		s_settings settings;
+		run(settings);
+	} catch (...) {
+		fgui::render->abandon_frame();
+		result = 1;
+	}
+
+	if (fgui::is_device_lost())
+		Sleep(1000); // software adapter: queued work may still run
+	fgui::render->wait_for_gpu();
+	fgui::render.reset();
+	fgui::window.reset();
+	return result;
+}
+```
+<!--/code-->
+
+- **Input** needs nothing from you here: the library's window pushes its messages into `fgui::input`.
+- **Elapsed time** is the real time since the last `ui.begin_frame`, also after a long sleep. It drives fades, tooltips,
+  notices and the caret.
+- **`m_redraw_after`** says how long the picture stays as it is without input: `0` draw again, positive wait for a message
+  but at most that long, negative wait for a message. After input draw at least two more frames, whatever it says.
+  [pace.h](../ui_demo/pace.h) also limits the frame rate and handles a covered window.
+- **Draw every frame instead** if you prefer: leave out the last block of the loop.
+- What you draw before `ui.begin_frame` lies below the UI, what you draw after `ui.end_frame` above it.
+
+## Inside your own renderer
+
+In [hosted mode](../README.md#hosted-rendering) you own the device, the window and `Present`. This is D3D11; include
+`<flashgui_dx11.h>`. You pump your own messages, and `c_win32_input` copies them into the context's input.
+
+<!--code:hosted-->
+```cpp
+struct s_overlay {
+	fgui::c_context m_context;
+	fgui::c_ui_context m_ui;
+	std::unique_ptr<fgui::c_win32_input> m_input;
+	std::chrono::steady_clock::time_point m_last = std::chrono::steady_clock::now();
+	s_settings m_settings;
+};
+
+bool start_overlay(s_overlay& overlay, ID3D11Device* device, ID3D11DeviceContext* immediate, HWND window) {
+	fgui::s_hosted_dx11_config config;
+	config.m_device = device;
+	config.m_context = immediate;
+	if (!fgui::initialize_hosted(overlay.m_context, config))
+		return false;
+
+	// no window is bound in hosted mode, so the scale is yours to set
+	overlay.m_context.get_renderer()->set_dpi_scale(static_cast<float>(GetDpiForWindow(window)) / 96.f);
+	overlay.m_input = std::make_unique<fgui::c_win32_input>(window, overlay.m_context.get_input());
+	return overlay.m_input->capture_input(true);
+}
+
+// after your scene, before your Present. false: no ui in this frame
+bool draw_overlay(s_overlay& overlay, ID3D11RenderTargetView* target, UINT width, UINT height) {
+	fgui::s_hosted_dx11_frame frame;
+	frame.m_target = target;
+	frame.m_width = width;
+	frame.m_height = height;
+	if (!fgui::begin_frame_hosted(overlay.m_context, frame))
+		return false; // skipped or failed: no frame is open, so do not run the ui
+
+	fgui::c_renderer& renderer = *overlay.m_context.get_renderer();
+	try {
+		const auto now = std::chrono::steady_clock::now();
+		overlay.m_ui.begin_frame(renderer, std::chrono::duration<float>(now - overlay.m_last).count());
+		overlay.m_last = now;
+		draw_settings(overlay.m_ui, overlay.m_settings);
+		overlay.m_ui.end_frame();
+	} catch (...) {
+		renderer.abandon_frame();
+		return false;
+	}
+
+	const auto& output = overlay.m_ui.output();
+	if (output.m_lost_id)
+		save(overlay.m_settings);
+	// keeps the ui's input away from the host's window procedure
+	overlay.m_input->block_input(output.m_wants_mouse, output.m_wants_keyboard);
+	return static_cast<bool>(fgui::end_frame_hosted(overlay.m_context));
+}
+
+bool stop_overlay(s_overlay& overlay) {
+	if (overlay.m_input && !overlay.m_input->capture_input(false))
+		return false; // the window can still call into this code: keep it loaded
+	overlay.m_input.reset();
+	return static_cast<bool>(fgui::shutdown_hosted(overlay.m_context));
+}
+```
+<!--/code-->
+
+- **Skipped frames.** If `begin_frame_hosted` does not return `ok`, no frame is open: do not run the UI. The input waits for
+  the next frame.
+- **Input.** `output().m_wants_mouse` and `m_wants_keyboard` say what the UI takes. Pass them to `block_input` as above, or,
+  if you read `c_input::events()` yourself, ask `ui.event_used(index)` for each event.
+- **Mouse capture and cursor** are yours: `c_win32_input` does not call `SetCapture`, so without it a drag ends when the
+  mouse comes back without the button. Answer `WM_SETCURSOR` from `output().m_cursor`.
+- **D3D12** uses the same UI calls; the frame has a ticket that you report, see the
+  [hosted example](../README.md#hosted-rendering).
+
+## Frame rules
+
+- Run the UI in **every open renderer frame, also in one that draws nothing** (a minimized window), or it misses a release.
+- `ui.begin_frame` hands this frame's events to the controls of the **last** frame: a click lands on what the user saw, and a
+  new control takes its first press one frame after it appeared.
+- `output()` is valid from `ui.end_frame` to the next `ui.begin_frame`.
+
+| `s_ui_output` | Meaning |
+| --- | --- |
+| `m_wants_mouse` | the pointer is over the UI or held by it, or a popup is open |
+| `m_wants_keyboard` | a control has the focus, or a popup is open |
+| `m_wants_text` | a text field is being edited |
+| `m_cursor` | the cursor to show |
+| `m_redraw_after` | seconds until the UI looks different without input |
+| `m_lost_id` | not 0: a drag or edit ended because its control was not called |
+
+- Keep one `c_ui_context` per window, for as long as the window. It owns no GPU object and none of your values, and keeps
+  neither the renderer nor the input between frames.
+- Serialize all calls with the renderer.
+- Texts and lists are read during the call only, so temporaries are fine. A painter, its user pointer and the clipboard's
+  user pointer must stay valid as long as they are set.
+- `ui.end_frame` can throw `std::bad_alloc`. After any exception inside the frame call `renderer.abandon_frame()`; the next
+  `ui.begin_frame` cancels what was going on.
+- Controls belong inside a window or a popup. Outside they are not drawn and count as a problem.
+
+## Keys and ids
+
+The first argument of a control is its **key**, a text or a number. It names the control inside its scope and is never the
+visible text, so the text can change freely. Two controls with one key in one scope: the second is drawn but does not react.
+
+`window`, `group`, `row`, `check_row`, `scroll_area`, `popup` and `push_id` make a new scope. `columns`, `disabled` and the
+style overrides do not. Give repeated, sorted or filtered items a key that belongs to the **item**, not to its place.
+
+<!--code:keys-->
+```cpp
+for (auto& layer : layers) {
+	auto id = ui.push_id(layer.m_id); // until the end of this turn
+	ui.checkbox("visible", layer.m_name, layer.m_visible);
+	if (ui.button("solo", "Show only this one").m_activated)
+		for (auto& other : layers)
+			other.m_visible = &other == &layer;
+}
+
+char text[32];
+std::snprintf(text, sizeof(text), "Clicked %d times", clicks);
+clicks += ui.button("count", text).m_activated; // the text changes, the key does not
+```
+<!--/code-->
+
+**Scopes** end with their C++ block, there is no `End` call. Give each a name, as in `if (auto window = ui.window(..))`: a
+false scope means skip the content, and a scope that is not kept in a variable closes at once.
+
+Mistakes are counted per frame; debug builds also write them to the debugger output.
+
+<!--code:problems-->
+```cpp
+// after ui.end_frame
+for (size_t i = 0; i < ui.stats().m_problem_count && i < 8; ++i) {
+	const fgui::s_ui_problem problem = ui.problem(i);
+	std::printf("ui problem %d at '%s'\n", static_cast<int>(problem.m_problem), problem.m_key);
+}
+```
+<!--/code-->
+
+## Results and saving
+
+Controls that do something return an `s_ui_result`. It does not convert to `bool`.
+
+| Field | True when | Use it for |
+| --- | --- | --- |
+| `m_changed` | the value differs from before this call, also during a drag | live preview |
+| `m_committed` | the edit ended and the value stands, once per edit | **saving** |
+| `m_cancelled` | the edit ended with the value from before it: Escape, or focus lost or control disabled during a drag | undoing a preview (`m_changed` says whether this call moved the value) |
+| `m_activated` | click, Space or Enter; of a text field: Enter | buttons, confirming |
+| `m_context` | right click or the menu key on it | [context menus](#popups-menus-and-dialogs) |
+| `m_hovered`, `m_focused` | the pointer is on it, it has the focus | your own drawing |
+
+<!--code:results-->
+```cpp
+const auto volume = ui.slider("volume", "Volume", settings.m_volume, { 0.f, 100.f, 1.f, " %" });
+if (volume.m_changed)
+	apply_volume(settings.m_volume); // every step of a drag, and when Escape puts it back
+if (volume.m_committed)
+	save(settings); // once per edit
+
+if (ui.list_box("files", chosen, files).m_context)
+	ui.open_popup("file menu");
+if (auto menu = ui.popup("file menu"))
+	ui.menu_item("open", "Open");
+```
+<!--/code-->
+
+- A check box, toggle or choice commits in the call that changes it.
+- **One call reports one edit.** If a control gets more in one frame, the next edit follows in the next frame.
+- **Lost id.** If a control stops being called during a drag or edit (its window or group closed, the list changed),
+  there is no `m_committed`. `output().m_lost_id` is then not 0: save after `ui.end_frame`, as the programs above do. A
+  slider keeps the last value it wrote. A text field without `m_live` has not written yet, so the typed text is gone. The
+  number is internal, only compare it with 0.
+
+## Controls
+
+A labelled control puts its label at the left, or above if there is too little room. An empty label (`{}`) gives the control
+the whole width. Check boxes and toggles have their mark at the right end.
+
+### Text, progress, space
+
+<!--code:display-->
+```cpp
+fgui::s_ui_label_desc note;
+note.m_color = fgui::ui_color::text_muted;
+note.m_wrap = true;
+
+ui.section("Export");
+ui.label("Files are written next to the project.", note);
+ui.progress(fraction, "Copying");
+ui.badge("Ready", fgui::ui_color::status_success);
+ui.space(8.f);
+```
+<!--/code-->
+
+A label is one line, cut with `..` with the whole text as tooltip, unless `m_wrap` is set.
+
+### Buttons and on or off
+
+<!--code:buttons-->
+```cpp
+fgui::s_ui_button_desc primary;
+primary.m_primary = true;
+if (ui.button("apply", "Apply", primary).m_activated)
+	options.m_live = false;
+
+ui.checkbox("grid", "Show the grid", options.m_grid);
+ui.checkbox("all", "All channels", options.m_all); // off, on or mixed
+ui.toggle("live", "Live preview", options.m_live);
+ui.radio("quality", options.m_quality, { "Draft", "Normal", "Best" });
+```
+<!--/code-->
+
+### Choosing from a list
+
+`index` is yours. An index outside the items shows no selection. Items can be a braced list, an array or a
+`std::vector` of anything that converts to `std::string_view`.
+
+<!--code:choices-->
+```cpp
+ui.tabs("tabs", choices.m_tab, { "General", "Display" });
+
+fgui::s_ui_nav_item pages[2];
+pages[0].m_label = "Profiles";
+pages[0].m_icon = gear; // a white image, the ui tints it
+pages[1].m_label = "About";
+ui.nav_list("pages", choices.m_page, pages, 2);
+
+ui.combo("unit", "Unit", choices.m_unit, { "Millimeters", "Inches", "Points" });
+ui.list_box("font", choices.m_font, choices.m_fonts, 5); // -1: nothing chosen
+
+fgui::s_ui_tree_desc folder;
+folder.m_open = &choices.m_open;
+ui.tree_row("shapes", "Shapes", folder);
+if (choices.m_open) {
+	fgui::s_ui_tree_desc file;
+	file.m_depth = 1;
+	file.m_check = &choices.m_check;
+	ui.tree_row("paths", "Paths", file);
+}
+```
+<!--/code-->
+
+`tree_row` opens and closes `*m_open` itself; you decide what to call below it, and `m_depth` indents. `nav_list` icons are
+images from `renderer.load_image`, drawn in the theme's color.
+
+### Numbers
+
+<!--code:sliders-->
+```cpp
+// range: minimum, maximum, step, unit, decimals
+ui.slider("gain", "Gain", values.m_gain, { -12.f, 12.f, 0.5f, " dB" });
+ui.slider("columns", "Columns", values.m_columns, { 1, 24 });
+ui.range_slider("depth", "Depth", values.m_near, values.m_far, { 0.f, 100.f, 1.f, " m" });
+ui.stepper("copies", "Copies", values.m_copies, { 1, 99 }); // minus, value, plus
+```
+<!--/code-->
+
+To type a number, press Enter or a digit on a focused slider or stepper; Enter takes it, Escape drops it. It goes to the
+nearest step inside the range. A comma is a decimal point, so `1,000` is 1. A value outside the grid is shown on it but only
+written when the user moves it.
+
+### Text
+
+<!--code:fields-->
+```cpp
+ui.text_field("name", "Name", fields.m_name);
+
+fgui::s_ui_text_field_desc mail;
+mail.m_hint = "name@example.org";
+if (!fields.m_mail.empty() && fields.m_mail.find('@') == std::string::npos)
+	mail.m_error = "An address has an @.";
+ui.text_field("mail", "Mail", fields.m_mail, mail);
+
+fgui::s_ui_text_field_desc search;
+search.m_hint = "Search";
+search.m_live = true; // writes with every key
+ui.text_field("search", {}, fields.m_search, search); // no label: the whole width
+
+fgui::s_ui_text_field_desc short_name;
+short_name.m_max_bytes = 24;
+if (ui.text_field("new", "New profile", fields.m_new, short_name).m_activated) // Enter
+	create(fields.m_new);
+```
+<!--/code-->
+
+- The field edits a **copy**. Enter, Tab or a press elsewhere commits it, Escape drops it. `m_live` writes at every key, and
+  Escape still restores.
+- One line. Double click selects a word, Ctrl + arrows move by words, Ctrl + A, C, X, V work. The clipboard is Windows' own,
+  or your two functions in `s_ui_config`.
+- `m_max_bytes` counts UTF-8 bytes, at most 4096. A longer value is shown but cannot be edited.
+
+### Colors and shortcuts
+
+<!--code:colors-->
+```cpp
+ui.color_field("tint", "Tint", colors.m_tint);           // with alpha
+ui.color_field("plain", "No alpha", colors.m_tint, false);
+ui.keybind("save", "Save with", colors.m_save);
+ui.label(fgui::shortcut_text(colors.m_save)); // "Ctrl + S"
+```
+<!--/code-->
+
+The color field opens a picker with channels from 0 to 255 and a hex box. One drag or one typed number is one commit,
+Escape gives the old color back. While the user drags, the picker overwrites what you write into the value.
+
+`keybind` records the next key or mouse button after a click or Enter, with Ctrl, Shift and Alt. Escape or a second click
+cancels, Backspace or Delete alone clears. `s_ui_keybind_desc` can refuse shortcuts. FlashGUI **only stores** them: ask
+yourself whether one was pressed, after your `keybind` calls.
+
+<!--code:pressed-->
+```cpp
+// inside the frame. leaves out what the ui took for itself, as while something is typed or behind a dialog
+static bool pressed(fgui::c_ui_context& ui, fgui::s_ui_shortcut shortcut) {
+	const auto& events = ui.renderer().input().events();
+	for (size_t i = 0; i < events.m_count; ++i) {
+		const auto& event = events.m_data[i];
+		if (event.m_type == fgui::input_event_type::key_down && !event.m_repeat && event.m_key && event.m_key == shortcut.m_key &&
+			event.m_modifiers == shortcut.m_modifiers && !ui.event_used(i))
+			return true;
+	}
+	return false;
+}
+```
+<!--/code-->
+
+## Layout
+
+Controls go below each other, each on its own line. A window scrolls when its content is higher than itself.
+
+<!--code:layout-->
+```cpp
+auto columns = ui.columns(2); // one, if the window is too narrow for two
+
+if (auto group = ui.group("document", "Document")) {
+	// three cells: fixed, the rest, as wide as its content. further controls start the next line
+	if (auto row = ui.row("tools", { fgui::s_ui_track::fixed(72.f), fgui::s_ui_track::flex(), fgui::s_ui_track::content() })) {
+		ui.button("new", "New");
+		ui.button("open", "Open an existing one");
+		ui.button("help", "?");
+	}
+
+	// label at the left, check box at the right, your cells in between
+	if (auto row = ui.check_row("guides", "Guides every", page.m_guides, { fgui::s_ui_track::fixed(120.f) })) {
+		auto off = ui.disabled(!page.m_guides, "Turn on the guides first");
+		ui.stepper("distance", {}, page.m_distance, { 4, 64, 4, " px" });
+	}
+}
+
+fgui::s_ui_group_desc second;
+second.m_column = 1;
+if (auto group = ui.group("layers", "Layers", second)) {
+	if (auto area = ui.scroll_area("list", 188.f))
+		for (auto& layer : page.m_layers)
+			ui.checkbox(layer.m_id, layer.m_name, layer.m_visible);
+}
+```
+<!--/code-->
+
+- **`row`**: up to 8 tracks, one control per cell. `fixed(units)`, `content(min)` (at most four, sized from what the control
+  asked for in the last frame) and `flex(weight, min)`. A row that is too wide is cut and reported.
+- **`columns(n)`**: up to 4, fewer in a narrow window. `group`s choose theirs with `m_column`.
+- **`group`**: a titled box that the user can close. A closed one is false; `m_collapsible = false` keeps it open.
+- **`scroll_area(key, height)`**: height 0 takes the rest of the window. Its right edge does not line up with what is beside
+  it, because room for the scroll bar is always kept.
+- **`space(height)`**: added to the normal gap. In a row it takes one cell.
+- **Windows**: `m_placement` is your variable for position and size; store it to restore the layout. Without it the context
+  keeps the place. `m_open` adds a close button. `m_fill_target` makes one window the size of the render target.
+- Sizes and positions are logical units, scaled with the renderer's DPI scale.
+
+## Popups, menus and dialogs
+
+`open_popup(key)` once, `popup(key)` **every frame**, both in the **same scope** (see [keys](#keys-and-ids)). A popup that is
+not called closes, also when the group around it is closed. It takes no cell, so it can stand right after its button, and it
+is drawn over all windows wherever you call it.
+
+<!--code:popups-->
+```cpp
+void draw_files(fgui::c_ui_context& ui, std::vector<std::string>& files, int& chosen) {
+	auto group = ui.group("files", "Files");
+	if (!group)
+		return;
+
+	// the right button has chosen the row already
+	if (ui.list_box("list", chosen, files).m_context)
+		ui.open_popup("menu");
+
+	bool ask = false;
+	fgui::s_ui_popup_desc at_pointer;
+	at_pointer.m_at_pointer = true;
+	if (auto menu = ui.popup("menu", at_pointer))
+		ask = ui.menu_item("delete", "Delete..").m_activated;
+	if (ask) // outside of the menu, which is about to close
+		ui.open_popup("confirm");
+
+	fgui::s_ui_popup_desc modal;
+	modal.m_modal = true;
+	modal.m_width = 340.f;
+	if (auto dialog = ui.popup("confirm", modal)) {
+		ui.label("Delete the file?");
+		if (auto row = ui.row("answers", { fgui::s_ui_track::flex(), fgui::s_ui_track::content(80.f), fgui::s_ui_track::content(80.f) })) {
+			ui.space(0.f); // an empty cell
+			if (ui.button("cancel", "Cancel").m_activated)
+				ui.close_popup();
+			fgui::s_ui_button_desc primary;
+			primary.m_primary = true;
+			if (ui.button("delete", "Delete", primary).m_activated) {
+				if (chosen >= 0 && chosen < static_cast<int>(files.size()))
+					files.erase(files.begin() + chosen);
+				ui.close_popup();
+			}
+		}
+	}
+}
+```
+<!--/code-->
+
+- A press outside closes a popup and does nothing else. Escape closes the innermost one.
+- A plain popup opens below the control called before `open_popup`, above it if there is no room. `m_at_pointer` opens a
+  context menu at the click.
+- `menu_item` closes its popup. `m_checked` and `m_shortcut` are only drawn: toggle the value yourself, and the shortcut is
+  yours to handle.
+- `m_modal` is a centered dialog that dims the rest, stays when pressed outside, and takes every key press.
+- A popup can hold any control, also another popup, up to 8. `close_popup` closes the one being drawn and commits what is
+  typed in it.
+
+## Notices and tooltips
+
+<!--code:notices-->
+```cpp
+if (ui.button("save", "Save").m_activated) {
+	save(settings);
+	ui.notify(fgui::ui_level::success, "The settings are saved.");
+}
+ui.tooltip("Writes the file"); // belongs to the control before it
+
+auto off = ui.disabled(!online, "You are not online"); // the reason is the tooltip
+ui.button("upload", "Upload");
+```
+<!--/code-->
+
+- `tooltip` appears after 350 ms, also for the keyboard focus. Cut texts and `disabled` reasons show by themselves.
+- `notify(level, text, seconds, heading)` works at any time, also outside a frame: 1 to 10 seconds (3.5 by default), at most
+  four at once. Without a heading it is the level **in English**.
+- `disabled` takes a condition first: `ui.disabled(!online, "reason")`.
+
+## Keyboard
+
+| Key | Does |
+| --- | --- |
+| Tab, Shift + Tab | next, previous control; a text field opens with its text selected |
+| Ctrl + Tab | next window |
+| Space, Enter | use the control |
+| Arrows | one step of a slider; move inside a list, tabs, menu or radio group, which are one Tab stop |
+| Page Up, Page Down | ten slider steps; otherwise scroll |
+| Home, End | the limits of a slider, the ends of a list; otherwise scroll |
+| a letter | in a list box: the next entry that starts with it |
+| Menu key | `m_context` |
+| Escape | drop the edit, else end the drag or press, else close a popup |
+
+A left click outside of the UI takes the focus away, and Tab is the host's until the next press on the UI. Without a focus, Page Up, Page Down, Home and End stay the
+host's until the last mouse press was on the UI.
+
+## Themes, scale and density
+
+A style is a theme (color roles), metrics (sizes), motion and an optional painter. There are seven presets (`slate`,
+`vermilion`, `basalt`, `cinder`, `tundra`, `nebula`, `mint`) and two densities. A new style changes neither focus nor values.
+
+The **painter** draws the parts of controls; text is always drawn by the control. Handle the parts you want and pass the rest
+to `paint_default`. It must not change values, focus or input. [ui_style.h](../flashgui/include/flashgui/ui_style.h)
+describes each part, [design system](design_system.md) the default look.
+
+<!--code:painter-->
+```cpp
+static void paint_round_buttons(fgui::c_ui_context& ui, const fgui::s_ui_paint& paint, void*) {
+	if (paint.m_part != fgui::ui_part::button) {
+		ui.paint_default(paint);
+		return;
+	}
+
+	fgui::s_rounded_quad_desc face;
+	face.m_bounds = paint.m_bounds;
+	face.m_radii = static_cast<float>(paint.m_bounds.height()) * 0.5f;
+	face.m_color = ui.color(paint.m_press > 0.f ? fgui::ui_color::surface_control_down :
+		paint.m_selected ? fgui::ui_color::accent :
+		paint.m_hover > 0.f ? fgui::ui_color::surface_control_hot_top : fgui::ui_color::surface_control_top);
+	ui.renderer().draw_rounded_quad_desc(face);
+}
+
+void apply_theme(fgui::c_ui_context& ui) {
+	auto palette = fgui::make_palette(fgui::ui_preset::mint);
+	palette.m_accent = fgui::s_color::from_rgba8(200, 90, 60);
+
+	fgui::s_ui_style style;
+	style.m_theme = fgui::make_theme(palette);
+	style.m_metrics = fgui::make_metrics(fgui::ui_density::compact);
+	style.m_motion.m_enabled = false;
+	style.m_family = L"Verdana";
+	style.m_painter = paint_round_buttons;
+	ui.set_style(style); // applies at the next ui.begin_frame
+}
+```
+<!--/code-->
+
+For a few controls only, override inside the frame:
+
+<!--code:overrides-->
+```cpp
+auto color = ui.override_color(fgui::ui_color::accent, fgui::s_color::from_rgba8(200, 60, 60));
+auto height = ui.override_metric(&fgui::s_ui_metrics::m_control, 32.f);
+ui.button("danger", "Reset everything"); // both end with this block
+```
+<!--/code-->
+
+The UI has no scale of its own, it follows the renderer:
+
+<!--code:scale-->
+```cpp
+if (follow_monitor)
+	fgui::render->use_window_dpi();
+else
+	fgui::render->set_dpi_scale(1.25f); // 0.25 to 8, from the next frame
+```
+<!--/code-->
+
+Call `SetProcessDpiAwarenessContext` before the first window, as in the first program. Each new scale needs up to four font
+atlases, which stay until the renderer dies.
+
+## Your own controls
+
+`item` takes the next cell and handles focus, pointer and keys for a role. `button_behavior` or `slider_behavior` gives the
+result, you draw. Compute everything that decides about sizes also when `m_visible` is false.
+
+<!--code:own-->
+```cpp
+const fgui::s_ui_item item = ui.item("record", fgui::ui_role::button, { 120.f, 32.f });
+if (ui.button_behavior(item).m_activated) // click, Space or Enter
+	record = !record;
+if (!item.m_visible)
+	return;
+
+fgui::s_rounded_quad_desc face;
+face.m_bounds = item.m_bounds;
+face.m_radii = 16.f;
+face.m_color = ui.color(record ? fgui::ui_color::status_error : fgui::ui_color::surface_inset);
+ui.renderer().draw_rounded_quad_desc(face);
+
+fgui::s_ui_label_desc text;
+text.m_align = fgui::ui_align::center;
+ui.draw_text(item.m_bounds, record ? "Recording" : "Record", text);
+
+if (item.m_show_focus) {
+	fgui::s_ui_paint ring;
+	ring.m_part = fgui::ui_part::focus;
+	ring.m_bounds = item.m_bounds;
+	ui.paint(ring);
+}
+```
+<!--/code-->
+
+`item.m_hover` and `m_press` fade between 0 and 1; `m_hovered` and `m_active` switch at once.
+
+## Performance
+
+- A frame in which nothing changed **measures no text and allocates nothing** in the UI. `ui.stats().m_measured` shows the
+  measurements of a frame. (Checked by counting C++ allocations with a recording backend; allocations inside Direct3D or a
+  driver are not counted.)
+- The controls are still called and drawn in every frame you render. To save that, sleep on `m_redraw_after`.
+- A text that changes every frame is measured every frame. Strings you build in your own code are your allocations.
+- There are no timing figures yet.
+
+## Known limits
+
+**Text**
+
+- Only U+0020 to U+00FF is drawn, in one font family; everything else shows as `?` (the value keeps it).
+- A text field is one line, moves by code points, and has **no undo**.
+- **No IME support of its own**: no composition text in the field, and Windows is not told where to put the candidate window.
+- **No password field.**
+
+**Things that take one frame**
+
+- A new control takes its first press in the next frame; a new popup is measured unseen first.
+- `content` tracks and group backgrounds use the size of the last frame.
+- A change can show in a control further up only in the next frame.
+- A click, Space or Enter that follows the end of a text edit in the same frame counts in the next one.
+
+**Around recording a shortcut**, when several inputs arrive in one frame:
+
+- `event_used` is right only from the `keybind` call on.
+- What Tab did after the start stays done; if it opened a text field, the recording is cancelled.
+- Escape also closes the popup that the box is in.
+- After the recorded shortcut some keys in the same frame do nothing
+  ([details](public_api.md#color-and-shortcuts)).
+- If the starting click also ends a text edit, recording starts one frame later.
+- AltGr is recorded as Ctrl + Alt; Print and keys that Windows keeps (Win + L) cannot be recorded.
+
+**Capacity**: 32 windows, 8 popups in each other, 64 open scopes, 8 tracks, 4 columns, `s_ui_config::m_max_entries` (4096)
+controls. A tooltip keeps 512 bytes, a notice 512 of text and 128 of heading. An `int` slider calculates in `float`, so
+beyond 2^24 it skips numbers. Lists size themselves by their first 256 entries.
+
+**Not there**: accessibility interface, docking, tables, plots, virtualized lists.
+
+## Coming from ImGui
+
+| ImGui | FlashGUI |
+| --- | --- |
+| `NewFrame`, `Render` | `ui.begin_frame(renderer, seconds)`, `ui.end_frame()` |
+| `Begin` / `End` | `if (auto window = ui.window(key, title))`, no `End` |
+| label is the id, `##` suffix | a key, separate from the label |
+| `PushID` / `PopID` | `auto id = ui.push_id(n);` |
+| `if (Button(..))` | `ui.button(..).m_activated` |
+| `IsItemDeactivatedAfterEdit` | `m_committed` |
+| `SliderFloat("x", &v, a, b)` | `ui.slider("x", "X", v, { a, b })` |
+| `InputFloat`, `InputInt` | `stepper`, or typing into a slider |
+| `InputText` with `char[]` | `text_field` with `std::string`, writes when the edit ends |
+| `SameLine` | `row` with tracks |
+| `Columns`, `Tables` for a form | `columns` with `group`s; there is no data table |
+| `CollapsingHeader` | `group` |
+| `TreeNode` / `TreePop` | `tree_row` with `m_depth`, you keep `m_open` |
+| `BeginChild` | `scroll_area` |
+| `BeginTabBar` | `tabs` returns an index, you draw its content |
+| `OpenPopup`, `BeginPopup`, `EndPopup` | `open_popup`, `if (auto menu = ui.popup(..))` |
+| `BeginPopupModal` | `s_ui_popup_desc::m_modal` |
+| `BeginPopupContextItem` | `m_context`, then `open_popup` with `m_at_pointer` |
+| `BeginDisabled` / `EndDisabled` | `auto off = ui.disabled(when, reason);` |
+| `IsItemHovered` + `SetTooltip` | `ui.tooltip(text)` |
+| `io.WantCaptureMouse` | `ui.output().m_wants_mouse` |
+| `imgui.ini` | `m_placement`, stored by you |
+| `ImGuiStyle` | `s_ui_style` |
+| `GetWindowDrawList` | `ui.renderer()` |
+
+## Common mistakes
+
+| Symptom | Cause | Cure |
+| --- | --- | --- |
+| Nothing inside a window shows up; a scope closes at once | the scope is not kept: `ui.window(..);` or `ui.disabled(..);` | `auto name = ...`, in an `if` for containers |
+| A control shows but does not react | the same key twice in one scope | `push_id` per item, see `ui.problem` |
+| Controls missing | called outside a window or popup | move them inside |
+| Focus or a drag jumps to another row after sorting | keys made from the row index | key by the item's own id |
+| Saving many times during one drag | saving on `m_changed` | save on `m_committed` and on `m_lost_id` |
+| A popup never opens | `popup` in another scope than `open_popup`, or not called every frame | call both in the same scope |
+| Dialog from a menu vanishes | opened inside the menu, which closes | remember it, `open_popup` outside the menu |
+| Clicks get lost | UI skipped in frames that draw nothing | run it in every open frame |
+| A fade never ends, the program never sleeps | elapsed time 0 every frame | pass the real time |
+| The UI is tiny or blurry on a scaled monitor | no DPI awareness or no scale set | `SetProcessDpiAwarenessContext`, then `use_window_dpi` or `set_dpi_scale` |
+| The game reacts to typing in the UI | the output is not used | `block_input` or `event_used` |
+| A shortcut fires while typing | read from `c_input::state()` | read events and skip those with `event_used` |
+| `?` instead of letters | outside U+0020 to U+00FF | see [known limits](#known-limits) |
+| Text of `c_ui_items items{ "a", "b" };` is garbage | it only borrows a braced list | pass the list in the call, or keep an array |
