@@ -85,7 +85,13 @@ def census(name, text, known):
 	if name in ('flashgui/renderer.cpp', 'flashgui/dx12_custody.cpp'): # GetDpiForWindow, and DX12 only
 		missed.discard('GetProcAddress')
 	if name == 'flashgui/window.cpp': # answers WM_SETCURSOR of the library's own window, which a hosted context never has
-		missed.discard('SetCursor')
+		missed -= {'SetCursor'}
+	if name == 'flashgui/window_control.cpp': # setters and messages of the library's own window
+		missed -= {'GetCursorPos'}
+	if name == 'flashgui/window_frame.cpp': # asks for calls that older windows versions lack, none of them for a hosted context
+		missed -= {'GetProcAddress', 'LoadLibraryExW'}
+	if name == 'flashgui/frame_pacer.cpp': # end_frame waits only for an owned swapchain
+		missed -= {'MsgWaitForMultipleObjectsEx'}
 	if re.fullmatch(r'flashgui/(dx11_\w+|hosted\w*)\.(cpp|h)', name):
 		missed |= {method for method in re.findall(r'->\s*([A-Z]\w+)\s*\(', code) if method not in known}
 	if missed:

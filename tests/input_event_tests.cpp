@@ -4,6 +4,7 @@
 #include <flashgui.h>
 #include "../flashgui/backend.h"
 #include "../flashgui/mouse_capture.h"
+#include "unpaced.h"
 
 #include <array>
 #include <atomic>
@@ -1487,7 +1488,7 @@ FGUI_TEST(input_event_close_dx12) {
 	request_dx12_debug();
 	c_context context;
 	c_consumer consumer;
-	FGUI_CHECK(initialize(context, 2));
+	FGUI_CHECK(initialize_unpaced(context, 2));
 	auto& source = context.get_input();
 	const auto hwnd = context.get_window()->handle;
 	SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, point(3, 4));

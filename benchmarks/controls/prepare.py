@@ -77,7 +77,7 @@ def build(work, name):
 	fg = work / 'src' / 'flashgui'
 	flags = ['cl.exe', *common, '/W3', '/external:W3', '/D_LIB', f'/Fo{lib}\\', f'/Fd{lib / "flashgui.pdb"}']
 	cpp = [*flags, '/std:c++latest', '/TP', f'/Fp{lib / "flashgui.pch"}']
-	sources = 'dx11_backend.cpp dx11_hosted_backend.cpp dx11_pipeline.cpp dx12_backend.cpp dx12_custody.cpp dx12_hosted_backend.cpp dx12_pipeline.cpp flashgui.cpp fonts.cpp hosted.cpp image_decoder.cpp input.cpp renderer.cpp win32_input.cpp window.cpp'
+	sources = 'dx11_backend.cpp dx11_hosted_backend.cpp dx11_pipeline.cpp dx12_backend.cpp dx12_custody.cpp dx12_hosted_backend.cpp dx12_pipeline.cpp flashgui.cpp fonts.cpp frame_pacer.cpp hosted.cpp image_decoder.cpp input.cpp renderer.cpp win32_input.cpp window.cpp window_control.cpp window_frame.cpp'
 	subprocess.run([*cpp, '/Ycpch.h', 'pch.cpp'], cwd=fg, check=True)
 	subprocess.run([*cpp, '/Yupch.h', *sources.split()], cwd=fg, check=True)
 	subprocess.run([*flags, '/std:clatest', '/TC', 'shaders/quad_ps.c', 'shaders/quad_vs.c'], cwd=fg, check=True)

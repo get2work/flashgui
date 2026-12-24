@@ -14,6 +14,13 @@ using Microsoft::WRL::ComPtr;
 namespace fgui::tests::hosted {
 	enum class mode { standalone, window, composition, external };
 
+#if __has_include(<flashgui/frame_pacing.h>)
+	// every window on the private desktop counts as covered, and nothing here is about pacing
+	static bool unpaced(c_renderer* renderer) { return renderer && renderer->set_frame_pacing(s_frame_pacing::off()); }
+#else
+	static bool unpaced(c_renderer*) { return true; }
+#endif
+
 	static void log_result(const c_backend& backend) {
 		const auto& r = backend.frame_result();
 		const auto& f = backend.last_finish_failure();
@@ -111,7 +118,7 @@ namespace fgui::tests::hosted {
 			{
 				c_scope scope("initialize_dx11", rule);
 				switch (m_mode) {
-				case mode::standalone: ok = initialize_dx11(m_context, 3); break;
+				case mode::standalone: ok = initialize_dx11(m_context, 3) && unpaced(m_context.get_renderer()); break;
 				case mode::external: ok = initialize_dx11(m_context, 2, m_chain.Get()); break;
 				default: ok = initialize_dx11(m_context, m_hwnd, 3, m_mode == mode::composition); break;
 				}

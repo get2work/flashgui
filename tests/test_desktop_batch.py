@@ -286,6 +286,8 @@ class c_batch_tests(unittest.TestCase):
 		needs = subprocess.run([self.m_worker, '--needs'], capture_output=True, text=True).stdout.split('\n')
 		count = sum(re.match('messages|device|window', line) is not None for line in needs)
 		self.assertRegex(done.stdout, rf'Not run: {count} cases that need a window or a device')
+		shown = sum(line.startswith('shown ') for line in needs)
+		self.assertRegex(done.stdout, rf'Not run: {shown} cases for eyes')
 		self.assertNotIn('REFUSED', done.stdout)
 
 

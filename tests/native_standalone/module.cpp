@@ -12,7 +12,12 @@ static fgui::c_window* target(bool legacy) {
 }
 
 static bool open(bool legacy) {
-	return legacy ? fgui::initialize(2) : fgui::initialize(context, 2);
+	if (!(legacy ? fgui::initialize(2) : fgui::initialize(context, 2)))
+		return false;
+#if __has_include(<flashgui/frame_pacing.h>)
+	renderer(legacy)->set_frame_pacing(fgui::s_frame_pacing::off()); // on the private desktop it counts as covered
+#endif
+	return true;
 }
 
 static bool frame(bool legacy) {

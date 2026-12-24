@@ -3,6 +3,7 @@
 #include "pixel_scene.h"
 #include <flashgui_dx12.h>
 #include "../flashgui/hosted_frames.h"
+#include "unpaced.h"
 #include <crtdbg.h>
 #include <d3d10.h>
 #include <algorithm>
@@ -574,14 +575,14 @@ FGUI_HOSTED_TEST(hosted_contexts_dx11) {
 FGUI_HOSTED_TEST(hosted_standalone_dx11) {
 	c_dx11_host host;
 	const auto target = host.make_target(96, 64);
-	FGUI_CHECK(initialize_dx11(2));
+	FGUI_CHECK(initialize_unpaced_dx11(2));
 	auto* const original = render.get();
 	const std::unique_ptr<HWND__, decltype(&DestroyWindow)> hwnd(CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", nullptr, WS_POPUP, 0, 0, 80, 60,
 		nullptr, nullptr, GetModuleHandleW(nullptr), nullptr), DestroyWindow);
 	FGUI_CHECK(hwnd);
 	c_context context, standalone, caller;
 	auto& renderer = start(context, host);
-	FGUI_CHECK(initialize_dx11(standalone, 2) && initialize_dx11(caller, hwnd.get(), 2));
+	FGUI_CHECK(initialize_unpaced_dx11(standalone, 2) && initialize_dx11(caller, hwnd.get(), 2));
 	FGUI_CHECK(render.get() == original && window && context.get_window() == nullptr);
 
 	for (auto* busy : { &standalone, &caller }) {

@@ -2,6 +2,7 @@
 #include "../flashgui/dx12_backend.h"
 #include "../flashgui/dx12_hosted_backend.h"
 #include "../flashgui/resources.h"
+#include "unpaced.h"
 #include <flashgui_dx11.h>
 #include <memory>
 
@@ -511,7 +512,7 @@ FGUI_DX12_TEST(hosted_retained_window_dx12) {
 	{
 		const c_host_scope scope;
 		c_context gone;
-		FGUI_CHECK(initialize(gone, 2));
+		FGUI_CHECK(initialize_unpaced(gone, 2));
 		auto& renderer = *gone.get_renderer();
 		auto& backend = dynamic_cast<c_dx12_backend&>(*s_backend_access::get(&renderer));
 		ComPtr<ID3D12Fence> gate;
@@ -543,7 +544,7 @@ FGUI_DX12_TEST(hosted_retained_window_dx12) {
 	{
 		const c_host_scope scope;
 		c_context next;
-		FGUI_CHECK(initialize(next, 2));
+		FGUI_CHECK(initialize_unpaced(next, 2));
 		check_custody(1, 0);
 		next.shutdown();
 	}

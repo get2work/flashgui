@@ -75,6 +75,12 @@ def census(name, text):
 	missed = set(unseen.findall(code))
 	if name == 'flashgui/win32_input.cpp': # subclasses a host's window, never one of the library's own
 		missed.discard('SetWindowLongPtrA')
+	if name == 'flashgui/window_control.cpp': # setters and descriptors, the cases use the fixed window
+		missed -= {'SetWindowPos'}
+	if name == 'flashgui/window_frame.cpp': # asks for calls that older windows versions lack
+		missed -= {'LoadLibraryExW'}
+	if name == 'flashgui/frame_pacer.cpp': # the cases switch the pacing off
+		missed -= {'MsgWaitForMultipleObjectsEx', 'SetEvent'}
 	methods = set(re.findall(r'(?:->|\.)\s*((?:Create|Copy|Resolve|Present|ResizeBuffers|Execute(?:Bundle|Indirect))\w*)\s*\(', code))
 	if 'D3D12' not in code: # DirectWrite has Create methods too
 		methods = {method for method in methods if not method.startswith('Create')}

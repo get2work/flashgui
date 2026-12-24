@@ -5,6 +5,7 @@
 #include "gpu_fixture.h"
 #include "gpu_watchdog.h"
 #include "owned_process.h"
+#include "unpaced.h"
 #include <crtdbg.h>
 #include <imm.h>
 #include <cstdio>
@@ -139,7 +140,7 @@ namespace {
 	void check_refused(c_context& context, const char* reason) {
 		std::ostringstream log;
 		const auto original = std::cerr.rdbuf(log.rdbuf());
-		const bool initialized = initialize(context, 2);
+		const bool initialized = initialize_unpaced(context, 2);
 		std::cerr.rdbuf(original);
 		FGUI_CHECK(!initialized && log.str().find(reason) != std::string::npos);
 		check_idle(context);
@@ -156,7 +157,7 @@ namespace {
 		auto& messages = first.get_input();
 		auto& owned = *first.get_window();
 		FGUI_CHECK(&a != &b && &messages != &source && owned.handle != target.handle);
-		FGUI_CHECK(initialize_dx11(first));
+		FGUI_CHECK(initialize_unpaced_dx11(first));
 		if (!hosted)
 			FGUI_CHECK(!initialize(first));
 		FGUI_CHECK(first.get_renderer() == &a && first.get_window() == &owned);
@@ -267,7 +268,7 @@ FGUI_TEST(context_pair_dx11) {
 	if (!owned_worker("context_pair_dx11"))
 		return;
 	c_context first(s_context_config{ 2 }), second;
-	FGUI_CHECK(initialize_dx11(first, 2) && initialize_dx11(second, 3));
+	FGUI_CHECK(initialize_unpaced_dx11(first, 2) && initialize_unpaced_dx11(second, 3));
 	const auto pair = interleave(first, *second.get_renderer(), second.get_input(), *second.get_window());
 	FGUI_CHECK(!render && !window && input.get_frame() == 0);
 	close_window(*first.get_window());
@@ -279,7 +280,7 @@ FGUI_TEST(context_pair_dx11) {
 	check_idle(first);
 	verify_frame(*second.get_renderer(), pair.m_second, 4, pair.m_first);
 
-	FGUI_CHECK(initialize_dx11(first, 2));
+	FGUI_CHECK(initialize_unpaced_dx11(first, 2));
 	FGUI_CHECK(first.get_input().get_frame() == before);
 	auto& renderer = *first.get_renderer();
 	check_counts(renderer, 2, 0, 0, 0);
@@ -305,9 +306,9 @@ FGUI_TEST(context_pair_dx11) {
 FGUI_TEST(context_default_dx11) {
 	if (!owned_worker("context_default_dx11"))
 		return;
-	FGUI_CHECK(!render && !window && initialize_dx11(2));
+	FGUI_CHECK(!render && !window && initialize_unpaced_dx11(2));
 	c_context first(s_context_config{ 2 });
-	FGUI_CHECK(initialize_dx11(first, 3));
+	FGUI_CHECK(initialize_unpaced_dx11(first, 3));
 	const auto pair = interleave(first, *render, input, *window);
 	const auto hwnd = window->handle;
 	input.add_text(L'D');
@@ -318,7 +319,7 @@ FGUI_TEST(context_default_dx11) {
 	pump();
 	FGUI_CHECK(!IsWindow(hwnd) && !is_window_alive() && is_window_alive(first));
 	verify_frame(*first.get_renderer(), pair.m_first, 4, pair.m_second);
-	FGUI_CHECK(initialize_dx11(2) && input.get_frame() == 3);
+	FGUI_CHECK(initialize_unpaced_dx11(2) && input.get_frame() == 3);
 	check_counts(*render, texture_capacity, 0, 0, 0);
 	const auto fresh = load(*render, red);
 	FGUI_CHECK(fresh.m_image != pair.m_second.m_image && fresh.m_font != pair.m_second.m_font);
@@ -416,7 +417,7 @@ FGUI_TEST(context_mixed_dx12) {
 	SetLastError(ERROR_SUCCESS);
 	FGUI_CHECK(SetWindowLongPtrW(host.get(), GWLP_USERDATA, data) || GetLastError() == ERROR_SUCCESS);
 	c_context hosted, first(s_context_config{ 2 });
-	FGUI_CHECK(initialize(hosted, host.get(), 2) && initialize_dx11(first, 2));
+	FGUI_CHECK(initialize(hosted, host.get(), 2) && initialize_unpaced_dx11(first, 2));
 	FGUI_CHECK(hosted.get_window()->handle == host.get() && GetWindowLongPtrW(host.get(), GWLP_USERDATA) == data);
 	const auto pair = interleave(first, *hosted.get_renderer(), hosted.get_input(), *hosted.get_window(), true);
 	const auto size = first.get_window()->get_size();
@@ -438,7 +439,7 @@ FGUI_TEST(context_windows_dx12) {
 		return;
 	request_dx12_debug();
 	c_context first(s_context_config{ 2 }), second;
-	FGUI_CHECK(initialize_dx11(first, 2) && initialize(second, 2));
+	FGUI_CHECK(initialize_unpaced_dx11(first, 2) && initialize_unpaced(second, 2));
 	const auto pair = interleave(first, *second.get_renderer(), second.get_input(), *second.get_window());
 	auto& legacy = *first.get_window();
 	auto& target = *second.get_window();
@@ -457,7 +458,7 @@ FGUI_TEST(context_windows_dx12) {
 	FGUI_CHECK(!IsWindow(hwnd) && is_window_alive(first));
 	check_custody(0);
 
-	FGUI_CHECK(initialize(second, 2));
+	FGUI_CHECK(initialize_unpaced(second, 2));
 	close_window(legacy);
 	first.shutdown();
 	second.get_renderer()->set_frame_stats(true);
@@ -473,7 +474,7 @@ FGUI_TEST(context_user_data_dx12) {
 		return;
 	request_dx12_debug();
 	c_context first, second;
-	FGUI_CHECK(initialize(first, 2) && initialize(second, 2));
+	FGUI_CHECK(initialize_unpaced(first, 2) && initialize_unpaced(second, 2));
 	auto& target = *first.get_window();
 	const auto hwnd = target.handle;
 	c_window other(false, GetCurrentProcessId(), GetModuleHandleW(nullptr), second.get_window()->handle);
@@ -525,7 +526,7 @@ FGUI_TEST(context_forwarded_dx12) {
 	for (int i = 0; i <= 10; ++i) {
 		const bool legacy = !i;
 		c_context context;
-		FGUI_CHECK(legacy ? initialize_dx11(context, 2) : initialize(context, 2));
+		FGUI_CHECK(legacy ? initialize_unpaced_dx11(context, 2) : initialize_unpaced(context, 2));
 		auto& target = *context.get_window();
 		auto& renderer = *context.get_renderer();
 		const auto hwnd = target.handle;
@@ -576,7 +577,7 @@ namespace {
 		if (reentered.m_when != when)
 			return;
 		reentered.m_when = reentry::none;
-		reentered.m_done = when != reentry::create || initialize(*reentered.m_context, 2);
+		reentered.m_done = when != reentry::create || initialize_unpaced(*reentered.m_context, 2);
 		if (when != reentry::create)
 			reentered.m_context->shutdown();
 		reentered.m_created = reentered.m_context->get_window();
@@ -619,7 +620,7 @@ FGUI_TEST(context_close_reentered_dx12) {
 	for (const auto when : { reentry::capture, reentry::hide, reentry::destroy }) {
 		c_context context;
 		// a DX11 window is destroyed at once, a DX12 one only hidden
-		FGUI_CHECK(when == reentry::destroy ? initialize_dx11(context, 2) : initialize(context, 2));
+		FGUI_CHECK(when == reentry::destroy ? initialize_unpaced_dx11(context, 2) : initialize_unpaced(context, 2));
 		const auto hwnd = context.get_window()->handle;
 		auto host = hidden_window();
 		SetActiveWindow(host.get()); // deactivation would release the capture before our own call does
@@ -637,7 +638,7 @@ FGUI_TEST(context_close_reentered_dx12) {
 	// a hook initializes the same context while its window is created, the pointers it got have to stay valid
 	c_context context;
 	reentered = { reentry::create, nullptr, &context };
-	FGUI_CHECK(initialize(context, 2) && reentered.m_done && _CrtCheckMemory());
+	FGUI_CHECK(initialize_unpaced(context, 2) && reentered.m_done && _CrtCheckMemory());
 	check_custody(1);
 	FGUI_CHECK(is_window_alive(context) && context.get_window() == reentered.m_created);
 	context.shutdown();
@@ -650,7 +651,7 @@ FGUI_TEST(context_off_thread_dx12) {
 		return;
 	request_dx12_debug();
 	c_context context;
-	FGUI_CHECK(initialize_dx11(2) && initialize(context, 2));
+	FGUI_CHECK(initialize_unpaced_dx11(2) && initialize_unpaced(context, 2));
 	auto& renderer = *context.get_renderer();
 	renderer.begin_frame();
 	renderer.draw_quad({ 0, 0 }, { 8, 8 }, { 1, 1, 1, 1 });
@@ -677,7 +678,7 @@ FGUI_TEST(context_off_thread_dx12) {
 	SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(123, 45));
 	SendMessageW(hwnd, WM_CLOSE, 0, 0);
 	FGUI_CHECK(IsWindow(hwnd) && !IsWindowVisible(hwnd));
-	FGUI_CHECK(initialize(context, 2) && !IsWindow(hwnd));
+	FGUI_CHECK(initialize_unpaced(context, 2) && !IsWindow(hwnd));
 	check_custody(1);
 	context.shutdown();
 	pump();
@@ -691,7 +692,7 @@ FGUI_TEST(context_worker_reset_dx12) {
 	request_dx12_debug();
 	disable_text_service();
 	for (int i = 0; i < 20; ++i) {
-		FGUI_CHECK(initialize(2));
+		FGUI_CHECK(initialize_unpaced(2));
 		const auto hwnd = window->handle;
 		std::thread([] {
 			render->begin_frame();
@@ -708,7 +709,7 @@ FGUI_TEST(context_worker_reset_dx12) {
 	}
 
 	// simulated bookkeeping again: without proof the thread makes no difference, everything is kept
-	FGUI_CHECK(initialize(2));
+	FGUI_CHECK(initialize_unpaced(2));
 	const auto hwnd = window->handle;
 	auto& backend = get_dx12(render.get());
 	auto& entry = *custody_entry(1);
@@ -721,7 +722,7 @@ FGUI_TEST(context_worker_reset_dx12) {
 	FGUI_CHECK(stats.m_entries == 1 && stats.m_retained_entries == 1 && stats.m_retained_bytes == bytes);
 	FGUI_CHECK(entry.m_inventory->device.Get() == device && IsWindow(hwnd) && !IsWindowVisible(hwnd));
 	entry.m_inventory->upload_event.m_delivery = s_fence_event::delivery::idle;
-	FGUI_CHECK(initialize(2) && !IsWindow(hwnd));
+	FGUI_CHECK(initialize_unpaced(2) && !IsWindow(hwnd));
 	render.reset();
 	window.reset();
 	pump();
@@ -733,7 +734,7 @@ FGUI_TEST(context_split_reset_dx12) {
 		return;
 	request_dx12_debug();
 	for (const bool window_first : { false, true }) {
-		FGUI_CHECK(initialize(2));
+		FGUI_CHECK(initialize_unpaced(2));
 		const auto hwnd = window->handle;
 		render->begin_frame();
 		render->draw_quad({ 0, 0 }, { 8, 8 }, { 1, 1, 1, 1 });
@@ -759,12 +760,12 @@ FGUI_TEST(context_custody_limit_dx12) {
 		return;
 	std::optional<c_context> contexts[custody_capacity];
 	for (auto& context : contexts)
-		FGUI_CHECK(initialize(context.emplace(), 2));
+		FGUI_CHECK(initialize_unpaced(context.emplace(), 2));
 	c_context last;
 	check_refused(last, "are in use or retained");
 	check_custody(custody_capacity);
 	contexts[3]->shutdown();
-	FGUI_CHECK(initialize(last, 2));
+	FGUI_CHECK(initialize_unpaced(last, 2));
 	for (auto& context : contexts)
 		context->shutdown();
 	check_custody(1);
@@ -779,7 +780,7 @@ FGUI_TEST(context_foreign_class_dx12) {
 		return;
 	request_dx12_debug();
 	c_context context;
-	FGUI_CHECK(initialize(context, 2));
+	FGUI_CHECK(initialize_unpaced(context, 2));
 	wchar_t name[64]{};
 	FGUI_CHECK(GetClassNameW(context.get_window()->handle, name, 64));
 	context.shutdown();
@@ -793,7 +794,7 @@ FGUI_TEST(context_foreign_class_dx12) {
 	check_custody(0);
 	FGUI_CHECK(GetClassInfoExW(foreign.hInstance, name, &found) && found.lpfnWndProc == foreign.lpfnWndProc);
 
-	FGUI_CHECK(UnregisterClassW(name, foreign.hInstance) && initialize(context, 2));
+	FGUI_CHECK(UnregisterClassW(name, foreign.hInstance) && initialize_unpaced(context, 2));
 	context.shutdown();
 	pump();
 	check_custody(0);
@@ -807,7 +808,7 @@ FGUI_TEST(context_unknown_event_dx12) {
 	request_dx12_debug();
 	for (const bool upload : { false, true }) {
 		c_context context;
-		FGUI_CHECK(initialize(context, 2));
+		FGUI_CHECK(initialize_unpaced(context, 2));
 		const auto assets = load(*context.get_renderer(), red);
 		context.get_renderer()->begin_frame();
 		draw(*context.get_renderer(), assets);
@@ -824,7 +825,7 @@ FGUI_TEST(context_unknown_event_dx12) {
 		const auto bytes = backend.m_bytes;
 
 		context.shutdown();
-		FGUI_CHECK(initialize(context, 2));
+		FGUI_CHECK(initialize_unpaced(context, 2));
 		const auto stats = get_retention_stats();
 		FGUI_CHECK(stats.m_entries == 2 && stats.m_retained_entries == 1 && stats.m_retained_bytes == bytes);
 		FGUI_CHECK(IsWindow(hwnd) && !IsWindowVisible(hwnd));
@@ -836,7 +837,7 @@ FGUI_TEST(context_unknown_event_dx12) {
 		context.shutdown();
 
 		held.m_delivery = s_fence_event::delivery::idle;
-		FGUI_CHECK(initialize(context, 2) && !IsWindow(hwnd));
+		FGUI_CHECK(initialize_unpaced(context, 2) && !IsWindow(hwnd));
 		check_custody(1);
 		context.shutdown();
 		pump();
@@ -856,7 +857,7 @@ FGUI_TEST(context_stopped_dx12) {
 	request_dx12_debug();
 	disable_text_service();
 	c_context sibling;
-	FGUI_CHECK(initialize(sibling, 2));
+	FGUI_CHECK(initialize_unpaced(sibling, 2));
 	auto& other = *sibling.get_renderer();
 	const auto shown = load(other, blue);
 	other.set_frame_stats(true);
@@ -864,7 +865,7 @@ FGUI_TEST(context_stopped_dx12) {
 
 	for (const auto reason : { stop::slot, stop::frame_counter, stop::upload_counter }) {
 		c_context context;
-		FGUI_CHECK(initialize(context, 2));
+		FGUI_CHECK(initialize_unpaced(context, 2));
 		auto& renderer = *context.get_renderer();
 		auto& backend = get_dx12(&renderer);
 		auto& entry = *custody_entry(2);
@@ -940,7 +941,7 @@ FGUI_TEST(context_stopped_dx12) {
 		FGUI_CHECK(stats.m_entries == 2 && stats.m_retained_entries == 1 && stats.m_retained_bytes == bytes && IsWindow(hwnd));
 		FGUI_CHECK(entry.m_inventory->textures[2].Get() == texture && entry.m_inventory->m_last_issue == issue);
 
-		FGUI_CHECK(initialize(context, 2) && !IsWindow(hwnd));
+		FGUI_CHECK(initialize_unpaced(context, 2) && !IsWindow(hwnd));
 		check_custody(2);
 		verify_frame(other, shown, ++id);
 		context.shutdown();
@@ -1383,11 +1384,11 @@ namespace {
 	bool start(c_context& context, kind mode, const s_hosts& hosts) {
 		const auto hwnd = hosts.m_window.get();
 		switch (mode) {
-		case kind::standalone12: return initialize(context, 2);
+		case kind::standalone12: return initialize_unpaced(context, 2);
 		case kind::caller12: return initialize(context, hwnd, 2);
 		case kind::composition12: return initialize(context, hwnd, 2, true);
 		case kind::external12: return initialize(context, 2, hosts.m_chain12.Get(), hosts.m_queue.Get());
-		case kind::standalone11: return initialize_dx11(context, 2);
+		case kind::standalone11: return initialize_unpaced_dx11(context, 2);
 		case kind::caller11: return initialize_dx11(context, hwnd, 2);
 		case kind::composition11: return initialize_dx11(context, hwnd, 2, true);
 		case kind::external11: return initialize_dx11(context, 2, hosts.m_chain11.Get());
@@ -1484,7 +1485,7 @@ FGUI_TEST(context_config) {
 		}
 	}
 	// the globals have no configuration and use the defaults
-	FGUI_CHECK(initialize(2));
+	FGUI_CHECK(initialize_unpaced(2));
 	render.reset();
 	window.reset();
 	pump();
@@ -1594,7 +1595,7 @@ FGUI_TEST(context_wait_timeout_dx12) {
 		s_context_config config;
 		config.m_wait_timeout_ms = limit;
 		c_context context(config);
-		FGUI_CHECK(initialize(context, 2));
+		FGUI_CHECK(initialize_unpaced(context, 2));
 		std::optional<c_stuck_queue> queue;
 		stuck_unload(context, queue, limit);
 		// a stopped context neither waits nor draws, and its shutdown returns with the queue still stuck
@@ -1615,7 +1616,7 @@ FGUI_TEST(context_wait_timeout_dx12) {
 		for (int i = 0; i < 400 && left.m_inventory->upload_fence->GetCompletedValue() < left.m_inventory->m_committed_value; ++i)
 			Sleep(5);
 		c_context next;
-		FGUI_CHECK(initialize(next, 2));
+		FGUI_CHECK(initialize_unpaced(next, 2));
 		next.shutdown();
 		pump();
 		check_custody(0);
@@ -1700,7 +1701,7 @@ FGUI_TEST(context_status_modes) {
 		check_nothing(context);
 	}
 	// the globals answer for themselves
-	FGUI_CHECK(initialize_dx11(2));
+	FGUI_CHECK(initialize_unpaced_dx11(2));
 	FGUI_CHECK(same(get_context_status(), plain()) && try_recover());
 	render.reset();
 	FGUI_CHECK(same(get_context_status(), {}) && !try_recover());
@@ -1881,7 +1882,7 @@ FGUI_TEST(context_recovery_dx12) {
 	s_context_config config;
 	config.m_wait_timeout_ms = 200;
 	c_context context(config);
-	FGUI_CHECK(initialize(context, 2));
+	FGUI_CHECK(initialize_unpaced(context, 2));
 	auto& renderer = *context.get_renderer();
 	renderer.set_frame_stats(true);
 	for (int i = 0; i < 3; ++i) {
@@ -1943,7 +1944,7 @@ FGUI_TEST(context_recovery_error_dx12) {
 			config.m_wait_timeout_ms = 200;
 			config.m_recovery_attempts = attempts;
 			c_context context(config);
-			FGUI_CHECK(initialize(context, 2));
+			FGUI_CHECK(initialize_unpaced(context, 2));
 			auto& renderer = *context.get_renderer();
 			std::optional<c_stuck_queue> queue;
 			const auto first = timeout ? context_failure::wait_timeout : context_failure::signal_failed;
@@ -1989,7 +1990,7 @@ FGUI_TEST(context_recovery_reset_dx12) {
 	disable_text_service();
 	for (const UINT refused : { allocator_reset_call, list_reset_call }) {
 		c_context context;
-		FGUI_CHECK(initialize(context, 2));
+		FGUI_CHECK(initialize_unpaced(context, 2));
 		auto& renderer = *context.get_renderer();
 		auto& backend = get_dx12(&renderer);
 		const auto assets = load(renderer, red);
@@ -2126,7 +2127,7 @@ FGUI_TEST(context_limits_modes) {
 	{
 		// stopped as after a Signal that failed, so shutdown leaves it
 		c_context gone;
-		FGUI_CHECK(initialize(gone, 2));
+		FGUI_CHECK(initialize_unpaced(gone, 2));
 		auto& renderer = *gone.get_renderer();
 		auto& backend = get_dx12(&renderer);
 		renderer.begin_frame();
@@ -2174,7 +2175,7 @@ FGUI_TEST(context_limits_modes) {
 		FGUI_CHECK(!initialize(limited, 2) && get_retention_stats().m_last_rejection == capacity_limit::context_bytes);
 	}
 	c_context next;
-	FGUI_CHECK(initialize(next, 2));
+	FGUI_CHECK(initialize_unpaced(next, 2));
 	next.shutdown();
 	pump();
 	check_custody(0);
@@ -2186,14 +2187,14 @@ FGUI_TEST(context_window_alive_dx12) {
 		return;
 	request_dx12_debug();
 	disable_text_service();
-	FGUI_CHECK(initialize(2));
+	FGUI_CHECK(initialize_unpaced(2));
 	const auto hwnd = window->handle;
 	render->begin_frame();
 	render->end_frame();
 	render.reset();
 	check_custody(1, 1);
 	c_context next;
-	FGUI_CHECK(initialize(next, 2));
+	FGUI_CHECK(initialize_unpaced(next, 2));
 	FGUI_CHECK(IsWindow(hwnd) && window->handle == hwnd);
 	check_custody(2, 1);
 	next.shutdown();

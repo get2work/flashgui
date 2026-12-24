@@ -96,6 +96,7 @@
     </ClCompile>
     <ClInclude Include="..\gpu_fixture.h" />
     <ClInclude Include="..\pixel_scene.h" />
+    <ClInclude Include="..\unpaced.h" />
     <ClInclude Include="readback.h" />
     <ClCompile Include="owned_pixels.cpp">
       <PreprocessorDefinitions>_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>

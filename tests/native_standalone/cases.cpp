@@ -22,6 +22,13 @@ namespace fgui::tests::standalone {
 	static constexpr rgba background{ 255, 0, 0, 255 }, first{ 0, 0, 255, 255 }, second{ 0, 255, 0, 255 };
 	static c_context static_context;
 
+#if __has_include(<flashgui/frame_pacing.h>)
+	// every window on the private desktop counts as covered, and nothing here is about pacing
+	static bool unpaced(c_renderer* renderer) { return renderer && renderer->set_frame_pacing(s_frame_pacing::off()); }
+#else
+	static bool unpaced(c_renderer*) { return true; }
+#endif
+
 	// drives one binding through public calls only: the legacy globals or a context
 	class c_app {
 	public:
@@ -30,7 +37,7 @@ namespace fgui::tests::standalone {
 		bool open() {
 			c_scope scope("initialize");
 			m_queue = counters().m_queues + 1;
-			return m_context ? initialize(*m_context, buffers) : initialize(buffers);
+			return (m_context ? initialize(*m_context, buffers) : initialize(buffers)) && unpaced(m_context ? m_context->get_renderer() : render.get());
 		}
 
 		UINT queue() const { return m_queue; }
@@ -1048,7 +1055,7 @@ namespace fgui::tests::standalone {
 	static LRESULT CALLBACK reenter(int code, WPARAM wparam, LPARAM lparam) {
 		if (code == HCBT_DESTROYWND && reinterpret_cast<HWND>(wparam) == collected_window) {
 			collected_window = nullptr;
-			if (!initialize(inner_window, buffers))
+			if (!initialize(inner_window, buffers) || !unpaced(inner_window.get_renderer()))
 				violate("context_refused_while_collecting");
 		}
 		return CallNextHookEx(nullptr, code, wparam, lparam);
@@ -1063,7 +1070,7 @@ namespace fgui::tests::standalone {
 		state("shutdown");
 		open();
 		on_chain_release([] {
-			if (!initialize(inner_release, buffers))
+			if (!initialize(inner_release, buffers) || !unpaced(inner_release.get_renderer()))
 				violate("context_refused_while_collecting");
 		});
 		const auto hook = SetWindowsHookExW(WH_CBT, reenter, nullptr, GetCurrentThreadId());
@@ -1094,7 +1101,7 @@ namespace fgui::tests::standalone {
 		const auto image = begin(enrolled);
 		{
 			c_scope scope("initialize");
-			require(initialize_dx11(buffers), "DX11 startup");
+			require(initialize_dx11(buffers) && unpaced(render.get()), "DX11 startup");
 		}
 		expect_pixels(enrolled.queue(), &background, &first);
 		enrolled.frame(image);

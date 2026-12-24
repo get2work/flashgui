@@ -5,6 +5,7 @@
 #include <flashgui_dx12.h>
 #include "../flashgui/dx12_backend.h"
 #include "../flashgui/resources.h"
+#include "unpaced.h"
 #include <imm.h>
 #include <algorithm>
 #include <functional>
@@ -121,7 +122,7 @@ namespace {
 
 	// a context of its own window, on warp
 	c_renderer& start_window(c_context& context) {
-		FGUI_CHECK(initialize(context, 2));
+		FGUI_CHECK(initialize_unpaced(context, 2));
 		DXGI_ADAPTER_DESC1 desc{};
 		FGUI_CHECK(get_dx12(context).adapter->GetDesc1(&desc) == S_OK && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE));
 		context.get_renderer()->set_frame_stats(true);
@@ -341,7 +342,7 @@ FGUI_COMBINATION_TEST(combined_reuse_dx12) {
 	context.shutdown();
 	check_hosted();
 
-	FGUI_CHECK(initialize_dx11(context, 2) && context.get_window());
+	FGUI_CHECK(initialize_unpaced_dx11(context, 2) && context.get_window());
 	context.get_renderer()->set_frame_stats(true);
 	check_window(context, 17);
 	check_refused();
@@ -484,14 +485,14 @@ FGUI_COMBINATION_TEST(combined_refusal_dx12) {
 	const auto queue = get_dx12(other).cmd_queue;
 
 	const std::pair<const char*, std::function<bool()>> refused[] = {
-		{ "own window", [&] { return initialize(hosted, 2); } },
+		{ "own window", [&] { return initialize_unpaced(hosted, 2); } },
 		{ "caller window", [&] { return initialize(hosted, host_window.get(), 2); } },
 		{ "composition", [&] { return initialize(hosted, host_window.get(), 2, true); } },
 		{ "external", [&] { return initialize(hosted, 2, chain.Get(), queue.Get()); } },
 		{ "external on a window", [&] { return initialize(hosted, 2, chain.Get(), queue.Get(), host_window.get()); } },
 		{ "external without a queue", [&] { return initialize(hosted, 2, chain.Get(), nullptr); } },
 		{ "external without a swapchain", [&] { return initialize(hosted, 2, nullptr, nullptr); } },
-		{ "dx11 own window", [&] { return initialize_dx11(hosted, 2); } },
+		{ "dx11 own window", [&] { return initialize_unpaced_dx11(hosted, 2); } },
 		{ "dx11 caller window", [&] { return initialize_dx11(hosted, host_window.get(), 2); } },
 		{ "dx11 composition", [&] { return initialize_dx11(hosted, host_window.get(), 2, true); } },
 		{ "dx11 external", [&] { return initialize_dx11(hosted, 2, app.m_host.swapchain()); } },
@@ -580,11 +581,11 @@ FGUI_COMBINATION_TEST(combined_render_mode_dx12) {
 		FGUI_CHECK(get_render_mode(context) == explicit_mode && get_render_mode() == legacy_mode);
 	};
 	const std::pair<render_mode, std::function<bool()>> starts[] = {
-		{ render_mode::standalone, [&] { return initialize(context, 2); } },
+		{ render_mode::standalone, [&] { return initialize_unpaced(context, 2); } },
 		{ render_mode::caller_window, [&] { return initialize(context, hwnd, 2); } },
 		{ render_mode::caller_window, [&] { return initialize(context, hwnd, 2, true); } },
 		{ render_mode::external, [&] { return initialize(context, 2, chain.Get(), queue.Get()); } },
-		{ render_mode::standalone, [&] { return initialize_dx11(context, 2); } },
+		{ render_mode::standalone, [&] { return initialize_unpaced_dx11(context, 2); } },
 		{ render_mode::caller_window, [&] { return initialize_dx11(context, hwnd, 2); } },
 		{ render_mode::caller_window, [&] { return initialize_dx11(context, hwnd, 2, true); } },
 		{ render_mode::external, [&] { return initialize_dx11(context, 2, app.m_host.swapchain()); } },
@@ -613,10 +614,10 @@ FGUI_COMBINATION_TEST(combined_render_mode_dx12) {
 	// the globals next to a hosted context
 	app.start(context);
 	const std::pair<render_mode, std::function<bool()>> legacy[] = {
-		{ render_mode::standalone, [] { return initialize(2); } },
+		{ render_mode::standalone, [] { return initialize_unpaced(2); } },
 		{ render_mode::caller_window, [&] { return initialize(hwnd, 2); } },
 		{ render_mode::external, [&] { return initialize(2, chain.Get(), queue.Get()); } },
-		{ render_mode::standalone, [] { return initialize_dx11(2); } },
+		{ render_mode::standalone, [] { return initialize_unpaced_dx11(2); } },
 		{ render_mode::caller_window, [&] { return initialize_dx11(hwnd, 2); } },
 		{ render_mode::external, [&] { return initialize_dx11(2, app.m_host.swapchain()); } }
 	};

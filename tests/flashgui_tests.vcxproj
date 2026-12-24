@@ -94,6 +94,8 @@
     <ClInclude Include="owned_process.h" />
     <ClInclude Include="import_hook.h" />
     <ClInclude Include="ui_fixture.h" />
+    <ClInclude Include="unpaced.h" />
+    <ClInclude Include="window_backend.h" />
     <ClInclude Include="retention_policy.h" />
     <ClCompile Include="runner.cpp" />
     <ClCompile Include="case_needs.cpp" />
@@ -135,6 +137,11 @@
     <ClCompile Include="ui_style_tests.cpp" />
     <ClCompile Include="ui_tests.cpp" />
     <ClCompile Include="owned_tests.cpp" />
+    <ClCompile Include="pacing_tests.cpp" />
+    <ClCompile Include="window_chain_tests.cpp" />
+    <ClCompile Include="window_live_tests.cpp" />
+    <ClCompile Include="window_tests.cpp" />
+    <ClCompile Include="window_usage.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\flashgui\flashgui.vcxproj">

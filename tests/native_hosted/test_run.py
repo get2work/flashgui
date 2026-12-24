@@ -58,10 +58,12 @@ class sources(unittest.TestCase):
 		self.assertGreater(len(known), 200)
 		run.census('flashgui/dx11_backend.cpp', 'm_device->CreateBuffer(1); fonts->load(); // m_device->CreateFence(\n', known)
 		run.census('flashgui/window.cpp', 'SetCursor(cursor);', known)
+		run.census('flashgui/frame_pacer.cpp', 'MsgWaitForMultipleObjectsEx(1); SetEvent(event)', known)
+		run.census('flashgui/window_frame.cpp', 'GetProcAddress(LoadLibraryExW(name), name)', known)
 		for name, text in (('flashgui/window.cpp', 'SetCursorPos(1, 1)'), ('flashgui/win32_input.cpp', 'SetCursor(cursor)'), ('flashgui/renderer.cpp', 'SetCursor(cursor)'),
 				('flashgui/dx11_backend.cpp', 'm_device->CreateFence(1)'), ('flashgui/hosted.cpp', 'std::thread([] {})'),
 				('flashgui/dx11_pipeline.cpp', 'm_context->Flush1(x)'), ('flashgui/hosted.cpp', 'SetCursor(nullptr)'),
-				('flashgui/fonts.cpp', 'WaitForMultipleObjects(1)'), ('flashgui/win32_input.cpp', 'SetWindowLongA(hwnd, 0, 0)'),
+				('flashgui/fonts.cpp', 'WaitForMultipleObjects(1)'), ('flashgui/hosted.cpp', 'MsgWaitForMultipleObjectsEx(1)'), ('flashgui/renderer.cpp', 'LoadLibraryExW(name)'), ('flashgui/win32_input.cpp', 'SetWindowLongA(hwnd, 0, 0)'),
 				('flashgui/window.cpp', 'GetProcAddress(module, name)')):
 			with self.assertRaises(ValueError, msg=text):
 				run.census(name, text, known)

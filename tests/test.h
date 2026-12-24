@@ -15,8 +15,9 @@ namespace fgui::tests {
 		s_registration(std::string_view name, void (*run)()) noexcept;
 	};
 
-	// what a case asks windows for, see case_needs.cpp. messages: windows that only get messages, no device
-	enum class needs { nothing, messages, device, window };
+	// what a case asks windows for, see case_needs.cpp. messages: windows that only get messages, no device. shown: a window on the
+	// desktop of whoever sits there. only by name and with FGUI_SHOW=1
+	enum class needs { nothing, messages, device, window, shown };
 
 	// the real graphics card is closed for every case. FGUI_HARDWARE=1 opens it for these: may runs on warp otherwise, needs is skipped
 	enum class card_use { never, may, needs };

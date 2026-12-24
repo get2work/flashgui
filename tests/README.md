@@ -8,7 +8,7 @@ Other cases have their own scope and prerequisites: [gpu_tests.md](gpu_tests.md)
 
 **Later targeted checks (2026-12-21; the whole suite was not rerun, so the counts above are not updated):** `gpu_wait_host_dx11` and `gpu_wait_unload_dx11` passed twice in Debug and Release; `ansi_decode_932`, `ansi_decode_1252`, `ansi_decode_fallback` (deterministic, `flashgui/ansi_input.h`) and the original `ansi_acp_932` passed; `ansi_japanese_layout` and `ansi_layout_fallback` still skip. A separate [source-copy build check](../tools/verify_clean/README.md) built the seven projects with 0 errors/warnings and ran no tests.
 
-**P02 checks (candidate, Core final gate pending):** [header_checks.py](header_checks.py) is a Python tool, not a registered case. From x64 Native Tools run `python -B tests/header_checks.py <absolute path to flashgui.lib>` (add `--debug` for the Debug library). It compiles each of the 15 public headers alone as C++17 in two modes, checks the source and header inventories, links a standalone consumer, checks in its link map that no part of the optional UI came along and runs eight negative controls. The installed-package consumer and CRT-mismatch negative are in [package/README.md](package/README.md); that consumer renders nothing. Image decoding is covered through a recording backend (`image_decoder`, `image_upload`, `image_decode_failure`), so real decoding plus GPU upload is exercised only by the GPU, owned-pixel and demo runs. The counts above predate these and are not updated.
+**P02 checks (candidate, Core final gate pending):** [header_checks.py](header_checks.py) is a Python tool, not a registered case. From x64 Native Tools run `python -B tests/header_checks.py <absolute path to flashgui.lib>` (add `--debug` for the Debug library). It compiles each of the 17 public headers alone as C++17 in two modes, checks the source and header inventories, links a standalone consumer, checks in its link map that no part of the optional UI came along and runs eight negative controls. The installed-package consumer and CRT-mismatch negative are in [package/README.md](package/README.md); that consumer renders nothing. Image decoding is covered through a recording backend (`image_decoder`, `image_upload`, `image_decode_failure`), so real decoding plus GPU upload is exercised only by the GPU, owned-pixel and demo runs. The counts above predate these and are not updated.
 
 <a id="p08-001-text-guards"></a>**P08-001 text guards (accepted 2026-12-21, local evidence).** Four permanent CPU selectors in `renderer_tests.cpp`, run with the usual `--case`: `utf8_valid`, `utf8_recovery`, `utf8_overlong`, `utf8_invalid_scalars` (strict decoding, one U+FFFD per maximal invalid subpart, draw and measure agree; they use the fake recording backend). [font_initialization.py](font_initialization.py) is a Python harness, not a registered case: from x64 Native Tools run `python -B tests/font_initialization.py`. It builds a private variant of `fonts.cpp` that redirects only the `DWriteCreateFactory` and `GetSystemFontCollection` calls, then runs seven cases against the real renderer with a scripted backend (factory and collection failure, null and non-null results, cached-font guard, cleanup retry). Unchanged production code fails 0 of 7; the fixed code passes 7 of 7. It writes under ignored `_scratch/p08-init`. The counts above predate these cases and are not updated.
 
@@ -41,6 +41,8 @@ The counts above predate these cases.
 <a id="rounded-selectors"></a>**Rounded quads:** `rounded_{corners,fit,borders,colors,edges,rejection,order}_{dx11,dx12}` and `rounded_parity` in [rounded_tests.cpp](rounded_tests.cpp), WARP with the debug layer. The reference counts 32 × 32 samples per pixel against the geometry. Straight edges have to match within one level of 255, arcs within 0.07 coverage, both backends within one level. They draw into textures of an application (hosted contexts), without a window or `Present`; external mode is covered by `gpu_external_*`. The same file pins two older shapes, `shape_image_{dx11,dx12}` (2 × 2 texels on 8 × 8 pixels against a bilinear reference) and `shape_line_{dx11,dx12}` (half a pixel wide), and `shape_flat_inputs` reads the interpolation modes from the DX11 bytecode, whose loss WARP does not show. `descriptor_equal_fade` checks the recorded instance. No hardware adapter.
 
 <a id="layer-selectors"></a>**Layers, text weight and metrics, cursor:** [layer_tests.cpp](layer_tests.cpp). On a recording CPU backend: `layer_{order,clip,single,many_runs,commands,after_merge,abandon,skipped,streams,out_of_memory}`, `text_weight`, `text_metrics`; `layer_streams` compares 20,000 random frames with a model of the documented order, `layer_out_of_memory` needs the debug heap and skips in Release. On hosted WARP contexts: `layer_pixels_{dx11,dx12}`, `layer_uploads_dx12`, `renderer_input_dx11`. `window_cursor_dx12` sends `WM_SETCURSOR` and, with a button held, `WM_MOUSEMOVE` to hidden library windows, in a normal build on the graphics card. No real pointer.
+
+<a id="window-selectors"></a>**Windows and pacing.** Without a window: `window_{styles,desc_invalid,hit_test,hit_strip,hit_fixed,client_rect,place,limits,thread_dpi,wakes,destroyed,size_kept,shutdown_inside,shutdown_elsewhere,resize_rule,resize_retried,foreign_owner,needs}` in [window_tests.cpp](window_tests.cpp), `pace_*` in [pacing_tests.cpp](pacing_tests.cpp) (a clock of the test, then the real timer with a recording backend, under 5 seconds). `window_resize_retried` runs the real DX12 backend on a made up swapchain whose every call fails, `window_usage` in [window_usage.cpp](window_usage.cpp) (five example programs, linked but not started). **Never run so far:** `window_live_{frames,close,hook,messages,fullscreen,pace,refusals,child,fixed,borrowed}` in [window_live_tests.cpp](window_live_tests.cpp), real windows on the private desktop with a backend that only records ([window_backend.h](window_backend.h)), so without a device. In [window_chain_tests.cpp](window_chain_tests.cpp) the few with a swapchain: `window_chain_{plain,clear}_{dx11,dx12}` and `window_chain_{destroyed,retained,removed}_dx12` hidden, `window_show_{plain,edges,full}_dx12` and `window_show_{clear,faint}_{dx11,dx12}` for eyes, `window_show_title_bar` to try by hand ([shown cases](#shown-cases)).
 
 <a id="ui-selectors"></a>**Optional UI** (273 cases, 256 of them without window or device). [ui_fixture.h](ui_fixture.h) has a real `c_renderer`, `c_input` and `c_ui_context` on a recording backend. Tests push events, run frames and look at results and recorded draws.
 
@@ -117,7 +119,7 @@ x64\Debug\flashgui_tests.exe --batch desktop --out _scratch\<label>\<new>
 | `--case NAME` | One case. If it needs a window or a device: a batch of one. After 30 of these in ten minutes the next one is refused, because each needs a desktop |
 | `--batch FILE` | Each line is one case in its own process. Several names on a line share a process, only without a device |
 | `--batch desktop` | Everything the command without arguments leaves out, on WARP. Six cases that need the [graphics card](#graphics-card) are named and left out. Both together are the whole suite |
-| `--needs` | What each case needs: `nothing`, `messages`, `device` or `window`. A third word marks those that `FGUI_HARDWARE=1` lets open the card |
+| `--needs` | What each case needs: `nothing`, `messages`, `device`, `window` or `shown`. A third word marks those that `FGUI_HARDWARE=1` lets open the card |
 
 Substitute `Release` for `Debug` to test the release build. Each run reports `PASS`, `FAIL` or `SKIP` per case and totals. Check `%ERRORLEVEL%` immediately after the command:
 
@@ -146,6 +148,17 @@ Substitute `Release` for `Debug` to test the release build. Each run reports `PA
 - Cases that share a process only count if its exit code fits its totals: a crash behind the last line is a crash of all.
 - Each child has its own process, job, log (`<case>.log`) and time limit (`--limit`, 65 s).
 
+### Shown cases
+
+`window_show_*` (`needs::shown`) open a window on the desktop of whoever sits there, for 3 to 7 seconds, `window_show_title_bar` until it is closed (with `--batch FILE --limit 300`, or the limit of a child ends it after 65 seconds). `--batch desktop` and `all` leave them out. By name they are refused without `FGUI_SHOW=1`, with exit 2 before anything is started:
+
+```bat
+set FGUI_SHOW=1
+x64\Debug\flashgui_tests.exe --case window_show_plain_dx12
+```
+
+Only with the agreement of the person who sits in front of it. One at a time, with a pause. They keep all other rules of the batch, WARP included. Whether what they show is right only a person can tell; what a program can check they check.
+
 ### Graphics card
 
 **No test opens the real graphics card by itself, however it was built.** The library asks for the fastest adapter, so [graphics_card.h](graphics_card.h) stands between: every program with `runner.cpp` puts it in front of its own calls before the first case.
@@ -166,8 +179,8 @@ Each log begins with `CARD closed, 6 calls redirected, 1 drivers watched` and na
 
 | Mark | Cases | Without `FGUI_HARDWARE=1` |
 | --- | --- | --- |
-| `card_use::needs` | `gpu_wait_host_dx11`, `hosted_hardware_dx11`, `hosted_hardware_{null_descriptor,rgba8,bgra8,rgb10}_dx12` | `SKIP`, left out of `--batch desktop` and `all` |
-| `card_use::may` | `context_existing_dx12`, `gpu_{standalone,hosted,composition}_*`, `frame_stats_owned_*`, `pixels_*` of `owned_pixels` | On WARP. `context_existing_dx12` skips there by itself |
+| `card_use::needs` | `gpu_wait_host_dx11`, `hosted_hardware_dx11`, `hosted_hardware_{null_descriptor,rgba8,bgra8,rgb10}_dx12`, `window_show_full_dx12` | `SKIP`, left out of `--batch desktop` and `all` |
+| `card_use::may` | `context_existing_dx12`, `gpu_{standalone,hosted,composition}_*`, `frame_stats_owned_*`, `window_show_{plain,clear}_dx12`, `pixels_*` of `owned_pixels` | On WARP. `context_existing_dx12` skips there by itself |
 
 The other programs:
 

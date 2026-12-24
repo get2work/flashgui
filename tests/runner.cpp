@@ -58,6 +58,11 @@ namespace fgui::tests {
 		return GetEnvironmentVariableW(L"FGUI_HARDWARE", value, 8) == 1 && value[0] == L'1';
 	}
 
+	static bool show_allowed() {
+		wchar_t value[8]{};
+		return GetEnvironmentVariableW(L"FGUI_SHOW", value, 8) == 1 && value[0] == L'1';
+	}
+
 	void forbid_skips() noexcept { skips_forbidden = true; }
 
 	struct s_result {
@@ -227,7 +232,8 @@ namespace fgui::tests {
 		const bool owned = started_as(owned_prefix);
 		if (owned)
 			check_own_desktop();
-		refuse(!owned, most < needs::device || started_as(dry_prefix));
+		const bool shown = started_as(shown_prefix) && argc == 3 && most == needs::shown && show_allowed();
+		refuse(!owned && !shown, most < needs::device || started_as(dry_prefix) || (most == needs::shown && !shown));
 		card::keep_out(open);
 		return run(cases);
 	}
@@ -287,6 +293,10 @@ namespace fgui::tests {
 				s_batch_case together{ {}, needs::messages };
 				for (const auto& test : cases) {
 					const auto need = needs_of(test.m_name);
+					if (need == needs::shown) {
+						std::cout << "Left out, only by name: " << test.m_name << std::endl;
+						continue;
+					}
 					if (card_of(test.m_name) == card_use::needs && !card_allowed() && !options.m_dry) {
 						std::cout << "Left out, opens the graphics card: " << test.m_name << std::endl;
 						continue;
@@ -310,6 +320,8 @@ namespace fgui::tests {
 					// only a program without a table takes the word of the list
 					if (need_rows || most == needs::nothing)
 						line.m_needs = most;
+					if (most == needs::shown && !show_allowed() && !options.m_dry)
+						throw std::invalid_argument("Opens a window on this desktop, which only FGUI_SHOW=1 allows: " + line.m_names);
 					if (names.size() > 1 && line.m_needs > needs::messages)
 						throw std::invalid_argument("Cases with a window or a device do not share a process: " + line.m_names);
 				}
@@ -350,7 +362,7 @@ namespace fgui::tests {
 		}
 
 		if (list) {
-			constexpr const char* words[] = { "nothing", "messages", "device", "window" };
+			constexpr const char* words[] = { "nothing", "messages", "device", "window", "shown" };
 			for (const auto& test : cases) {
 				constexpr const char* cards[] = { "", " may-use-the-card", " needs-the-card" };
 				if (option == "--needs")
@@ -364,6 +376,8 @@ namespace fgui::tests {
 			const auto test = find_case(cases, name);
 			if (needs_of(name) == needs::nothing)
 				return run_here({ test });
+			if (needs_of(name) == needs::shown && !show_allowed())
+				throw std::invalid_argument("Opens a window on this desktop, which only FGUI_SHOW=1 allows");
 			return c_batch({}, { { std::string(name), needs_of(name) } }).run();
 		}
 
@@ -383,8 +397,11 @@ namespace fgui::tests {
 		for (const auto& test : cases)
 			if (needs_of(test.m_name) == needs::nothing)
 				chosen.push_back(test);
-		const auto left = cases.size() - chosen.size();
+		const auto shown = std::count_if(cases.begin(), cases.end(), [](const s_case& test) { return needs_of(test.m_name) == needs::shown; });
+		const auto left = cases.size() - chosen.size() - shown;
 		const int code = run_here(chosen);
+		if (shown)
+			std::cout << "Not run: " << shown << " cases for eyes. They open a window on this desktop, only by name, see tests/README.md\n";
 		if (!left)
 			return code;
 		std::cout << "Not run: " << left << " cases that need a window or a device. They run only with --batch desktop --out <new directory>, see tests/README.md\n";

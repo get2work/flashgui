@@ -1,6 +1,7 @@
 #include "readback.h"
 #include "../owned_process.h"
 #include "../pixel_scene.h"
+#include "../unpaced.h"
 #include <flashgui_dx11.h>
 
 namespace {
@@ -146,9 +147,9 @@ namespace {
 		{
 			c_session session;
 			if (api == gpu_api::dx11)
-				FGUI_CHECK(caller ? initialize_dx11(caller, count, composition) : initialize_dx11(count));
+				FGUI_CHECK(caller ? initialize_dx11(caller, count, composition) : initialize_unpaced_dx11(count));
 			else
-				FGUI_CHECK(caller ? initialize(caller, count, composition) : initialize(count));
+				FGUI_CHECK(caller ? initialize(caller, count, composition) : initialize_unpaced(count));
 			pump();
 			FGUI_CHECK(is_window_alive() && !is_device_lost());
 			hwnd = window->handle;

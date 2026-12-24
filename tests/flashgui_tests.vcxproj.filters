@@ -45,6 +45,12 @@
     <ClInclude Include="ui_fixture.h">
       <Filter>cases</Filter>
     </ClInclude>
+    <ClInclude Include="unpaced.h">
+      <Filter>cases</Filter>
+    </ClInclude>
+    <ClInclude Include="window_backend.h">
+      <Filter>cases</Filter>
+    </ClInclude>
     <ClInclude Include="retention_policy.h">
       <Filter>cases</Filter>
     </ClInclude>
@@ -61,6 +67,21 @@
       <Filter>runner</Filter>
     </ClCompile>
     <ClCompile Include="legacy_consumer.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="pacing_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="window_live_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="window_chain_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="window_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="window_usage.cpp">
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="renderer_tests.cpp">

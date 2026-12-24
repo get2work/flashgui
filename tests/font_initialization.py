@@ -43,7 +43,7 @@ def main():
 		subprocess.run(['cl', '/nologo', '/std:c++latest', '/permissive-', '/utf-8', '/EHsc', '/W3', '/WX',
 			'/DNOMINMAX', '/DUNICODE', '/D_UNICODE', '/I', lib, '/I', tests,
 			'/I', root / 'vcpkg_installed/x64-windows-static/include', 'probe.cpp', 'renderer.cpp',
-			lib / 'window.cpp', lib / 'input.cpp', lib / 'win32_input.cpp', lib / 'image_decoder.cpp',
+			lib / 'window.cpp', lib / 'window_control.cpp', lib / 'window_frame.cpp', lib / 'frame_pacer.cpp', lib / 'input.cpp', lib / 'win32_input.cpp', lib / 'image_decoder.cpp',
 			lib / 'dx12_custody.cpp',
 			tests / 'runner.cpp', 'user32.lib', 'dwrite.lib'], cwd=work, env=env, check=True, timeout=120)
 		# hidden windows for messages. one process for all, on the private desktop of the batch
@@ -57,7 +57,9 @@ setup = r'''
 #include "include/flashgui.h"
 #include "fonts.h"
 #include "dx12_custody.h"
+#include "frame_pacer.h"
 #include "resources.h"
+#include "window_frame.h"
 #include "test.h"
 
 static_assert(sizeof(void*) == 8);

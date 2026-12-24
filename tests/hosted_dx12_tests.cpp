@@ -3,6 +3,7 @@
 #include "../flashgui/backend.h"
 #include "../flashgui/dx12_hosted_backend.h"
 #include "../flashgui/resources.h"
+#include "unpaced.h"
 #include <crtdbg.h>
 #include <d3dcompiler.h>
 #include <malloc.h>
@@ -985,7 +986,7 @@ FGUI_DX12_TEST(hosted_wrong_mode_dx12) {
 			const c_host_scope scope;
 			popup.reset(CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 96, 64, nullptr, nullptr, nullptr, nullptr));
 			FGUI_CHECK(popup && initialize(attached, popup.get(), 2) && get_render_mode(attached) == render_mode::caller_window);
-			FGUI_CHECK(initialize(window_context, 2) && initialize(external, 2, chain.Get(), host.queue()));
+			FGUI_CHECK(initialize_unpaced(window_context, 2) && initialize(external, 2, chain.Get(), host.queue()));
 		}
 		check_older(window_context);
 		check_older(external);
@@ -1006,7 +1007,7 @@ FGUI_DX12_TEST(hosted_wrong_mode_dx12) {
 		FGUI_RESULT(shutdown_hosted(context), ok);
 		{
 			const c_host_scope scope;
-			FGUI_CHECK(initialize(context, 2) && get_render_mode(context) == render_mode::standalone);
+			FGUI_CHECK(initialize_unpaced(context, 2) && get_render_mode(context) == render_mode::standalone);
 			context.shutdown();
 			FGUI_CHECK(initialize(context, 2, chain.Get(), host.queue()) && get_render_mode(context) == render_mode::external);
 			context.get_renderer()->wait_for_gpu();
@@ -2294,7 +2295,7 @@ FGUI_DX12_TEST(combined_hosted_dx12) {
 	FGUI_RESULT(initialize_hosted(eleven, other.config()), ok);
 	{
 		const c_host_scope scope;
-		FGUI_CHECK(initialize(standalone, 2));
+		FGUI_CHECK(initialize_unpaced(standalone, 2));
 	}
 	check_custody(2, 0);
 	const auto draw_window = [&] {
@@ -2333,7 +2334,7 @@ FGUI_DX12_TEST(combined_hosted_dx12) {
 			const c_host_scope scope;
 			standalone.shutdown();
 			check_custody(1, 0);
-			FGUI_CHECK(initialize(standalone, 2));
+			FGUI_CHECK(initialize_unpaced(standalone, 2));
 		}
 	}
 	// each goes in turn, the rest stays

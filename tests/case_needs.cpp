@@ -11,6 +11,11 @@ namespace fgui::tests {
 		{ "input_click_long_press", needs::nothing }, { "input_event_*", needs::nothing }, { "layer_*", needs::nothing }, { "legacy_consumer", needs::nothing },
 		{ "resource_generations", needs::nothing }, { "retention_*", needs::nothing }, { "shape_flat_inputs", needs::nothing },
 		{ "text_*", needs::nothing }, { "ui_*", needs::nothing }, { "wait_budget", needs::nothing },
+		{ "pace_*", needs::nothing }, { "window_styles", needs::nothing }, { "window_desc_invalid", needs::nothing }, { "window_hit_*", needs::nothing },
+		{ "window_client_rect", needs::nothing }, { "window_place", needs::nothing }, { "window_limits", needs::nothing }, { "window_wakes", needs::nothing }, { "window_thread_dpi", needs::nothing },
+		{ "window_destroyed", needs::nothing }, { "window_size_kept", needs::nothing }, { "window_shutdown_*", needs::nothing }, { "window_resize_*", needs::nothing },
+		{ "window_foreign_owner", needs::nothing }, { "window_needs", needs::nothing },
+		{ "window_usage", needs::nothing },
 
 		// hidden windows for messages, no device. they share a process as well
 		{ "ansi_*", needs::messages }, { "descriptor_*", needs::messages }, { "dpi_*", needs::messages }, { "draw_order", needs::messages },
@@ -35,6 +40,11 @@ namespace fgui::tests {
 		{ "hosted_parity_dx12", needs::window }, { "hosted_retained_limit_dx12", needs::window }, { "hosted_retained_window_dx12", needs::window },
 		{ "hosted_rules_dx12", needs::window }, { "hosted_standalone_dx11", needs::window }, { "hosted_swapchain_dx11", needs::window },
 		{ "hosted_swapchain_dx12", needs::window }, { "hosted_wrong_mode_dx11", needs::window }, { "hosted_wrong_mode_dx12", needs::window },
+
+		// library windows with a descriptor. few have a swapchain, and those for eyes open on the desktop of the user
+		{ "window_live_*", needs::messages }, { "window_chain_*", needs::window }, { "window_show_*", needs::shown },
+		{ "window_show_plain_dx12", needs::shown, card_use::may }, { "window_show_clear_dx12", needs::shown, card_use::may },
+		{ "window_show_full_dx12", needs::shown, card_use::needs },
 
 		// the only ones that FGUI_HARDWARE=1 lets open the graphics card
 		{ "context_existing_dx12", needs::window, card_use::may }, { "frame_stats_owned_*", needs::window, card_use::may },

@@ -21,5 +21,6 @@ for (need, first), count in sorted(counts.items()):
 	print(f'{need:9} {first:20} {count}')
 print(text.splitlines()[-1])
 print(*wrong, sep='\n')
-print(f'cases={sum(counts.values())} of {len(needs)} wrong={len(wrong)}')
-raise SystemExit(bool(wrong) or sum(counts.values()) != len(needs))
+expected = sum(need != 'shown' for need in needs.values()) # those run by name only
+print(f'cases={sum(counts.values())} of {expected} wrong={len(wrong)}')
+raise SystemExit(bool(wrong) or sum(counts.values()) != expected)

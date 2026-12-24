@@ -2,6 +2,7 @@
 #include <flashgui_dx11.h>
 #include "../flashgui/backend.h"
 #include "../flashgui/resources.h"
+#include "unpaced.h"
 #include <crtdbg.h>
 #include <cmath>
 #include <limits>
@@ -1049,7 +1050,7 @@ FGUI_DX12_TEST(window_cursor_dx12) {
 		ReleaseCapture();
 	}
 	c_context context;
-	FGUI_CHECK(initialize(context, 2)); // its window has a procedure of its own
+	FGUI_CHECK(initialize_unpaced(context, 2)); // its window has a procedure of its own
 	check_cursor(*context.get_window());
 	FGUI_CHECK(&context.get_renderer()->input() == &context.get_input());
 	context.shutdown();

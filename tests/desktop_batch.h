@@ -31,6 +31,7 @@ namespace fgui::tests {
 	inline constexpr wchar_t owned_prefix[] = L"flashgui_owned_"; // the first word of a child's command line. the rest is its desktop
 	inline constexpr wchar_t bare_prefix[] = L"flashgui_bare";    // a child without a desktop
 	inline constexpr wchar_t dry_prefix[] = L"flashgui_dry";      // as well, and it gets no device either
+	inline constexpr wchar_t shown_prefix[] = L"flashgui_shown";  // it may open windows on the desktop of the user
 	inline constexpr DWORD shortest_pause = 250;
 
 	// 0 to 3 are those of the runner. 4 is an abort
@@ -40,7 +41,7 @@ namespace fgui::tests {
 		return std::wstring_view(GetCommandLineW()).substr(0, prefix.size()) == prefix;
 	}
 
-	inline bool is_batch_child() { return started_as(owned_prefix) || started_as(bare_prefix) || started_as(dry_prefix); }
+	inline bool is_batch_child() { return started_as(owned_prefix) || started_as(bare_prefix) || started_as(dry_prefix) || started_as(shown_prefix); }
 
 	namespace refusal {
 		struct s_function {
@@ -576,6 +577,8 @@ namespace fgui::tests {
 				info.lpDesktop = m_desktop_name.data();
 				first = m_desktop_name;
 			}
+			if (!m_options.m_dry && each.m_needs == needs::shown)
+				first = shown_prefix;
 			const bool several = each.m_names.find(' ') != std::string::npos;
 			auto command = first + (several ? L" --several " : L" --case ") + std::wstring(each.m_names.begin(), each.m_names.end());
 			PROCESS_INFORMATION child{};

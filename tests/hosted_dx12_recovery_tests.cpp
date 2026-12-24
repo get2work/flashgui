@@ -1,4 +1,5 @@
 #include "hosted_dx12_cases.h"
+#include "unpaced.h"
 #include <thread>
 
 // hosted d3d12: starting over after a device loss, docs/hosted_rendering_design.md 10.3. d3d12 gives an adapter no new device while
@@ -249,7 +250,7 @@ FGUI_DX12_TEST(hosted_lost_beside_window_dx12) {
 		ComPtr<ID3D12CommandQueue> queue;
 		{
 			c_context context;
-			FGUI_CHECK(initialize(context, 2));
+			FGUI_CHECK(initialize_unpaced(context, 2));
 			const c_dx11_hook failing(host.queue(), { queue_signal }, [&](const std::function<HRESULT()>&, void* const* a) {
 				queue = static_cast<ID3D12CommandQueue*>(a[0]);
 				return E_FAIL;
@@ -290,7 +291,7 @@ FGUI_DX12_TEST(hosted_lost_beside_window_dx12) {
 		// the next window on this thread collects the older one
 		const c_host_scope scope;
 		c_context context;
-		FGUI_CHECK(initialize(context, 2));
+		FGUI_CHECK(initialize_unpaced(context, 2));
 		check_custody(1, 0);
 		context.shutdown();
 	}
@@ -316,7 +317,7 @@ FGUI_DX12_TEST(hosted_beside_window_dx12) {
 				queue = static_cast<ID3D12CommandQueue*>(a[0]);
 				return native();
 			});
-			FGUI_CHECK(initialize(context, 2));
+			FGUI_CHECK(initialize_unpaced(context, 2));
 			context.get_renderer()->begin_frame();
 			context.get_renderer()->draw_quad({ 0, 0 }, { 8, 8 }, opaque);
 			context.get_renderer()->end_frame();
@@ -381,7 +382,7 @@ FGUI_DX12_TEST(hosted_beside_window_dx12) {
 		const c_host_scope scope;
 		queues.clear();
 		c_context context;
-		FGUI_CHECK(initialize(context, 2));
+		FGUI_CHECK(initialize_unpaced(context, 2));
 		check_custody(1, 0);
 		FGUI_CHECK(count_windows() == 1);
 		context.shutdown();
@@ -460,7 +461,7 @@ FGUI_DX12_TEST(hosted_collectors_dx12) {
 		watch.resolve(id);
 		if (by_window) {
 			const c_host_scope scope;
-			FGUI_CHECK(initialize(empty, 2));
+			FGUI_CHECK(initialize_unpaced(empty, 2));
 			empty.shutdown();
 		} else {
 			FGUI_CHECK(initialize_hosted(empty, host.config()) && shutdown_hosted(empty));

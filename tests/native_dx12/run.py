@@ -89,6 +89,10 @@ def census(name, text, known):
 	missed = set(unseen.findall(code))
 	if name in ('flashgui/renderer.cpp', 'flashgui/dx12_custody.cpp'): # GetDpiForWindow and the loader's state
 		missed.discard('GetProcAddress')
+	if name == 'flashgui/window_frame.cpp': # asks for calls that older windows versions lack
+		missed -= {'GetProcAddress', 'LoadLibraryExW'}
+	if name == 'flashgui/frame_pacer.cpp': # the cases switch the pacing off
+		missed -= {'MsgWaitForMultipleObjectsEx'}
 	if traced(name):
 		missed |= {method for method in re.findall(r'->\s*([A-Z]\w+)\s*\(', code) if method not in known} - {'GetBufferPointer', 'GetBufferSize'}
 	if missed:

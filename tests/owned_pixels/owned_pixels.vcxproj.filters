@@ -36,6 +36,9 @@
     <ClInclude Include="..\pixel_scene.h">
       <Filter>fixture</Filter>
     </ClInclude>
+    <ClInclude Include="..\unpaced.h">
+      <Filter>fixture</Filter>
+    </ClInclude>
     <ClInclude Include="readback.h">
       <Filter>fixture</Filter>
     </ClInclude>

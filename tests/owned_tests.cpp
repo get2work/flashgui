@@ -2,6 +2,7 @@
 #include "owned_process.h"
 #include <flashgui_dx11.h>
 #include "../flashgui/resources.h"
+#include "unpaced.h"
 #include <dcomp.h>
 #include <dxgi1_6.h>
 #include <cstdio>
@@ -123,8 +124,8 @@ namespace {
 
 	bool initialize_owned(gpu_api api, HWND host, UINT count, bool composition) {
 		if (api == gpu_api::dx11)
-			return host ? initialize_dx11(host, count, composition) : initialize_dx11(count);
-		return host ? initialize(host, count, composition) : initialize(count);
+			return host ? initialize_dx11(host, count, composition) : initialize_unpaced_dx11(count);
+		return host ? initialize(host, count, composition) : initialize_unpaced(count);
 	}
 
 	void check_binding(gpu_api api, HWND host, bool composition) {

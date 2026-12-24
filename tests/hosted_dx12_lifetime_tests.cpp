@@ -1,4 +1,5 @@
 #include "hosted_dx12_cases.h"
+#include "unpaced.h"
 #include <flashgui_dx11.h>
 #include <thread>
 
@@ -1100,7 +1101,7 @@ FGUI_DX12_TEST(hosted_custody_dx12) {
 		c_context probe;
 		if (by_window) {
 			const c_host_scope scope;
-			FGUI_CHECK(initialize(probe, 2));
+			FGUI_CHECK(initialize_unpaced(probe, 2));
 			probe.shutdown();
 			return;
 		}
@@ -1231,7 +1232,7 @@ namespace {
 		for (int i = 0; i < count; ++i) {
 			const c_host_scope scope;
 			c_context context;
-			FGUI_CHECK(initialize(context, 2));
+			FGUI_CHECK(initialize_unpaced(context, 2));
 			ComPtr<ID3D12Device> device;
 			ComPtr<ID3D12CommandQueue> queue;
 			// every queue shares the table, the host submits nothing meanwhile
@@ -1285,7 +1286,7 @@ FGUI_DX12_TEST(hosted_exhaustion_dx12) {
 		hosted.shutdown();
 		const c_host_scope scope;
 		c_context window_context;
-		FGUI_CHECK(initialize(window_context, 2));
+		FGUI_CHECK(initialize_unpaced(window_context, 2));
 		window_context.shutdown();
 	};
 	const auto forget_ticket = [&](c_dx12_ui& ui) {
