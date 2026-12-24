@@ -1,11 +1,14 @@
 #include "test.h"
 #include "window_backend.h"
+#include "../flashgui/dx11_backend.h"
 #include "../flashgui/dx12_backend.h"
 #include "../flashgui/dx12_custody.h"
+#include "../flashgui/hosted_backend.h"
 #include "../flashgui/window_frame.h"
 #include <flashgui_dx11.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <initializer_list>
@@ -13,6 +16,9 @@
 #include <limits>
 #include <shellapi.h>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <thread>
 
 // the rules of a window of the library, as functions. no window exists here, window_live_tests.cpp has those
@@ -482,6 +488,155 @@ FGUI_TEST(window_shutdown_inside) {
 	}
 }
 
+namespace {
+	// what a call writes for the program to read
+	template <typename fn>
+	std::string told_by(fn&& call) {
+		std::ostringstream told;
+		auto* const before = std::cerr.rdbuf(told.rdbuf());
+		call();
+		std::cerr.rdbuf(before);
+		return told.str();
+	}
+
+	size_t count_of(std::string_view text, std::string_view part) {
+		size_t count = 0;
+		for (auto at = text.find(part); at != text.npos; at = text.find(part, at + part.size()))
+			++count;
+		return count;
+	}
+
+	// true: it refused and said so. false: it did what it is for
+	bool refused_elsewhere(c_context& context) {
+		auto* const renderer = context.get_renderer();
+		const auto told = told_by([&] { std::thread([&] { context.shutdown(); }).join(); });
+		const bool kept = renderer && context.get_renderer() == renderer && context.get_window();
+		FGUI_CHECK(kept ? count_of(told, "another thread") == 1 : !context.get_renderer() && !context.get_window() && told.empty());
+		return kept;
+	}
+}
+
+FGUI_TEST(window_shutdown_drawing) {
+	// from another thread while this one draws, between begin_frame and the end of the frame
+	const HWND hwnd = GetDesktopWindow();
+	enum class way { drawn, skipped, resized, abandoned };
+	for (const auto how : { way::drawn, way::skipped, way::resized, way::abandoned }) {
+		c_context context;
+		FGUI_CHECK(start_shown(context, nullptr, hwnd));
+		auto& renderer = *context.get_renderer();
+		if (how == way::skipped)
+			shown_backend(context).skip(true);
+		if (how == way::resized)
+			context.get_window()->window_proc(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(300, 200));
+		renderer.begin_frame();
+		FGUI_CHECK(refused_elsewhere(context) && refused_elsewhere(context));
+		renderer.draw_quad({ 0, 0 }, { 8, 8 }, { 1.f, 1.f, 1.f, 1.f });
+		how == way::abandoned ? renderer.abandon_frame() : renderer.end_frame();
+		FGUI_CHECK(!refused_elsewhere(context));
+	}
+
+	// a begin that threw has opened nothing
+	{
+		c_context context;
+		FGUI_CHECK(start_shown(context, nullptr, hwnd));
+		shown_backend(context).m_on_begin = [] { throw std::runtime_error("no frame"); };
+		bool threw = false;
+		try {
+			context.get_renderer()->begin_frame();
+		} catch (const std::runtime_error&) {
+			threw = true;
+		}
+		FGUI_CHECK(threw && !refused_elsewhere(context));
+	}
+
+	// nobody draws any more if the thread has ended, even if it left its frame open
+	{
+		c_context context;
+		FGUI_CHECK(start_shown(context, nullptr, hwnd));
+		std::thread([&] { context.get_renderer()->begin_frame(); }).join();
+		FGUI_CHECK(!refused_elsewhere(context));
+	}
+
+	// the thread of the frame itself ends it at once, as ever
+	c_context context;
+	FGUI_CHECK(start_shown(context, nullptr, hwnd));
+	context.get_renderer()->begin_frame();
+	context.shutdown();
+	FGUI_CHECK(!context.get_renderer() && !context.get_window());
+}
+
+FGUI_TEST(window_shutdown_waiting) {
+	// from another thread while the one that draws is in wait_for_frame
+	c_context context;
+	FGUI_CHECK(start_shown(context, nullptr, GetDesktopWindow()));
+	auto& renderer = *context.get_renderer();
+	auto pacing = s_frame_pacing::off();
+	pacing.m_max_fps = 0.2f;
+	pacing.m_wait = frame_wait::manual;
+	FGUI_CHECK(renderer.set_frame_pacing(pacing));
+	std::atomic<bool> drawn = false, waited = false, done = false;
+	std::thread loop([&] {
+		renderer.begin_frame();
+		renderer.end_frame();
+		drawn = true;
+		wait_for_frame({ &context });
+		waited = true;
+		while (!done)
+			Sleep(1);
+	});
+	while (!drawn)
+		Sleep(1);
+	Sleep(100);
+	const auto told = told_by([&] { context.shutdown(); });
+	const bool kept = context.get_renderer() == &renderer;
+	if (kept)
+		renderer.wake();
+	while (!waited)
+		Sleep(1);
+	const auto after = told_by([&] { context.shutdown(); }); // that thread goes on, but has nothing to do with the context any more
+	const bool freed = !context.get_renderer();
+	done = true;
+	loop.join();
+	FGUI_CHECK(kept && count_of(told, "another thread") == 1 && freed && after.empty());
+}
+
+namespace {
+	class c_idle_hosted final : public c_hosted_backend {
+	public:
+		void begin_frame() override {
+			if (m_on_begin)
+				m_on_begin();
+		}
+		void submit(const s_draw_list&) override {}
+		void end_frame() override {}
+		void abandon_frame() override {}
+		texture_handle create_texture(uint32_t, uint32_t, const uint8_t*) override { return 0; }
+		void destroy_texture(texture_handle) override {}
+		uint32_t texture_free_count() const override { return 0; }
+		void shutdown() override {}
+
+		std::function<void()> m_on_begin;
+
+	private:
+		int32_t removed_reason() const noexcept override { return 0; }
+	};
+}
+
+FGUI_TEST(window_shutdown_hosted) {
+	// ok means that everything was released, so not while another thread is in a call
+	c_context context;
+	FGUI_CHECK(s_backend_access::start_window(context, nullptr, GetDesktopWindow(), [](c_window&) -> std::unique_ptr<c_backend> { return std::make_unique<c_idle_hosted>(); }));
+	auto& renderer = *context.get_renderer();
+	auto* const backend = dynamic_cast<c_idle_hosted*>(s_backend_access::get(&renderer));
+	FGUI_CHECK(backend);
+	auto answer = hosted_status::ok;
+	backend->m_on_begin = [&] { (void)told_by([&] { std::thread([&] { answer = shutdown_hosted(context).m_status; }).join(); }); };
+	renderer.begin_frame();
+	renderer.end_frame();
+	FGUI_CHECK(answer == hosted_status::busy && context.get_renderer() == &renderer);
+	FGUI_CHECK(shutdown_hosted(context).m_status == hosted_status::ok && !context.get_renderer());
+}
+
 FGUI_TEST(window_shutdown_elsewhere) {
 	// from another thread while a frame runs. it must learn that nothing was freed
 	c_context context;
@@ -515,21 +670,150 @@ namespace {
 			m_methods.fill(reinterpret_cast<void*>(&fail));
 			m_methods[13] = reinterpret_cast<void*>(&resize_buffers);
 			resizes = 0;
+			answer = E_OUTOFMEMORY;
+			current = this;
 		}
 		IDXGISwapChain3* get() { return reinterpret_cast<IDXGISwapChain3*>(this); }
 
 		static inline int resizes = 0;
+		static inline HRESULT answer = E_OUTOFMEMORY; // of ResizeBuffers
+		static inline c_broken_chain* current = nullptr;
 
 	private:
 		static HRESULT WINAPI fail() { return E_OUTOFMEMORY; }
 		static HRESULT WINAPI resize_buffers() {
 			++resizes;
-			return E_OUTOFMEMORY;
+			return answer;
 		}
 
 		void** m_table = m_methods.data(); // has to be the first member
 		std::array<void*, 40> m_methods;
 	};
+
+	std::unique_ptr<c_dx12_backend> broken_dx12(c_window& target) {
+		auto backend = std::make_unique<c_dx12_backend>(target, D3D_FEATURE_LEVEL_12_0, 2, s_context_config{});
+		backend->set_mode(render_mode::standalone);
+		backend->swapchain = c_broken_chain::current->get();
+		return backend;
+	}
+
+	// d3d11 makes its swapchain together with a device. an explicit instantiation may name private members
+	void give_chain(c_dx11_backend& backend, IDXGISwapChain1* chain, HWND hwnd);
+	template <auto owned, auto used, auto window>
+	struct s_dx11_parts {
+		friend void give_chain(c_dx11_backend& backend, IDXGISwapChain1* chain, HWND hwnd) {
+			(backend.*owned).Attach(chain);
+			backend.*used = chain;
+			backend.*window = hwnd;
+		}
+	};
+	template struct s_dx11_parts<&c_dx11_backend::m_owned_swapchain, &c_dx11_backend::m_swapchain, &c_dx11_backend::m_hwnd>;
+}
+
+FGUI_TEST(window_resize_told) {
+	// std::cerr hears of a failed resize once, not at every try, and of its end
+	const HWND hwnd = GetDesktopWindow();
+	constexpr std::string_view failure = "resize the swapchain buffers", again = "has the size of its window again";
+	c_broken_chain chain;
+	{
+		c_dx11_backend backend;
+		give_chain(backend, chain.get(), hwnd);
+		const auto tries = [&](int count, UINT width) {
+			return told_by([&] {
+				for (int i = 0; i < count; ++i)
+					backend.resize(width, 200);
+			});
+		};
+		auto told = tries(3, 300);
+		FGUI_CHECK(chain.resizes == 3 && count_of(told, failure) == 1 && !count_of(told, again));
+		FGUI_CHECK(!count_of(tries(1, 310), failure)); // another size, still the same trouble
+		chain.answer = S_OK;
+		told = tries(2, 310);
+		FGUI_CHECK(chain.resizes == 5 && count_of(told, again) == 1 && !count_of(told, failure));
+		chain.answer = E_OUTOFMEMORY;
+		FGUI_CHECK(count_of(tries(2, 300), failure) == 1);
+	}
+
+	c_input source;
+	c_window own(false, GetCurrentProcessId(), nullptr, hwnd, source);
+	const auto backend = broken_dx12(own);
+	const auto before = chain.resizes;
+	const auto told = told_by([&] {
+		for (int i = 0; i < 3; ++i)
+			backend->resize(300, 200);
+	});
+	FGUI_CHECK(chain.resizes == before + 3 && count_of(told, failure) == 1 && count_of(told, "recreate the render targets") == 1 && !count_of(told, again));
+}
+
+FGUI_TEST(window_resize_rebuilt) {
+	// targets that a call of the program could not rebuild are tried again like after a new size
+	for (const bool facade : { true, false }) {
+		c_broken_chain chain;
+		c_context context;
+		FGUI_CHECK(s_backend_access::start_window(context, nullptr, GetDesktopWindow(), [](c_window& target) -> std::unique_ptr<c_backend> { return broken_dx12(target); }));
+		auto& renderer = *context.get_renderer();
+		if (facade)
+			FGUI_CHECK(!recreate_swapchain_buffers(context));
+		else
+			renderer.create_resources();
+		FGUI_CHECK(chain.resizes == 1);
+		const auto start = std::chrono::steady_clock::now();
+		while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(300)) {
+			renderer.begin_frame();
+			renderer.end_frame();
+			Sleep(5);
+		}
+		FGUI_CHECK(chain.resizes >= 3 && chain.resizes <= 5);
+	}
+}
+
+FGUI_TEST(window_resize_remembered) {
+	// buffers of the old size must not make the window forget its own, or the next try asks for the old one
+	const HWND hwnd = GetDesktopWindow();
+	c_context context;
+	FGUI_CHECK(start_shown(context, nullptr, hwnd));
+	auto& target = *context.get_window();
+	target.window_proc(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(300, 200));
+	shown_backend(context).fail_resize();
+	FGUI_CHECK(recreate_swapchain_buffers(context) && target.width == 300 && target.height == 200);
+}
+
+FGUI_TEST(window_resize_sleeps) {
+	// between two tries nothing can be drawn, so the loop waits for the next one. a message and a wake still end that at once
+	const HWND hwnd = GetDesktopWindow();
+	c_broken_chain chain;
+	c_input source;
+	c_window own(false, GetCurrentProcessId(), nullptr, hwnd, source);
+	c_renderer renderer(broken_dx12(own), own, source);
+	auto pacing = s_frame_pacing::off();
+	pacing.m_max_fps = 10000.f;
+	FGUI_CHECK(renderer.set_frame_pacing(pacing));
+	const auto frame = [&] {
+		const auto start = std::chrono::steady_clock::now();
+		renderer.begin_frame();
+		renderer.end_frame();
+		return std::chrono::steady_clock::now() - start;
+	};
+	own.window_proc(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(300, 200));
+	int frames = 0;
+	const auto start = std::chrono::steady_clock::now();
+	for (; chain.resizes < 4 && std::chrono::steady_clock::now() - start < std::chrono::seconds(5); ++frames)
+		frame();
+	const auto until = std::chrono::steady_clock::now() - start;
+	FGUI_CHECK(chain.resizes == 4 && until > std::chrono::milliseconds(300) && until < std::chrono::seconds(2) && frames <= 20);
+
+	// the frame of the fourth one slept already, so this one makes the fifth. the sixth is 800 ms away
+	MSG msg{};
+	PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
+	FGUI_CHECK(PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0) && frame() < std::chrono::milliseconds(100));
+	FGUI_CHECK(PeekMessageW(&msg, nullptr, WM_APP, WM_APP, PM_REMOVE));
+	std::thread other([&] {
+		Sleep(30);
+		renderer.wake();
+	});
+	const auto woken = frame();
+	other.join();
+	FGUI_CHECK(woken > std::chrono::milliseconds(20) && woken < std::chrono::milliseconds(200) && chain.resizes == 5);
 }
 
 FGUI_TEST(window_resize_rule) {

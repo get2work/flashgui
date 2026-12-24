@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <crtdbg.h>
 #include <functional>
 #include <limits>
 #include <thread>
@@ -216,6 +217,33 @@ FGUI_TEST(pace_retry_stopped) {
 	clock.m_pacing = rates(60.f);
 	clock.frame(-1.f);
 	FGUI_CHECK(clock.due_in(sixtieth, sixtieth, frame_pace::limited));
+}
+
+FGUI_TEST(pace_next_try) {
+	// a failed resize: nothing can be drawn until the next try, so no frame before that. a wake gives one all the same
+	s_clock clock(rates(0.f, 5.f));
+	clock.settle();
+	clock.frame();
+	clock.m_view.m_stopped = true;
+	clock.m_view.m_next_try = clock.m_now + 300ms;
+	FGUI_CHECK(clock.due_in(10ms, 300ms, frame_pace::stopped)); // messages count after the first 10 ms
+	++clock.m_wakes;
+	FGUI_CHECK(clock.due_in(10ms, 10ms, frame_pace::stopped));
+	--clock.m_wakes;
+	clock.m_view.m_next_try = clock.m_now - 1s;
+	FGUI_CHECK(clock.due_in(10ms, 10ms, frame_pace::stopped));
+
+	// with the old buffers it goes on drawing, and rests at most until then
+	clock.m_view.m_stopped = false;
+	clock.m_view.m_next_try = clock.m_now + 300ms;
+	FGUI_CHECK(clock.due_in(0ns, 0ns, frame_pace::full));
+	clock.frame(-1.f);
+	FGUI_CHECK(clock.due_in(0ns, 300ms, frame_pace::resting));
+	clock.frame(0.1f);
+	FGUI_CHECK(clock.plan().m_latest < clock.m_now + 101ms);
+	clock.frame(-1.f);
+	clock.m_view.m_next_try = clock.m_now - 1s;
+	FGUI_CHECK(clock.due_in(0ns, 10ms, frame_pace::resting)); // never a loop without a pause
 }
 
 FGUI_TEST(pace_two) {
@@ -469,13 +497,16 @@ FGUI_TEST(pace_not_presented) {
 	FGUI_CHECK(seconds_since(start) >= 0.0399 && seconds_since(start) < 0.5);
 	FGUI_CHECK(unseen.frame(-1.f).m_pace == frame_pace::stopped);
 
-	// neither if it goes on with buffers of the old size
+	// with buffers of the old size it can rest, but not for longer than until the next try
 	s_unseen stretched(render_mode::standalone);
 	stretched.m_renderer->set_frame_stats(true);
 	for (int i = 0; i < 4; ++i)
 		stretched.frame(0.f);
 	stretched.m_backend->fail_resize();
-	FGUI_CHECK(stretched.frame(-1.f).m_pace != frame_pace::resting && stretched.frame(-1.f).m_pace == frame_pace::stopped);
+	const auto rest = std::chrono::steady_clock::now();
+	stretched.frame(-1.f);
+	FGUI_CHECK(seconds_since(rest) > 0.02 && seconds_since(rest) < 0.5);
+	FGUI_CHECK(stretched.frame(0.f).m_pace == frame_pace::resting && stretched.m_renderer->time_to_next_frame() == 0.f); // an animation goes on
 
 	// what a host presents is not known here
 	s_unseen hosted(render_mode::hosted);
@@ -585,6 +616,20 @@ FGUI_TEST(pace_manual) {
 	closed->gather(closed);
 	closed->wait_gathered(true);
 	FGUI_CHECK(seconds_since(start) < 0.5);
+}
+
+FGUI_TEST(pace_last_reference) {
+	// the renderer went away during the wait, so the pacer itself holds the last reference and lets go of it at the end
+	auto pacer = std::make_shared<c_frame_pacer>(nullptr, false);
+	const std::weak_ptr<c_frame_pacer> watch = pacer;
+	auto& waiting = *pacer;
+	waiting.gather(std::move(pacer));
+	[[maybe_unused]] const int flags = _CrtSetDbgFlag(_CRTDBG_REPORT_FLAG);
+	_CrtSetDbgFlag(flags | _CRTDBG_DELAY_FREE_MEM_DF); // a freed block is kept, and a write to it shows
+	waiting.wait_gathered(true);
+	const bool untouched = _CrtCheckMemory() != FALSE;
+	_CrtSetDbgFlag(flags);
+	FGUI_CHECK(watch.expired() && untouched);
 }
 
 FGUI_TEST(pace_thread) {

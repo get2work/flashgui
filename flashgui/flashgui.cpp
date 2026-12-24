@@ -15,17 +15,29 @@ namespace fgui {
 	std::unique_ptr<c_window> window;
 	std::unique_ptr<c_renderer> render;
 
+	// one that has ended can leave a frame open. in doubt it still runs, also if another thread has its id by now
+	static bool thread_runs(DWORD id) noexcept {
+		const HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+		if (!thread)
+			return GetLastError() != ERROR_INVALID_PARAMETER;
+		DWORD code = STILL_ACTIVE;
+		const bool runs = GetProcessIdOfThread(thread) == GetCurrentProcessId() && (!GetExitCodeThread(thread, &code) || code == STILL_ACTIVE);
+		CloseHandle(thread);
+		return runs;
+	}
+
 	void c_context::shutdown() noexcept {
-		const uint32_t caller = m_render ? s_backend_access::caller(*m_render).load() : 0;
-		if (caller && caller != GetCurrentThreadId()) {
-			constexpr const char* refused = "[flashgui] shutdown refused: another thread is in a call of the renderer, nothing was freed. End its loop first\n";
+		const auto use = m_render ? s_backend_access::pacer(*m_render)->use().now() : c_renderer_use::s_now{};
+		const bool here = use.m_thread == GetCurrentThreadId();
+		if (use.any() && !here && thread_runs(use.m_thread)) {
+			constexpr const char* refused = "[flashgui] shutdown refused: another thread draws with this context or waits for its next frame, nothing was freed. Join it first\n";
 			OutputDebugStringA(refused);
 			std::cerr << refused;
 			return;
 		}
 
 		// Present and ResizeBuffers deliver messages, their caller still needs all of this
-		m_shutdown_asked = caller != 0;
+		m_shutdown_asked = here && use.m_calls;
 		if (m_shutdown_asked) {
 			OutputDebugStringA("[flashgui] shutdown inside a call of the renderer, the context ends with the next one\n");
 			return;
@@ -325,7 +337,7 @@ namespace fgui {
 		if (!backend || backend->stopped())
 			return false;
 
-		const s_call_mark mark(s_backend_access::caller(*binding.m_render));
+		const s_call_mark mark(s_backend_access::pacer(*binding.m_render)->use());
 
 		// the size comes from the swapchain description, the host may have passed 0x0 to ResizeBuffers
 		backend->resize(0, 0);
@@ -334,7 +346,8 @@ namespace fgui {
 		const bool ready = !backend->stopped() && !backend->is_device_lost() &&
 			backend->get_width() != 0 && backend->get_height() != 0;
 
-		if (ready && binding.m_window)
+		// a library window keeps its own size as long as the buffers do not have it, the next try asks for that
+		if (ready && binding.m_window && !backend->resize_failing())
 			binding.m_window->set_size(backend->get_width(), backend->get_height());
 
 		return ready;
@@ -383,7 +396,7 @@ namespace fgui {
 		c_backend* backend = s_backend_access::get(renderer);
 		if (!backend || s_backend_access::frame_open(*renderer))
 			return false;
-		const s_call_mark mark(s_backend_access::caller(*renderer));
+		const s_call_mark mark(s_backend_access::pacer(*renderer)->use());
 		return backend->recover();
 	}
 

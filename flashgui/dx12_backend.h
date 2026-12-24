@@ -157,7 +157,7 @@ namespace fgui {
 
 		// logs a failed frame call, marks the device lost (and abandons the open frame) when it was removed. true when hr failed.
 		// a contained context asks the device what the failure means and may stop
-		bool frame_failed(HRESULT hr, const char* what);
+		bool frame_failed(HRESULT hr, const char* what, bool repeated = false); // repeated: not on std::cerr again
 
 		// contained contexts only: what stopped it, and the first thing that went wrong, which later failures never replace
 		context_failure failure() const noexcept { return m_failure; }
@@ -200,8 +200,8 @@ namespace fgui {
 		s_custody_entry* m_custody = nullptr; // until shutdown
 		void shutdown_contained() noexcept;
 
-		// resize for a window, which remembers whether that has to be tried again
-		void fit_window(uint32_t window_width, uint32_t window_height);
+		// one attempt. resize remembers whether it has to be tried again
+		void resize_targets(uint32_t new_width, uint32_t new_height);
 
 		// minimized or without a client area. only while it is not closed
 		bool window_empty() const noexcept;

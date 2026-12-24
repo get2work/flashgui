@@ -19,7 +19,7 @@ static void throw_on_failure(HRESULT hr, const char* what) {
 }
 
 // texture creation reports instead of throwing, it runs mid-frame and inside host processes
-static bool failed(HRESULT hr, const char* what) {
+static bool failed(HRESULT hr, const char* what, bool repeated = false) {
 	if (SUCCEEDED(hr))
 		return false;
 
@@ -27,15 +27,17 @@ static bool failed(HRESULT hr, const char* what) {
 	char message[256];
 	_snprintf_s(message, _TRUNCATE, "[flashgui] Failed to %s, HRESULT: %ld\n", what, hr);
 	OutputDebugStringA(message);
-	std::cerr << message;
+	if (!repeated)
+		std::cerr << message;
 	return true;
 }
 
-static void log_error(const char* what) {
+static void log_error(const char* what, bool repeated = false) {
 	char message[256];
 	_snprintf_s(message, _TRUNCATE, "[flashgui] %s\n", what);
 	OutputDebugStringA(message);
-	std::cerr << message;
+	if (!repeated)
+		std::cerr << message;
 }
 
 // for paths that own work the gpu may still use, nothing there may throw
@@ -479,6 +481,22 @@ void c_dx12_backend::resize(uint32_t new_width, uint32_t new_height) {
 		new_height = !empty ? static_cast<uint32_t>(client.bottom) : window ? window->height : target_desc.Height;
 	}
 
+	const auto rejections = m_rejections;
+	resize_targets(new_width, new_height);
+	if (hooked) // its owner resizes it
+		return;
+
+	// a memory limit is no failure: the old size goes on until the window gets another one. after a stop recovery asks for the
+	// size, and begin_frame compares that of a caller's window, for which 0 can still get here
+	if (targets_ready && width == new_width && height == new_height)
+		resize_fits();
+	else if (stopped() || device_lost || (targets_ready && (m_rejections != rejections || !new_width || !new_height)))
+		m_resize_retry.done();
+	else
+		m_resize_retry.failed(new_width, new_height, GetTickCount64());
+}
+
+void c_dx12_backend::resize_targets(uint32_t new_width, uint32_t new_height) {
 	// the new buffers replace the old ones, so only what they need on top is new memory. asked while everything is still in
 	// place: a refusal goes on with the old size, and without targets it picks up the buffers that exist
 	const UINT64 target_bytes = hooked ? 0 : swapchain_size(new_width, new_height);
@@ -504,7 +522,7 @@ void c_dx12_backend::resize(uint32_t new_width, uint32_t new_height) {
 
 		// a refused call leaves the old buffers in place, those are picked up again below. one that really failed has lost
 		// them, then there are no targets until the next resize
-		if (frame_failed(hr, "resize the swapchain buffers") && (device_lost || stopped()))
+		if (frame_failed(hr, "resize the swapchain buffers", resize_failing()) && (device_lost || stopped()))
 			return;
 	}
 
@@ -519,20 +537,8 @@ void c_dx12_backend::resize(uint32_t new_width, uint32_t new_height) {
 		height = 0;
 		if (m_contained)
 			latch_removal(S_OK, "recreate the render targets"); // without targets no later frame would ask
-		log_error((std::string("Failed to recreate the render targets: ") + e.what()).c_str());
+		log_error((std::string("Failed to recreate the render targets: ") + e.what()).c_str(), resize_failing());
 	}
-}
-
-void c_dx12_backend::fit_window(uint32_t window_width, uint32_t window_height) {
-	const auto rejections = m_rejections;
-	resize(window_width, window_height);
-
-	// a memory limit is no failure: the old size goes on until the window gets another one. after a stop recovery asks for the size
-	const bool fits = targets_ready && width == window_width && height == window_height;
-	if (fits || stopped() || device_lost || (targets_ready && m_rejections != rejections))
-		m_resize_retry.done();
-	else
-		m_resize_retry.failed(window_width, window_height, GetTickCount64());
 }
 
 void c_dx12_backend::create_pipeline() {
@@ -580,7 +586,7 @@ void c_dx12_backend::create_pipeline() {
 	}
 }
 
-bool c_dx12_backend::frame_failed(HRESULT hr, const char* what) {
+bool c_dx12_backend::frame_failed(HRESULT hr, const char* what, bool repeated) {
 	if (SUCCEEDED(hr))
 		return false;
 
@@ -592,13 +598,13 @@ bool c_dx12_backend::frame_failed(HRESULT hr, const char* what) {
 		if (m_frame_result.terminal())
 			close_latch({ context_failure::recording_failed, hr, what, 0, 0, m_frame_result.m_slot });
 		else
-			failed(hr, what);
+			failed(hr, what, repeated);
 		return true;
 	}
 
 	// a failed close can come from destructor-driven discard; avoid allocating diagnostics there
 	if (!m_frame_result.terminal())
-		failed(hr, what);
+		failed(hr, what, repeated);
 
 	const HRESULT reason = device ? device->GetDeviceRemovedReason() : S_OK;
 	const bool removed = hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG || FAILED(reason);
@@ -1166,9 +1172,9 @@ void c_dx12_backend::begin_frame() {
 
 		// keep drawing into the old buffers if available, without flushing the queue every frame
 		if (targets_ready && client_width == width && client_height == height)
-			m_resize_retry.done();
+			resize_fits();
 		else if (m_resize_retry.due(client_width, client_height, GetTickCount64())) {
-			fit_window(client_width, client_height);
+			resize(client_width, client_height);
 
 			if (targets_ready)
 				m_window.set_size(width, height);
@@ -1176,7 +1182,7 @@ void c_dx12_backend::begin_frame() {
 	}
 	else if (!hooked) {
 		if (m_window_resized) {
-			fit_window(m_window.width, m_window.height);
+			resize(m_window.width, m_window.height);
 			return;
 		}
 
@@ -1188,8 +1194,8 @@ void c_dx12_backend::begin_frame() {
 		}
 
 		// no second message comes for a size that failed
-		if (m_resize_retry.failing() && m_resize_retry.due(m_window.width, m_window.height, GetTickCount64()))
-			fit_window(m_window.width, m_window.height);
+		if (resize_failing() && m_resize_retry.due(m_window.width, m_window.height, GetTickCount64()))
+			resize(m_window.width, m_window.height);
 	}
 	else if (targets_ready) {
 		// nothing of the host's is held between frames, so it may have resized or replaced its buffers without

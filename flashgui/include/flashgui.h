@@ -59,8 +59,10 @@ namespace fgui {
 		* Keep the host window and external graphics objects alive through shutdown or destruction.
 		* Called by a message handler inside begin_frame, end_frame or another call of the renderer, it frees nothing yet:
 		* is_window_alive turns false, and the next shutdown, initialize or the end of the context does it.
-		* On another thread than the render loop's, end that loop first: c_window::close wakes it. While it is still in a call, also
-		* resting in end_frame, this refuses: a line on std::cerr, get_renderer stays, and nothing may be destroyed yet.
+		* On another thread than the render loop's, join that thread first, c_window::close wakes it. While it has a frame open, is
+		* in a call of the renderer or in wait_for_frame, this refuses: a line on std::cerr, get_renderer stays, and nothing may be
+		* destroyed yet. Between two frames nobody can see whether the loop goes on, so never repeat this or get_renderer until it
+		* works. The destructor does not ask at all.
 		*/
 		void shutdown() noexcept;
 

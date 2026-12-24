@@ -244,7 +244,7 @@ namespace fgui {
 				return result;
 		}
 		context.shutdown();
-		return { hosted_status::ok };
+		return { context.get_renderer() ? hosted_status::busy : hosted_status::ok }; // it refuses while another thread is in a call
 	}
 
 	s_hosted_info get_hosted_info(const c_context& context) noexcept {

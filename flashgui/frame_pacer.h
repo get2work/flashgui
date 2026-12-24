@@ -19,6 +19,7 @@ namespace fgui {
 		bool m_minimized = false, m_covered = false, m_unfocused = false;
 		bool m_stopped = false; // context stopped, the device lost, or the frame was not presented although it could be seen
 		bool m_retry = false;   // the frame was skipped for a resize
+		pace_time m_next_try{}; // a resize failed and is tried again then
 	};
 
 	struct s_pace_plan {
@@ -70,10 +71,53 @@ namespace fgui {
 		bool m_failed = false;   // it should have been presented and was not
 		bool m_occluded = false; // Present said that nobody sees it
 		bool m_may_wait = false; // false for a swapchain of the host
+		std::chrono::milliseconds m_next_try{ -1 }; // from now, after a failed resize. negative: none failed
 	};
 
 	// rounded up, 0 for one that has passed: as a DWORD a negative one would be INFINITE
 	DWORD milliseconds_until(pace_time due, pace_time now) noexcept;
+
+	// which thread is in calls of a renderer or has a frame open. one word, so another thread sees all of it at once
+	class c_renderer_use {
+	public:
+		struct s_now {
+			uint32_t m_thread = 0; // that came last
+			uint32_t m_calls = 0;  // running, one inside of the other
+			bool m_frame = false;
+
+			bool any() const noexcept { return m_calls || m_frame; }
+		};
+
+		s_now now() const noexcept {
+			const uint64_t state = m_state;
+			return { static_cast<uint32_t>(state), static_cast<uint32_t>((state & ~frame_open) >> 32), (state & frame_open) != 0 };
+		}
+		void enter() noexcept {
+			uint64_t state = m_state;
+			while (!m_state.compare_exchange_weak(state, (state & ~thread_bits) + one_call + GetCurrentThreadId())) {}
+		}
+		void leave() noexcept { m_state -= one_call; }
+		void leave(bool open) noexcept {
+			uint64_t state = m_state;
+			while (!m_state.compare_exchange_weak(state, (state & ~frame_open) - one_call + (open ? frame_open : 0))) {}
+		}
+
+	private:
+		static constexpr uint64_t thread_bits = 0xffffffff, one_call = uint64_t(1) << 32, frame_open = uint64_t(1) << 63;
+		std::atomic<uint64_t> m_state = 0;
+	};
+
+	// during a call that can run the window procedure or needs the renderer until its end
+	struct s_call_mark {
+		// frame_open: for the calls that begin or end a frame, read when they end
+		explicit s_call_mark(c_renderer_use& use, const bool* frame_open = nullptr) noexcept : m_use(use), m_frame_open(frame_open) { use.enter(); }
+		~s_call_mark() { m_frame_open ? m_use.leave(*m_frame_open) : m_use.leave(); }
+		s_call_mark(const s_call_mark&) = delete;
+		s_call_mark& operator=(const s_call_mark&) = delete;
+
+		c_renderer_use& m_use;
+		const bool* const m_frame_open;
+	};
 
 	// the schedule of one renderer, what its window looks like, and the wait. render thread unless marked
 	class c_frame_pacer : public std::enable_shared_from_this<c_frame_pacer> {
@@ -91,6 +135,7 @@ namespace fgui {
 		const s_frame_pacing& pacing() const noexcept { return m_pacing; }
 		void redraw_after(float seconds) noexcept { m_redraw_after = seconds; }
 		bool covered() const noexcept { return m_covered; } // as of the last look
+		c_renderer_use& use() noexcept { return m_use; }    // any thread
 
 		// what was waited since the frame before
 		s_pace_wait begin(pace_time now) noexcept;
@@ -99,7 +144,7 @@ namespace fgui {
 
 		float time_left() noexcept; // see c_renderer::time_to_next_frame
 
-		// wait_for_frame: gather the contexts in one of them, then wait there
+		// wait_for_frame: gather the contexts in one of them, then wait there. from the first to the second they are in use
 		void gather(std::shared_ptr<c_frame_pacer> pacer) noexcept;
 		void wait_gathered(bool by_hand) noexcept;
 
@@ -128,6 +173,7 @@ namespace fgui {
 		pace_time m_begun{}, m_begun_before{}; // the last two frames
 		float m_redraw_after = 0.f; // this frame's
 		bool m_stopped = false, m_retry = false, m_failed = false, m_occluded = false;
+		pace_time m_next_try{}; // see s_pace_view
 		bool m_covered = false;
 		bool m_looked = false;
 		pace_time m_look{};
@@ -136,6 +182,7 @@ namespace fgui {
 		HANDLE m_timer = nullptr;
 		bool m_timer_asked = false;
 
+		c_renderer_use m_use;
 		std::atomic<uint64_t> m_wakes = 1; // the first frame counts as one
 		std::atomic<HANDLE> m_event = nullptr;
 		std::atomic<bool> m_focused = false;

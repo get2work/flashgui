@@ -43,7 +43,7 @@ namespace fgui::tests {
 		void set_vsync(bool) override {}
 
 		void skip(bool skipped) { m_stopped = skipped; }
-		void fail_resize() { m_resize_retry.failed(1, 1, 0); }
+		void fail_resize() { m_resize_retry.failed(1, 1, GetTickCount64()); }
 
 		std::function<void()> m_on_begin, m_on_end; // stand for a message that windows delivers inside ResizeBuffers or Present
 		bool m_presents = true;

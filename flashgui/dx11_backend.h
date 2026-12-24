@@ -73,7 +73,7 @@ namespace fgui {
 		s_target_size get_client_size() const;
 		bool resize_owned(s_target_size size);
 		void set_target_size(s_target_size size);
-		bool frame_failed(HRESULT hr, const char* what);
+		bool frame_failed(HRESULT hr, const char* what, bool tell = false); // on std::cerr too
 		bool flush_queue();
 		void poll_gpu_sample(s_frame_stats& stats);
 		s_gpu_sample* begin_gpu_sample(s_frame_stats& stats);

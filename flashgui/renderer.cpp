@@ -337,12 +337,12 @@ void c_renderer::update_target_rect() {
 }
 
 void c_renderer::release_resources() {
-	const s_call_mark mark(m_caller);
+	const s_call_mark mark(m_pacer->use());
 	m_backend->release_resources();
 }
 
 void c_renderer::create_resources() {
-	const s_call_mark mark(m_caller);
+	const s_call_mark mark(m_pacer->use());
 	const c_window* const target = target_window();
 	m_backend->resize(target ? target->width : 0, target ? target->height : 0);
 }
@@ -477,12 +477,21 @@ void c_backend::end_stats(bool abandoned) noexcept {
 	m_stats_active = false;
 }
 
+void c_backend::resize_fits() noexcept {
+	if (m_resize_retry.failing()) {
+		constexpr const char* message = "[flashgui] The swapchain has the size of its window again\n";
+		OutputDebugStringA(message);
+		std::cerr << message;
+	}
+	m_resize_retry.done();
+}
+
 void c_renderer::wait_for_gpu() {
 	m_backend->wait_for_gpu();
 }
 
 void c_renderer::begin_frame() {
-	const s_call_mark mark(m_caller);
+	const s_call_mark mark(m_pacer->use(), &m_frame_open);
 	const auto waits = m_backend->share_waits();
 
 	// backend begin discards any unfinished recording after the cpu drain
@@ -546,7 +555,7 @@ void c_renderer::begin_frame() {
 
 //TODO: optimize by multithreading upload and draw calls, optimize draws as well
 void c_renderer::end_frame() {
-	const s_call_mark mark(m_caller);
+	const s_call_mark mark(m_pacer->use(), &m_frame_open);
 	const bool open = m_frame_open;
 	finish_frame(drain::ended);
 	if (!open)
@@ -560,15 +569,16 @@ void c_renderer::end_frame() {
 	frame.m_stopped = m_backend->stopped() || m_backend->is_device_lost();
 	frame.m_retry = m_resize_frame;
 	frame.m_occluded = result.m_present_hr == DXGI_STATUS_OCCLUDED;
-	frame.m_failed = presents && (m_backend->m_resize_retry.failing() ||
-		(result.m_present != frame_present::presented && result.m_present != frame_present::other_status));
+	frame.m_failed = presents && result.m_present != frame_present::presented && result.m_present != frame_present::other_status;
+	if (presents && m_backend->resize_failing())
+		frame.m_next_try = std::chrono::milliseconds(m_backend->m_resize_retry.left(GetTickCount64()));
 	frame.m_may_wait = presents;
 	m_ended = true;
 	m_pacer->end(frame);
 }
 
 void c_renderer::abandon_frame() {
-	const s_call_mark mark(m_caller);
+	const s_call_mark mark(m_pacer->use(), &m_frame_open);
 	finish_frame(drain::abandoned);
 }
 

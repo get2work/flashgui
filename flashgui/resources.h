@@ -1,7 +1,6 @@
 #pragma once
 #include <Windows.h>
 #include <array>
-#include <atomic>
 #include <stdexcept>
 #include <type_traits>
 
@@ -128,17 +127,6 @@ namespace fgui {
 		std::array<s_slot, texture_capacity> m_slots{};
 	};
 
-	// during a call of a renderer that can run the window procedure
-	struct s_call_mark {
-		explicit s_call_mark(std::atomic<uint32_t>& caller) noexcept : m_caller(caller), m_outer(caller.exchange(GetCurrentThreadId())) {}
-		~s_call_mark() { m_caller = m_outer; }
-		s_call_mark(const s_call_mark&) = delete;
-		s_call_mark& operator=(const s_call_mark&) = delete;
-
-		std::atomic<uint32_t>& m_caller;
-		const uint32_t m_outer;
-	};
-
 	class c_context;
 	struct s_window_desc;
 
@@ -157,10 +145,6 @@ namespace fgui {
 
 		static const std::shared_ptr<c_frame_pacer>& pacer(const c_renderer& renderer) noexcept {
 			return renderer.m_pacer;
-		}
-
-		static std::atomic<uint32_t>& caller(c_renderer& renderer) noexcept {
-			return renderer.m_caller;
 		}
 
 		/*

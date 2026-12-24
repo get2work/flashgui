@@ -52,6 +52,7 @@ namespace fgui {
 
 		void done() noexcept { m_delay = 0; }
 		bool failing() const noexcept { return m_delay != 0; }
+		uint64_t left(uint64_t now) const noexcept { return m_delay && m_at > now ? m_at - now : 0; }
 
 	private:
 		uint32_t m_width = 0, m_height = 0;
@@ -212,6 +213,9 @@ namespace fgui {
 			return result;
 		}
 
+		// the last attempt to give the swapchain its window's size failed, begin_frame tries it again
+		bool resize_failing() const noexcept { return m_resize_retry.failing(); }
+
 		// false while no upload can succeed, so nothing has to be prepared for one
 		bool accepts_uploads() const noexcept { return !m_uploads_stopped; }
 
@@ -227,6 +231,7 @@ namespace fgui {
 
 		// the swapchain does not have the window's size, although it was asked for
 		c_resize_retry m_resize_retry;
+		void resize_fits() noexcept; // ends that, and says so. a failure is reported where it happens, only the first of a row on std::cerr
 
 		// what quarantined the recording
 		int32_t recording_error() const noexcept { return m_frame_result.m_finish_error ? m_frame_result.m_finish_error : m_frame_result.m_reset_error; }

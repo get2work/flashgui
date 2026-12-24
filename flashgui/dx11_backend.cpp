@@ -132,13 +132,15 @@ void c_dx11_backend::set_target_size(s_target_size size) {
 	m_height = size.height;
 }
 
-bool c_dx11_backend::frame_failed(HRESULT hr, const char* what) {
+bool c_dx11_backend::frame_failed(HRESULT hr, const char* what, bool tell) {
 	if (SUCCEEDED(hr))
 		return false;
 
 	char message[240];
 	sprintf_s(message, "[flashgui] DX11: failed to %s, HRESULT: 0x%08X\n", what, static_cast<unsigned>(hr));
 	OutputDebugStringA(message);
+	if (tell)
+		std::cerr << message;
 
 	if (!m_device_lost && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
 		(m_device && FAILED(m_device->GetDeviceRemovedReason())))) {
@@ -412,19 +414,19 @@ void c_dx11_backend::destroy_texture(texture_handle texture) {
 
 bool c_dx11_backend::resize_owned(s_target_size size) {
 	if (size == m_buffer_size) {
-		m_resize_retry.done();
+		resize_fits();
 		return true;
 	}
 
 	// no back buffer or command list survives end_frame or abandon_frame; dxgi synchronizes the resize.
 	const HRESULT hr = m_swapchain->ResizeBuffers(0, size.width, size.height, DXGI_FORMAT_UNKNOWN, m_swapchain_flags);
-	if (frame_failed(hr, "resize the swapchain buffers")) {
+	if (frame_failed(hr, "resize the swapchain buffers", !resize_failing())) {
 		m_resize_retry.failed(size.width, size.height, GetTickCount64());
 		return false;
 	}
 
 	m_buffer_size = size;
-	m_resize_retry.done();
+	resize_fits();
 	return true;
 }
 

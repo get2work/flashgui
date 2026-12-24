@@ -2,7 +2,6 @@
 #include <Windows.h>
 #include <dwrite.h>
 #include <DirectXMath.h>
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -342,7 +341,6 @@ namespace fgui {
 		bool m_skip_frame = false;
 		bool m_resize_frame = false; // the reason was a new size
 		bool m_ended = false; // the last frame went through end_frame
-		std::atomic<uint32_t> m_caller = 0; // thread of a call that runs now. windows can deliver messages inside of it, whose handlers must not free this
 
 		bool m_frame_open = false; // until cpu cleanup completes
 		drain m_drain = drain::none;

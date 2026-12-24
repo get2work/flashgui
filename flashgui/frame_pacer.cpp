@@ -72,7 +72,10 @@ s_pace_plan c_frame_schedule::plan(pace_time now, const s_pace_view& view, uint6
 	if (m_redraw_after != 0.f && !m_frames_left && !view.m_stopped && !woken) {
 		constexpr float most_seconds = 1e8f;
 		const bool endless = m_redraw_after < 0.f || m_redraw_after > most_seconds;
-		add(endless ? forever : m_end + std::chrono::ceil<std::chrono::nanoseconds>(std::chrono::duration<double>(m_redraw_after)), frame_pace::resting);
+		auto due = endless ? forever : m_end + std::chrono::ceil<std::chrono::nanoseconds>(std::chrono::duration<double>(m_redraw_after));
+		if (view.m_next_try != pace_time{}) // the least pause, because one that is overdue can be held up
+			due = (std::min)(due, (std::max)(view.m_next_try, m_start + least_idle));
+		add(due, frame_pace::resting);
 	}
 
 	const auto slow = [&](bool applies, float rate, std::chrono::nanoseconds least, frame_pace pace) {
@@ -86,6 +89,8 @@ s_pace_plan c_frame_schedule::plan(pace_time now, const s_pace_view& view, uint6
 	slow(view.m_covered, pacing.m_covered_fps, least_idle, frame_pace::covered);
 	slow(view.m_minimized, pacing.m_minimized_fps, least_idle, frame_pace::minimized);
 	slow(view.m_stopped, 0.f, least_idle, frame_pace::stopped);
+	if (view.m_stopped && !woken) // nothing can be drawn until then
+		add(view.m_next_try, frame_pace::stopped);
 	return result;
 }
 
@@ -225,6 +230,7 @@ void c_frame_pacer::end(const s_frame_end& frame) noexcept {
 	// one without any pacing counts as a frame too, but does not look at the clock
 	const bool paced = active();
 	const auto now = paced ? std::chrono::steady_clock::now() : m_begun;
+	m_next_try = frame.m_next_try.count() < 0 ? pace_time{} : now + frame.m_next_try;
 	m_schedule.end(now, m_redraw_after);
 	if (!paced || !frame.m_may_wait || m_pacing.m_wait == frame_wait::manual || closed() || plan(now).m_latest <= now)
 		return;
@@ -249,13 +255,16 @@ s_pace_plan c_frame_pacer::plan(pace_time now) noexcept {
 	s_pace_view view;
 	view.m_stopped = m_stopped || m_failed; // the old picture is still there, so the next try must not rest
 	view.m_retry = m_retry;
+	view.m_next_try = m_stopped ? pace_time{} : m_next_try;
 	if (m_hwnd && !m_retry) {
 		// a state without a rate is not asked for, unless it explains why nothing was presented
 		RECT client{};
-		const bool minimized = (m_failed || m_pacing.m_minimized_fps != 0.f) && (IsIconic(m_hwnd) || !IsWindowVisible(m_hwnd) ||
+		const bool minimized = (m_failed || m_next_try != pace_time{} || m_pacing.m_minimized_fps != 0.f) && (IsIconic(m_hwnd) || !IsWindowVisible(m_hwnd) ||
 			!GetClientRect(m_hwnd, &client) || client.right <= 0 || client.bottom <= 0);
 		view.m_minimized = minimized && m_pacing.m_minimized_fps != 0.f;
 		view.m_stopped = m_stopped || (m_failed && !minimized);
+		if (minimized) // no size to take over
+			view.m_next_try = {};
 		view.m_unfocused = m_pacing.m_unfocused_fps != 0.f && !(m_owned ? m_focused.load() : GetForegroundWindow() == GetAncestor(m_hwnd, GA_ROOT));
 		view.m_covered = m_pacing.m_covered_fps != 0.f && !view.m_minimized && look_covered(now);
 	}
@@ -279,8 +288,10 @@ bool c_frame_pacer::look_covered(pace_time now) noexcept {
 
 void c_frame_pacer::gather(std::shared_ptr<c_frame_pacer> pacer) noexcept {
 	try {
-		if (std::find(m_group.begin(), m_group.end(), pacer) == m_group.end())
-			m_group.push_back(std::move(pacer));
+		if (std::find(m_group.begin(), m_group.end(), pacer) != m_group.end())
+			return;
+		m_group.push_back(std::move(pacer));
+		m_group.back()->m_use.enter();
 	} catch (const std::bad_alloc&) {
 		// that one is not waited for
 	}
@@ -356,6 +367,8 @@ void c_frame_pacer::pass_time(pace_time due) noexcept {
 }
 
 void c_frame_pacer::wait_gathered(bool by_hand) noexcept {
+	const auto self = weak_from_this().lock(); // the group can hold the last reference
+
 	// the events exist before any plan reads the count of its wakes
 	std::array<HANDLE, most_events + 1> handles{};
 	DWORD events = 0;
@@ -412,6 +425,8 @@ void c_frame_pacer::wait_gathered(bool by_hand) noexcept {
 		pacer->m_waited.m_ns += waited;
 		if (!pacer->m_waited.m_ns)
 			pacer->m_waited.m_pace = frame_pace::full;
+		if (by_hand)
+			pacer->m_use.leave();
 	}
 	m_group.clear();
 }

@@ -257,9 +257,12 @@ and no real device removal or visible window was tested. The only performance fi
   ([design section 16](hosted_rendering_design.md#16-open-questions-and-limits), question 4).
 - **Threads.** Run `context.shutdown()`, or `window.reset()` with the globals, on the thread that called `initialize`.
   Only `render.reset()` may run elsewhere. Otherwise the window stays visible until that thread initializes again.
-  **End the render loop first**, on whatever thread it runs: `window->close()` also wakes one that rests. While another
-  thread is still in a call of the renderer, `context.shutdown()` refuses: one line on `std::cerr`, `get_renderer()` stays,
-  nothing is freed, and nothing the context uses may be destroyed yet.
+  **Join the render thread first**, on whatever thread the shutdown runs: `window->close()` also wakes one that rests. While
+  another thread draws, from `begin_frame` to the end of the frame, or waits in `end_frame` or `wait_for_frame`,
+  `context.shutdown()` refuses: one line on `std::cerr`, `get_renderer()` stays, nothing is freed, and nothing the context
+  uses may be destroyed yet. **Never poll `shutdown()` or `get_renderer()`:** between two frames nobody can see whether that
+  thread goes on, so the call succeeds and frees what the next frame uses. The destructor of a context and `render.reset()`
+  do not ask at all. A frame left open by a thread that has ended does not count.
 - **DLLs.** A DLL that contains FlashGUI stays loaded while it has such a context, even after `FreeLibrary`. It stays
   loaded until the process exits once a shutdown or a failed `initialize` left unproven work behind, the device was lost,
   or a context became `terminal` for any reason but `recording_failed`. A context that recovered before its shutdown, or
@@ -917,9 +920,10 @@ void fgui::wait_for_frame() noexcept;                                         //
 - **Covered** means that opaque windows hide the whole client area, or that it is on another virtual desktop or outside of all monitors. It is looked up at most every 100 ms.
   A window above that is see-through without telling Windows makes yours slow although it is visible.
 - Several windows on one thread: the thread waits for the earliest. For exact rates of each use `frame_wait::manual` with `wait_for_frame` (`two_windows` in the same file).
-- A stopped context makes at most 100 loops per second, unless its pacing is off. The same if a frame could not be presented although the window can be seen, a failed resize for example:
-  it does not rest then, so that the next try comes, after 50 ms at first and then at most once a second. `get_context_status` stays `healthy` meanwhile, because device and context are: a frame
-  that could not be drawn counts as `m_skipped` in the frame statistics, and each failed try writes a line to `std::cerr`.
+- A stopped context makes at most 100 loops per second, unless its pacing is off. The same if a frame could not be presented although the window can be seen.
+- **A failed resize** is tried again after 50 ms, then after twice as long each time, at most a second. Nothing can be drawn meanwhile, except on D3D12 with buffers of the old size, so the loop waits for
+  the next try. Input, `wake` and closing get through at once, and another size is tried at once. `get_context_status` stays `healthy`, because device and context are: a frame that could not be
+  drawn counts as `m_skipped` in the frame statistics. `std::cerr` tells of the first failure and of the end, the debug output of every try.
 - While a thread rests, nobody asks whether the device was lost. The next frame notices it.
 - Destroying a window **of yours** on another thread than the one that waits does not end a rest. Call `wake` afterwards.
 - `m_pace_wait_ns` and `m_pace` of the [frame statistics](#frame-statistics-flashguiframe_statsh-experimental) tell how long the pacing waited before the frame, and why.
