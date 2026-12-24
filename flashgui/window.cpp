@@ -2,6 +2,9 @@
 #include "include/flashgui/window.h"
 #include "include/flashgui/win32_input.h"
 #include "dx12_custody.h"
+#include "frame_pacer.h"
+#include "mouse_capture.h"
+#include "window_details.h"
 
 using namespace fgui;
 
@@ -25,6 +28,8 @@ void c_window::activate(bool legacy) noexcept {
 }
 
 void c_window::detach() noexcept {
+	if (m_pacer)
+		m_pacer->close();
 	if (!m_pump_thread)
 		return;
 
@@ -46,6 +51,12 @@ void c_window::detach() noexcept {
 
 	if (quit)
 		PostQuitMessage(0);
+}
+
+bool s_window_watch::alive() const noexcept {
+	if (m_custody)
+		return m_custody->m_record.m_window == m_window && m_custody->m_record.m_hwnd == m_hwnd;
+	return GetWindowLongPtrW(m_hwnd, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(m_window);
 }
 
 static bool show_cursor(uint16_t id) {
@@ -95,8 +106,13 @@ LRESULT CALLBACK hk::window_procedure(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
 			target->handle = nullptr;
 			target->detach();
 		}
-		else if (target->window_proc(hwnd, msg, wparam, lparam))
-			return msg == WM_SETCURSOR; // everything else answers 0
+		else {
+			LRESULT result = 0;
+			if (target->handle_message(hwnd, msg, wparam, lparam, result))
+				return result;
+			if (target->window_proc(hwnd, msg, wparam, lparam))
+				return msg == WM_SETCURSOR; // everything else answers 0
+		}
 	}
 	return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
@@ -119,6 +135,7 @@ LRESULT s_window_record::dispatch(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
 		if (msg == WM_NCDESTROY) {
 			m_hwnd = nullptr;
 			if (target) {
+				m_closed = m_destroyed = true; // by its owner or the hook, nothing may be presented to it any more
 				target->handle = nullptr;
 				target->detach();
 			}
@@ -130,8 +147,13 @@ LRESULT s_window_record::dispatch(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
 				return 0;
 			}
 		}
-		else if (target->window_proc(hwnd, msg, wparam, lparam))
-			return msg == WM_SETCURSOR;
+		else {
+			LRESULT result = 0;
+			if (target->handle_message(hwnd, msg, wparam, lparam, result))
+				return result;
+			if (target->window_proc(hwnd, msg, wparam, lparam))
+				return msg == WM_SETCURSOR;
+		}
 	}
 	return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
@@ -186,16 +208,44 @@ c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND 
 c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND in_hwnd, c_input& target)
 	: c_window(create_window, pid, module_handle, in_hwnd, target, nullptr) {}
 
-c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND in_hwnd, c_input& target, s_custody_entry* custody)
+c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND in_hwnd, c_input& target, s_custody_entry* custody, const s_window_desc* desc)
 	: m_input(target), m_custody_slot(custody ? custody->slot() : 0), m_pid(pid), m_hinstance(module_handle), m_owns_window(create_window) {
 
 	if (create_window) {
+		// complete before CreateWindowExW, which already asks for the frame and the limits
+		m_details = std::make_unique<s_window_details>();
+		if (desc) {
+			// one of another thread would join both input queues, and what waits here would hold up its input
+			for (const HWND other : { desc->m_parent, desc->m_owner })
+				if (other && GetWindowThreadProcessId(other, nullptr) != GetCurrentThreadId())
+					throw std::runtime_error("m_parent or m_owner is no window of this thread");
+			m_details->m_desc = *desc;
+		}
+		else {
+			m_details->m_legacy = true;
+			m_details->m_desc.m_scale_with_dpi = false;
+		}
+		m_details->m_title = m_details->m_desc.m_title;
+		m_details->m_desc.m_title = m_details->m_title;
+
+		// d3d11 windows share a class, one for each style
+		auto& class_name = m_details->m_class;
+		class_name = custody ? custody->m_record.m_class : window_class_name;
+		const UINT class_style = m_details->m_desc.m_class_style;
+		if (!custody && class_style != (CS_HREDRAW | CS_VREDRAW)) {
+			wchar_t suffix[16];
+			swprintf_s(suffix, L"_%x", class_style);
+			class_name += suffix;
+		}
+
 		// the destructor does not run for a throwing constructor
 		const auto fail = [&](const char* what) {
 			if (custody)
 				custody->m_record.m_window = nullptr; // its guard cleans up
-			else
-				UnregisterClassW(window_class_name, m_hinstance ? m_hinstance : GetModuleHandle(nullptr));
+			else {
+				destroy_own();
+				UnregisterClassW(class_name.c_str(), m_hinstance ? m_hinstance : GetModuleHandle(nullptr));
+			}
 			throw std::runtime_error(what);
 		};
 
@@ -203,8 +253,8 @@ c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND 
 		wc.cbSize = sizeof(WNDCLASSEXW);
 		wc.lpfnWndProc = custody ? enrolled_procedures[m_custody_slot - 1] : hk::window_procedure; // Set the window procedure
 		wc.hInstance = m_hinstance ? m_hinstance : GetModuleHandle(nullptr); // Use provided instance handle or current module handle
-		wc.lpszClassName = custody ? custody->m_record.m_class : window_class_name; // Set a class name for the window
-		wc.style = CS_HREDRAW | CS_VREDRAW; // Redraw on resize
+		wc.lpszClassName = class_name.c_str(); // Set a class name for the window
+		wc.style = class_style;
 		wc.hCursor = LoadCursor(nullptr, IDC_ARROW); // Set the default cursor
 		wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION); // Set a default icon
 		wc.hIconSm = LoadIcon(nullptr, IDI_APPLICATION); // Set a small icon
@@ -220,7 +270,24 @@ c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND 
 
 		// Adjust so the CLIENT area is exactly width x height
 		RECT rc = { 0, 0, static_cast<LONG>(width), static_cast<LONG>(height) };
-		AdjustWindowRectEx(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0);
+		s_window_styles styles{ WS_OVERLAPPEDWINDOW, 0 };
+		std::wstring title = L"FlashGUI";
+		int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
+		if (desc) {
+			// hidden and roughly right, set_up_window knows the dpi of its monitor
+			styles = window_styles(*desc, false);
+			title = *widen_utf8(desc->m_title);
+			const SIZE client = client_pixels(desc->m_size, 1.f);
+			rc = { 0, 0, client.cx, client.cy };
+			if (desc->m_parent)
+				x = y = 0;
+			else if (desc->m_position || desc->m_center || desc->m_monitor) {
+				const RECT work = monitor_area(first_monitor(*desc)).m_work;
+				x = work.left;
+				y = work.top;
+			}
+		}
+		AdjustWindowRectEx(&rc, styles.m_style, FALSE, styles.m_ex_style);
 
 		if (custody) {
 			custody->m_record.m_class_owned = true;
@@ -228,13 +295,13 @@ c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND 
 		}
 
 		const HWND created = CreateWindowExW(
-			0, // No extended styles
+			styles.m_ex_style,
 			wc.lpszClassName, // Class name	
-			L"FlashGUI", // Window title
-			WS_OVERLAPPEDWINDOW, // Window style
-			CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,   // adjusted width (includes borders)
+			title.c_str(), // Window title
+			styles.m_style, // Window style
+			x, y, rc.right - rc.left,   // adjusted width (includes borders)
 			rc.bottom - rc.top,   // adjusted height (includes title bar + borders)
-			nullptr, // No parent window
+			desc ? (desc->m_parent ? desc->m_parent : desc->m_owner) : nullptr,
 			nullptr, // No menu
 			wc.hInstance, // Use provided instance handle or current module handle
 			custody ? static_cast<void*>(&custody->m_record) : this // becomes the window's user data
@@ -243,11 +310,27 @@ c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND 
 		if (!created || handle != created)
 			fail("Failed to create window");
 
-		ShowWindow(handle, SW_SHOW);
-		if (handle)
-			UpdateWindow(handle);
-		if (!handle)
-			fail("Window closed during creation");
+		if (desc) {
+			const char* const problem = set_up_window(*m_details, { created, this, custody });
+			if (!handle)
+				fail("Window closed during creation");
+			if (problem)
+				fail(problem);
+
+			RECT client{};
+			GetClientRect(handle, &client);
+			width = static_cast<UINT>((std::max)(client.right, 1L));
+			height = static_cast<UINT>((std::max)(client.bottom, 1L));
+			m_needs_resize = false; // there are no buffers yet
+		}
+		else {
+			ShowWindow(handle, SW_SHOW);
+			if (handle)
+				UpdateWindow(handle);
+			if (!handle)
+				fail("Window closed during creation");
+		}
+		note_state(*m_details, handle, false);
 	}
 	else {
 		// attach to the window we were handed, otherwise go looking for one in the target process
@@ -268,15 +351,30 @@ c_window::c_window(bool create_window, DWORD pid, HINSTANCE module_handle, HWND 
 }
 
 c_window::~c_window() {
-	if (s_custody_entry* custody = custody_entry(m_custody_slot)) {
+	s_custody_entry* const custody = custody_entry(m_custody_slot);
+	if (handle && m_owns_window && !(custody && custody->exiting()) && GetWindowThreadProcessId(handle, nullptr) == GetCurrentThreadId())
+		end_hook();
+
+	if (custody) {
+		const HWND hwnd = custody->m_record.m_hwnd;
 		custody->m_record.m_window = nullptr;
 
-		// the loader lock is held, no lock, window or class call from here. the entry stays as it is
-		if (custody->exiting())
+		// the loader lock is held, no lock, window or class call from here. the entry stays as it is, and so do our icons
+		if (custody->exiting()) {
+			(void)m_details.release();
+			c_frame_pacer::leave_to_os();
 			return;
+		}
 
 		detach();
 		custody->detach_window();
+
+		// the entry can keep the window hidden for longer than its icons live
+		if (hwnd && m_details && (m_details->m_icon || m_details->m_desc.m_icon) && GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId() &&
+			GetWindowLongPtrW(hwnd, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(&custody->m_record)) {
+			SendMessageW(hwnd, WM_SETICON, ICON_BIG, 0);
+			SendMessageW(hwnd, WM_SETICON, ICON_SMALL, 0);
+		}
 		return;
 	}
 
@@ -284,15 +382,19 @@ c_window::~c_window() {
 	if (!m_owns_window)
 		return;
 
+	destroy_own();
+
+	// fails while another c_window still has a window of this class, which is what we want
+	UnregisterClassW(m_details->m_class.c_str(), m_hinstance ? m_hinstance : GetModuleHandle(nullptr));
+}
+
+void c_window::destroy_own() noexcept {
 	if (handle && GetWindowLongPtrW(handle, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(this)) {
 		const HWND hwnd = handle;
 		SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
 		handle = nullptr;
 		DestroyWindow(hwnd);
 	}
-
-	// fails while another c_window still has a window of this class, which is what we want
-	UnregisterClassW(window_class_name, m_hinstance ? m_hinstance : GetModuleHandle(nullptr));
 }
 
 // the host's WM_SIZE never reaches us
@@ -313,11 +415,7 @@ LRESULT c_window::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 		return msg == WM_CLOSE;
 
 	// hiding or destroying a window runs hooks and other windows' handlers, one of them can shut this context down
-	const auto alive = [&] {
-		if (custody)
-			return custody->m_record.m_window == this && custody->m_record.m_hwnd == hwnd;
-		return GetWindowLongPtrW(hwnd, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(this);
-	};
+	const auto alive = [watch = s_window_watch{ hwnd, this, custody }] { return watch.alive(); };
 
 	switch (msg) {
 	case WM_CLOSE:
@@ -327,6 +425,13 @@ LRESULT c_window::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 				// queued work can still present here, ~c_window destroys it once that is settled
 				custody->m_record.m_closed = true;
 				ShowWindow(hwnd, SW_HIDE);
+				if (!alive())
+					return 1;
+				// destroying it would take its owned windows along, hiding does not
+				ShowOwnedPopups(hwnd, FALSE);
+				if (!alive())
+					return 1;
+				end_hook();
 				if (!alive())
 					return 1;
 
@@ -383,13 +488,10 @@ LRESULT c_window::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 			m_input.cancel(input_cancel::source_change);
 	}
 
-	// an up's wparam has the buttons still held
-	if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN)
+	const auto change = detail::capture_for(msg, wparam);
+	if (change == detail::capture_change::take)
 		SetCapture(hwnd);
-	else if ((msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP || msg == WM_XBUTTONUP) &&
-		!(GET_KEYSTATE_WPARAM(wparam) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2)) && GetCapture() == hwnd)
-		ReleaseCapture();
-	else if (msg == WM_KILLFOCUS && GetCapture() == hwnd)
+	else if (change == detail::capture_change::release && GetCapture() == hwnd)
 		ReleaseCapture();
 
 	return 0;

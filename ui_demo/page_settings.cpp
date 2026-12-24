@@ -11,9 +11,13 @@ using namespace fgui;
 
 static constexpr const char* scale_names[] = { "As the monitor", "100 %", "125 %", "150 %", "175 %", "200 %" };
 static constexpr float scales[] = { 0.f, 1.f, 1.25f, 1.5f, 1.75f, 2.f };
+static constexpr const char* limit_names[] = { "None", "30 per second", "60 per second", "120 per second", "144 per second", "240 per second" };
+static constexpr float limits[] = { 0.f, 30.f, 60.f, 120.f, 144.f, 240.f };
 static constexpr const char* theme_names[] = { "Azure", "Slate", "Vermilion", "Basalt", "Cinder", "Tundra", "Nebula", "Mint" };
 static constexpr ui_preset themes[] = { default_ui_preset, ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint };
 static_assert(std::size(themes) == std::size(theme_names));
+
+float frame_limit(const s_settings_page& page) { return limits[page.m_limit]; }
 
 s_ui_style make_style(const s_settings_page& page) {
 	auto palette = make_palette(themes[page.m_theme]);
@@ -30,12 +34,17 @@ s_ui_style make_style(const s_settings_page& page) {
 	return style;
 }
 
-// both take it over at their next begin_frame
+// both take it over at their next begin_frame, the limit counts from the next end_frame on
 static void apply_settings(c_ui_context& ui, const s_settings_page& page) {
 	if (page.m_scale)
 		ui.renderer().set_dpi_scale(scales[page.m_scale]);
 	else
 		ui.renderer().use_window_dpi();
+
+	auto pacing = ui.renderer().frame_pacing();
+	pacing.m_max_fps = frame_limit(page);
+	ui.renderer().set_frame_pacing(pacing);
+
 	ui.set_style(make_style(page));
 }
 
@@ -78,17 +87,20 @@ static bool draw_reset(c_ui_context& ui, s_gallery& gallery) {
 	return true;
 }
 
-static void draw_drawing(c_ui_context& ui, s_gallery& gallery) {
+static bool draw_drawing(c_ui_context& ui, s_gallery& gallery) {
 	auto group = ui.group("drawing", "Drawing");
 	if (!group)
-		return;
+		return false;
 
-	// off: draws all the time, at the frame limit of pace.h
-	note(gallery, "Sleep", ui.checkbox("sleep", "Draw only when something changes", gallery.m_settings.m_sleep));
+	auto& page = gallery.m_settings;
+	const bool changed = note(gallery, "Limit", ui.combo("limit", "Frame limit", page.m_limit, limit_names)).m_changed;
+	// off: draws all the time, as fast as the limit allows
+	note(gallery, "Sleep", ui.checkbox("sleep", "Draw only when something changes", page.m_sleep));
 	const auto& frame = gallery.m_frame;
 	char text[80];
 	std::snprintf(text, sizeof(text), "Frame %llu:  work %.2f ms, ui %.2f ms", static_cast<unsigned long long>(frame.m_count), frame.m_work_ms, frame.m_ui_ms);
 	ui.label(text, { ui_color::text_secondary });
+	return changed;
 }
 
 void draw_settings(c_ui_context& ui, s_gallery& gallery) {
@@ -97,7 +109,7 @@ void draw_settings(c_ui_context& ui, s_gallery& gallery) {
 		auto columns = ui.columns(2);
 		changed |= draw_sizes(ui, gallery);
 		changed |= draw_theme(ui, gallery);
-		draw_drawing(ui, gallery);
+		changed |= draw_drawing(ui, gallery);
 	}
 	changed |= draw_reset(ui, gallery);
 	if (changed)

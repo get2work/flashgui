@@ -87,8 +87,6 @@ namespace fgui {
 		UINT m_swapchain_flags = 0;
 		UINT m_sync_interval = 1;
 		s_target_size m_buffer_size;
-		s_target_size m_failed_size;
-		ULONGLONG m_resize_retry = 0;
 		uint32_t m_width = 0;
 		uint32_t m_height = 0;
 		bool m_targets_released = false;

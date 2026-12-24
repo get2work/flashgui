@@ -85,21 +85,6 @@ static bool parse_options(const char* cmd_line, std::string& backend, bool& stat
 	return !stats_mode || !backend.empty();
 }
 
-static bool fix_card_size(HWND hwnd) {
-	// resizing changes the scissors and can eliminate the clipped runs
-	WINDOWINFO info{};
-	info.cbSize = sizeof(info);
-	if (!GetWindowInfo(hwnd, &info))
-		return false;
-
-	info.dwStyle &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
-	RECT rect = { 0, 0, 800, 600 };
-	return AdjustWindowRectEx(&rect, info.dwStyle, FALSE, info.dwExStyle) &&
-		SetWindowLongPtrW(hwnd, GWL_STYLE, info.dwStyle) &&
-		SetWindowPos(hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
-			SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-}
-
 static void report_stats(bool dx11, const fgui::s_frame_stats& stats) {
 	std::cout << "[stats] " << (dx11 ? "DX11" : "DX12") << " renderer_frame=" << stats.m_frame_id
 		<< " recorded_instances=" << stats.m_instances << " indexed_draws=" << stats.m_draw_calls
@@ -182,10 +167,13 @@ int __stdcall WinMain(_In_ HINSTANCE h_instance, _In_opt_ HINSTANCE, _In_ LPSTR 
 	if (!(dx11 ? fgui::initialize_dx11() : fgui::initialize()))
 		return 1;
 
-	if (stats_mode && !fix_card_size(fgui::window->handle)) {
-		const DWORD error = GetLastError();
-		std::cerr << "[stats] Could not fix test card size: " << error << '\n';
-		return 1;
+	if (stats_mode) {
+		// resizing changes the scissors and can eliminate the clipped runs
+		if (!fgui::window->set_resizable(false)) {
+			std::cerr << "[stats] Could not fix test card size\n";
+			return 1;
+		}
+		fgui::render->set_frame_pacing(fgui::s_frame_pacing::off()); // a covered window counts like any other
 	}
 
 	// enumerate fonts

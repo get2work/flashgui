@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "include/flashgui.h"
 #include "dx11_backend.h"
 
 using namespace fgui;
@@ -92,7 +93,8 @@ void c_dx11_backend::create_owned_swapchain(UINT buffer_count, bool per_pixel_al
 	if (per_pixel_alpha) {
 		throw_on_failure(factory->CreateSwapChainForComposition(m_device.Get(), &desc, nullptr, &m_owned_swapchain), "create the composition swapchain");
 		throw_on_failure(DCompositionCreateDevice(dxgi_device.Get(), IID_PPV_ARGS(&m_dcomp_device)), "create the DirectComposition device");
-		throw_on_failure(m_dcomp_device->CreateTargetForHwnd(m_hwnd, TRUE, &m_dcomp_target), "create the DirectComposition target");
+		// above gdi content of the host's window. ours has none, and the picture lies below its child windows
+		throw_on_failure(m_dcomp_device->CreateTargetForHwnd(m_hwnd, mode() != render_mode::standalone, &m_dcomp_target), "create the DirectComposition target");
 		throw_on_failure(m_dcomp_device->CreateVisual(&m_dcomp_visual), "create the DirectComposition visual");
 		throw_on_failure(m_dcomp_visual->SetContent(m_owned_swapchain.Get()), "set the composition swapchain content");
 		throw_on_failure(m_dcomp_target->SetRoot(m_dcomp_visual.Get()), "set the root visual");
@@ -227,16 +229,14 @@ void c_dx11_backend::begin_frame() {
 		return;
 	if (IsIconic(m_hwnd) || rect.right <= 0 || rect.bottom <= 0) {
 		// without a present, nothing else throttles the owned swapchain's loop
-		if (m_owned_swapchain && IsWindow(m_hwnd))
+		if (m_owned_swapchain && !m_paced && IsWindow(m_hwnd))
 			Sleep(10);
 		return;
 	}
 
 	const s_target_size client{ static_cast<UINT>(rect.right), static_cast<UINT>(rect.bottom) };
-	if (m_owned_swapchain && !(client == m_buffer_size)) {
-		if ((client == m_failed_size && GetTickCount64() < m_resize_retry) || !resize_owned(client))
-			return;
-	}
+	if (m_owned_swapchain && (!m_resize_retry.due(client.width, client.height, GetTickCount64()) || !resize_owned(client)))
+		return;
 
 	if (!m_deferred && frame_failed(m_device->CreateDeferredContext(0, &m_deferred), "recreate the deferred context"))
 		return;
@@ -411,19 +411,20 @@ void c_dx11_backend::destroy_texture(texture_handle texture) {
 }
 
 bool c_dx11_backend::resize_owned(s_target_size size) {
-	if (size == m_buffer_size)
+	if (size == m_buffer_size) {
+		m_resize_retry.done();
 		return true;
+	}
 
 	// no back buffer or command list survives end_frame or abandon_frame; dxgi synchronizes the resize.
 	const HRESULT hr = m_swapchain->ResizeBuffers(0, size.width, size.height, DXGI_FORMAT_UNKNOWN, m_swapchain_flags);
 	if (frame_failed(hr, "resize the swapchain buffers")) {
-		m_failed_size = size;
-		m_resize_retry = GetTickCount64() + 250;
+		m_resize_retry.failed(size.width, size.height, GetTickCount64());
 		return false;
 	}
 
 	m_buffer_size = size;
-	m_failed_size = {};
+	m_resize_retry.done();
 	return true;
 }
 
@@ -504,7 +505,7 @@ void c_dx11_backend::shutdown() {
 	m_owned_swapchain.Reset();
 	m_swapchain_flags = 0;
 	m_buffer_size = {};
-	m_failed_size = {};
+	m_resize_retry.done();
 
 	release_pipeline();
 	m_gpu_timing = {};

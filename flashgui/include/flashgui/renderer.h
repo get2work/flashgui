@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <dwrite.h>
 #include <DirectXMath.h>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -11,6 +12,7 @@
 
 #include "draw_list.h"
 #include "drawing.h"
+#include "frame_pacing.h"
 #include "frame_stats.h"
 #include "handles.h"
 #include "vec2.h"
@@ -18,6 +20,7 @@
 namespace fgui {
 	class c_backend;
 	class c_fonts;
+	class c_frame_pacer;
 	class c_input;
 	class c_resources;
 	class c_window;
@@ -271,6 +274,34 @@ namespace fgui {
 		* @return false until a profiled frame ends or is abandoned.
 		*/
 		bool get_frame_stats(s_frame_stats& out) const;
+
+		/*
+		* @brief Render thread only, applies from the next end_frame or wait on. In every mode as given, also for a window of yours.
+		* @return false for a rate that is neither 0 nor within 0.1 to 10000, the old pacing stays.
+		*/
+		bool set_frame_pacing(const s_frame_pacing& pacing) noexcept;
+		const s_frame_pacing& frame_pacing() const noexcept;
+
+		/*
+		* @param seconds - how long the picture stays as it is: s_ui_output::m_redraw_after. 0: it moves. Negative: until something
+		* happens. NaN counts as 0.
+		* @brief Before end_frame, for this frame only: nothing new to see, so the next one may wait that long. A message to the window
+		* or wake ends it. After one the next three frames come without it, because a ui can need them to show what changed. Input
+		* that does not come from the window has to call wake. A lost device is only noticed by the next frame.
+		*/
+		void redraw_after(float seconds) noexcept;
+
+		/*
+		* @return Seconds until the next frame is due, 0: now. Negative: not before something happens, or the window was closed. For a
+		* host with a loop of its own and for frame_wait::manual. Render thread only, never waits.
+		*/
+		float time_to_next_frame() const noexcept;
+
+		/*
+		* @brief From any thread while the renderer exists: there is something new to show. m_max_fps still holds.
+		* Call it also after you destroyed a window of yours on another thread than this one's, nothing else would end a rest.
+		*/
+		void wake() noexcept;
 	private:
 
 		enum shape_type : int {
@@ -309,6 +340,9 @@ namespace fgui {
 
 		// skips drawing and submission during resize, quarantine or interrupted cleanup
 		bool m_skip_frame = false;
+		bool m_resize_frame = false; // the reason was a new size
+		bool m_ended = false; // the last frame went through end_frame
+		std::atomic<uint32_t> m_caller = 0; // thread of a call that runs now. windows can deliver messages inside of it, whose handlers must not free this
 
 		bool m_frame_open = false; // until cpu cleanup completes
 		drain m_drain = drain::none;
@@ -345,5 +379,6 @@ namespace fgui {
 		std::unique_ptr<c_backend> m_backend;
 		std::unique_ptr<c_resources> m_resources;
 		std::unique_ptr<c_fonts> m_fonts; // borrows the backend and the resource table
+		std::shared_ptr<c_frame_pacer> m_pacer; // shared with the window, the globals can be reset in any order
 	};
 }

@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 
+#include "frame_pacing.h"
+
 namespace fgui {
 
 	/*
@@ -44,5 +46,10 @@ namespace fgui {
 		bool m_skipped; // ended without submission
 
 		uint64_t m_draw_list_capacity_bytes; // reserved CPU instance and command storage, excluding allocator overhead
+
+		// before this frame began, so it is no part of m_cpu_ns: what the pacing waited, in end_frame or wait_for_frame, and why.
+		// a wait of your own is not in it, and the wait for vsync is m_present_ns
+		uint64_t m_pace_wait_ns;
+		frame_pace m_pace;
 	};
 }

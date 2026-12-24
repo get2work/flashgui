@@ -4,7 +4,9 @@
 #include "dx11_backend.h"
 #include "dx12_backend.h"
 #include "dx12_custody.h"
+#include "frame_pacer.h"
 #include "resources.h"
+#include "window_frame.h"
 
 // link at the consumer, rather than merging two import libraries into flashgui.lib
 #pragma comment(lib, "d3d11.lib")
@@ -14,6 +16,20 @@ namespace fgui {
 	std::unique_ptr<c_renderer> render;
 
 	void c_context::shutdown() noexcept {
+		const uint32_t caller = m_render ? s_backend_access::caller(*m_render).load() : 0;
+		if (caller && caller != GetCurrentThreadId()) {
+			constexpr const char* refused = "[flashgui] shutdown refused: another thread is in a call of the renderer, nothing was freed. End its loop first\n";
+			OutputDebugStringA(refused);
+			std::cerr << refused;
+			return;
+		}
+
+		// Present and ResizeBuffers deliver messages, their caller still needs all of this
+		m_shutdown_asked = caller != 0;
+		if (m_shutdown_asked) {
+			OutputDebugStringA("[flashgui] shutdown inside a call of the renderer, the context ends with the next one\n");
+			return;
+		}
 		m_render.reset();
 		m_window.reset();
 	}
@@ -24,14 +40,26 @@ namespace fgui {
 		std::unique_ptr<c_renderer>& m_render;
 		s_context_config m_config;
 		bool m_legacy;
+		bool m_ending = false; // its shutdown waits for a call of the renderer to return
 
 		s_context_binding() : m_input(input), m_window(window), m_render(render), m_config{}, m_legacy(true) {}
 		explicit s_context_binding(c_context& context) : m_input(context.m_input), m_window(context.m_window),
 			m_render(context.m_render), m_config(context.m_config), m_legacy(false) {}
 
+		// for a new initialization, which first completes a shutdown that was asked for
+		static s_context_binding fresh(c_context& context) {
+			if (context.m_shutdown_asked)
+				context.shutdown();
+			s_context_binding binding(context);
+			binding.m_ending = context.m_shutdown_asked;
+			return binding;
+		}
+
 		c_backend* backend() const noexcept {
 			return s_backend_access::get(m_render.get());
 		}
+
+		static bool shutdown_asked(const c_context& context) noexcept { return context.m_shutdown_asked; }
 
 		bool valid_config() const {
 			if (fgui::valid_config(m_config))
@@ -47,9 +75,16 @@ namespace fgui {
 			return m_window && current && !current->stopped();
 		}
 
+		static bool valid_desc(const s_window_desc* desc) {
+			const char* const error = desc ? window_desc_error(*desc) : nullptr;
+			if (error)
+				std::cerr << "[flashgui] Invalid window description: " << error << std::endl;
+			return !error;
+		}
+
 		// a constructed window takes the reservation over and outlives the backend
-		std::unique_ptr<c_window> make_window(bool create_window, HWND hwnd, c_custody_guard& custody) const {
-			std::unique_ptr<c_window> target(new c_window(create_window, GetCurrentProcessId(), GetModuleHandleW(nullptr), hwnd, m_input, custody.get()));
+		std::unique_ptr<c_window> make_window(bool create_window, HWND hwnd, c_custody_guard& custody, const s_window_desc* desc) const {
+			std::unique_ptr<c_window> target(new c_window(create_window, GetCurrentProcessId(), GetModuleHandleW(nullptr), hwnd, m_input, custody.get(), desc));
 			custody.release();
 			return target;
 		}
@@ -58,6 +93,17 @@ namespace fgui {
 			m_window = std::move(target);
 			m_render = std::move(renderer);
 			m_window->activate(m_legacy);
+		}
+
+		// a window of the library, once everything else is ready. showing it can run code that ends the context
+		void start(const s_window_desc* desc) const {
+			m_render->set_frame_pacing({});
+			if (desc && desc->m_scale_with_dpi)
+				m_render->use_window_dpi();
+			if (desc)
+				m_window->show_first();
+			for (int i = 0; i < 2 && m_window; ++i)
+				m_window->publish_state(false); // the second time without what the setup changed
 		}
 	};
 
@@ -70,18 +116,20 @@ namespace fgui {
 	}
 
 	template <typename t_backend, typename t_make_backend>
-	static bool initialize_renderer(s_context_binding binding, bool create_window, HWND hwnd, t_make_backend make_backend, bool contained = false) {
+	static bool initialize_renderer(s_context_binding binding, bool create_window, HWND hwnd, t_make_backend make_backend, bool contained = false,
+		const s_window_desc* desc = nullptr) {
 		if (binding.m_render)
-			return binding.active<t_backend>();
+			return !binding.m_ending && binding.active<t_backend>();
 
 		if (binding.m_window) {
 			std::cerr << "[flashgui] Reset the previous window before initializing" << std::endl;
 			return false;
 		}
 
-		if (!binding.valid_config())
+		if (!binding.valid_config() || !binding.valid_desc(desc))
 			return false;
 
+		c_monitor_dpi dpi(desc && desc->m_dpi == window_dpi::per_monitor);
 		try {
 			c_custody_guard custody;
 			if (contained && !custody.reserve())
@@ -90,7 +138,7 @@ namespace fgui {
 			// outlives the window and the renderer, so that the unwinding of a failed setup gets what its uploads left
 			const auto waits = contained ? c_wait_budget(custody.get()->m_budget, binding.m_config.m_wait_timeout_ms) : c_wait_budget();
 
-			auto target = binding.make_window(create_window, hwnd, custody);
+			auto target = binding.make_window(create_window, hwnd, custody, desc);
 			auto renderer = std::make_unique<c_renderer>(make_backend(*target), *target, binding.m_input, binding.m_config);
 			renderer->initialize();
 			if (!validate_window(target->handle))
@@ -100,6 +148,12 @@ namespace fgui {
 			if (binding.m_render || binding.m_window)
 				return binding.active<t_backend>();
 			binding.publish(std::move(target), std::move(renderer));
+			if (!create_window)
+				return true;
+			binding.start(desc);
+			if (!binding.active<t_backend>())
+				return false;
+			dpi.keep();
 			return true;
 		}
 		catch (const std::exception& ex) {
@@ -112,7 +166,8 @@ namespace fgui {
 		return false;
 	}
 
-	static bool initialize_dx12_renderer(s_context_binding binding, bool create_window, HWND hwnd, UINT buffer_count, bool per_pixel_alpha) {
+	static bool initialize_dx12_renderer(s_context_binding binding, bool create_window, HWND hwnd, UINT buffer_count, bool per_pixel_alpha,
+		const s_window_desc* desc = nullptr) {
 		if (!create_window && !validate_window(hwnd))
 			return false;
 
@@ -122,7 +177,7 @@ namespace fgui {
 			backend->set_mode(create_window ? render_mode::standalone : render_mode::caller_window);
 			backend->initialize();
 			return backend;
-		}, create_window);
+		}, create_window, desc);
 	}
 
 	static bool initialize_external_dx12(s_context_binding binding, UINT buffer_count, IDXGISwapChain3* swapchain,
@@ -156,12 +211,24 @@ namespace fgui {
 		});
 	}
 
+	bool s_backend_access::start_window(c_context& context, const s_window_desc* desc, HWND hwnd, std::unique_ptr<c_backend> (*make)(c_window& target)) {
+		return initialize_renderer<c_backend>(s_context_binding::fresh(context), !hwnd, hwnd, make, false, desc);
+	}
+
 	bool initialize(UINT buffer_count) {
 		return initialize_dx12_renderer({}, true, nullptr, buffer_count, false);
 	}
 
 	bool initialize(c_context& context, UINT buffer_count) {
-		return initialize_dx12_renderer(s_context_binding(context), true, nullptr, buffer_count, false);
+		return initialize_dx12_renderer(s_context_binding::fresh(context), true, nullptr, buffer_count, false);
+	}
+
+	bool initialize(const s_window_desc& desc, UINT buffer_count) {
+		return initialize_dx12_renderer({}, true, nullptr, buffer_count, desc.m_transparent, &desc);
+	}
+
+	bool initialize(c_context& context, const s_window_desc& desc, UINT buffer_count) {
+		return initialize_dx12_renderer(s_context_binding::fresh(context), true, nullptr, buffer_count, desc.m_transparent, &desc);
 	}
 
 	bool initialize(HWND hwnd, UINT buffer_count, bool per_pixel_alpha) {
@@ -169,7 +236,7 @@ namespace fgui {
 	}
 
 	bool initialize(c_context& context, HWND hwnd, UINT buffer_count, bool per_pixel_alpha) {
-		return initialize_dx12_renderer(s_context_binding(context), false, hwnd, buffer_count, per_pixel_alpha);
+		return initialize_dx12_renderer(s_context_binding::fresh(context), false, hwnd, buffer_count, per_pixel_alpha);
 	}
 
 	bool initialize(UINT buffer_count, IDXGISwapChain3* swapchain, ID3D12CommandQueue* cmd_queue, HWND in_hwnd) {
@@ -177,11 +244,11 @@ namespace fgui {
 	}
 
 	bool initialize(c_context& context, UINT buffer_count, IDXGISwapChain3* swapchain, ID3D12CommandQueue* cmd_queue, HWND in_hwnd) {
-		return initialize_external_dx12(s_context_binding(context), buffer_count, swapchain, cmd_queue, in_hwnd);
+		return initialize_external_dx12(s_context_binding::fresh(context), buffer_count, swapchain, cmd_queue, in_hwnd);
 	}
 
 	static bool initialize_dx11_renderer(s_context_binding binding, bool create_window, HWND hwnd, UINT buffer_count,
-		bool per_pixel_alpha, IDXGISwapChain* swapchain = nullptr) {
+		bool per_pixel_alpha, IDXGISwapChain* swapchain = nullptr, const s_window_desc* desc = nullptr) {
 		if (!create_window && !validate_window(hwnd))
 			return false;
 
@@ -190,7 +257,7 @@ namespace fgui {
 			backend->set_mode(create_window ? render_mode::standalone : swapchain ? render_mode::external : render_mode::caller_window);
 			backend->initialize(target.handle, buffer_count, per_pixel_alpha, swapchain);
 			return backend;
-		});
+		}, false, desc);
 	}
 
 	static bool initialize_external_dx11(s_context_binding binding, UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd) {
@@ -216,7 +283,15 @@ namespace fgui {
 	}
 
 	bool initialize_dx11(c_context& context, UINT buffer_count) {
-		return initialize_dx11_renderer(s_context_binding(context), true, nullptr, buffer_count, false);
+		return initialize_dx11_renderer(s_context_binding::fresh(context), true, nullptr, buffer_count, false);
+	}
+
+	bool initialize_dx11(const s_window_desc& desc, UINT buffer_count) {
+		return initialize_dx11_renderer({}, true, nullptr, buffer_count, desc.m_transparent, nullptr, &desc);
+	}
+
+	bool initialize_dx11(c_context& context, const s_window_desc& desc, UINT buffer_count) {
+		return initialize_dx11_renderer(s_context_binding::fresh(context), true, nullptr, buffer_count, desc.m_transparent, nullptr, &desc);
 	}
 
 	bool initialize_dx11(HWND hwnd, UINT buffer_count, bool per_pixel_alpha) {
@@ -224,7 +299,7 @@ namespace fgui {
 	}
 
 	bool initialize_dx11(c_context& context, HWND hwnd, UINT buffer_count, bool per_pixel_alpha) {
-		return initialize_dx11_renderer(s_context_binding(context), false, hwnd, buffer_count, per_pixel_alpha);
+		return initialize_dx11_renderer(s_context_binding::fresh(context), false, hwnd, buffer_count, per_pixel_alpha);
 	}
 
 	bool initialize_dx11(UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd) {
@@ -232,7 +307,7 @@ namespace fgui {
 	}
 
 	bool initialize_dx11(c_context& context, UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd) {
-		return initialize_external_dx11(s_context_binding(context), buffer_count, swapchain, hwnd);
+		return initialize_external_dx11(s_context_binding::fresh(context), buffer_count, swapchain, hwnd);
 	}
 
 	void release_swapchain_buffers() {
@@ -249,6 +324,8 @@ namespace fgui {
 		c_backend* backend = binding.backend();
 		if (!backend || backend->stopped())
 			return false;
+
+		const s_call_mark mark(s_backend_access::caller(*binding.m_render));
 
 		// the size comes from the swapchain description, the host may have passed 0x0 to ResizeBuffers
 		backend->resize(0, 0);
@@ -276,7 +353,7 @@ namespace fgui {
 	}
 
 	bool is_window_alive(const c_context& context) {
-		return context.get_renderer() && context.get_window() && IsWindow(context.get_window()->handle);
+		return context.get_renderer() && context.get_window() && !s_context_binding::shutdown_asked(context) && IsWindow(context.get_window()->handle);
 	}
 
 	bool is_device_lost() {
@@ -304,7 +381,10 @@ namespace fgui {
 
 	static bool recover(c_renderer* renderer) noexcept {
 		c_backend* backend = s_backend_access::get(renderer);
-		return backend && !s_backend_access::frame_open(*renderer) && backend->recover();
+		if (!backend || s_backend_access::frame_open(*renderer))
+			return false;
+		const s_call_mark mark(s_backend_access::caller(*renderer));
+		return backend->recover();
 	}
 
 	bool try_recover() noexcept {
@@ -333,5 +413,48 @@ namespace fgui {
 	void set_vsync(c_context& context, bool enabled) {
 		if (c_backend* backend = s_backend_access::get(context.get_renderer()))
 			backend->set_vsync(enabled);
+	}
+
+	static bool set_max_fps(c_renderer* renderer, float fps) noexcept {
+		if (!renderer)
+			return false;
+		auto pacing = renderer->frame_pacing();
+		pacing.m_max_fps = fps;
+		return renderer->set_frame_pacing(pacing);
+	}
+
+	bool set_max_fps(float fps) noexcept {
+		return set_max_fps(render.get(), fps);
+	}
+
+	bool set_max_fps(c_context& context, float fps) noexcept {
+		return set_max_fps(context.get_renderer(), fps);
+	}
+
+	void wait_for_frame(c_context* const* contexts, size_t count) noexcept {
+		c_frame_pacer* first = nullptr;
+		for (size_t i = 0; i < count; ++i) {
+			const c_renderer* const renderer = contexts[i] ? contexts[i]->get_renderer() : nullptr;
+			if (!renderer)
+				continue;
+			const auto& pacer = s_backend_access::pacer(*renderer);
+			if (!first)
+				first = pacer.get();
+			first->gather(pacer);
+		}
+		if (first)
+			first->wait_gathered(true);
+	}
+
+	void wait_for_frame(std::initializer_list<c_context*> contexts) noexcept {
+		wait_for_frame(contexts.begin(), contexts.size());
+	}
+
+	void wait_for_frame() noexcept {
+		if (!render)
+			return;
+		const auto& pacer = s_backend_access::pacer(*render);
+		pacer->gather(pacer);
+		pacer->wait_gathered(true);
 	}
 }

@@ -77,7 +77,6 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="gallery.h" />
-    <ClInclude Include="pace.h" />
     <ClCompile Include="gallery.cpp" />
     <ClCompile Include="page_basics.cpp" />
     <ClCompile Include="page_choices.cpp" />

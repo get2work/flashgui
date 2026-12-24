@@ -334,6 +334,12 @@ static bool window_reachable(const s_custody_entry& entry) noexcept {
 	return hwnd && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(&entry.m_record);
 }
 
+// a destroyed window would take its owned ones along
+static void hide_window(HWND hwnd) noexcept {
+	ShowWindow(hwnd, SW_HIDE);
+	ShowOwnedPopups(hwnd, FALSE);
+}
+
 static void release_window(s_custody_entry& entry) noexcept {
 	const HWND hwnd = entry.m_record.m_hwnd;
 	if (!holds_objects(entry) && window_reachable(entry))
@@ -341,7 +347,7 @@ static void release_window(s_custody_entry& entry) noexcept {
 
 	// only WM_NCDESTROY clears the record, a hook can veto the destruction
 	if (window_reachable(entry))
-		ShowWindow(hwnd, SW_HIDE);
+		hide_window(hwnd);
 }
 
 // ends a handover or a collection pass
@@ -483,7 +489,7 @@ void s_custody_entry::detach_window() noexcept {
 	if (!active)
 		finish_handover(*this);
 	else if (owned_here() && window_reachable(*this))
-		ShowWindow(m_record.m_hwnd, SW_HIDE); // the backend still presents into it and finishes the entry
+		hide_window(m_record.m_hwnd); // the backend still presents into it and finishes the entry
 }
 
 c_custody_guard::~c_custody_guard() {
@@ -536,6 +542,7 @@ bool c_custody_guard::reserve(custody_kind kind) {
 	record.m_window = nullptr;
 	record.m_issued = false;
 	record.m_closed = false;
+	record.m_destroyed = false;
 	if (kind == custody_kind::window)
 		swprintf_s(record.m_class, L"FlashGUIWindowClass.%p", static_cast<const void*>(&record));
 

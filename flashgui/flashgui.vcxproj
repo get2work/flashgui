@@ -191,6 +191,7 @@
     <ClInclude Include="dx12_root_sig_builder.h" />
     <ClInclude Include="dx12_shader_loader.h" />
     <ClInclude Include="fonts.h" />
+    <ClInclude Include="frame_pacer.h" />
     <ClInclude Include="frame_stats.h" />
     <ClInclude Include="framework.h" />
     <ClInclude Include="hosted_backend.h" />
@@ -203,6 +204,7 @@
     <ClInclude Include="include\flashgui_dx12.h" />
     <ClInclude Include="include\flashgui\draw_list.h" />
     <ClInclude Include="include\flashgui\drawing.h" />
+    <ClInclude Include="include\flashgui\frame_pacing.h" />
     <ClInclude Include="include\flashgui\frame_stats.h" />
     <ClInclude Include="include\flashgui\handles.h" />
     <ClInclude Include="include\flashgui\hosted.h" />
@@ -211,6 +213,7 @@
     <ClInclude Include="include\flashgui\vec2.h" />
     <ClInclude Include="include\flashgui\win32_input.h" />
     <ClInclude Include="include\flashgui\window.h" />
+    <ClInclude Include="include\flashgui\window_desc.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="resources.h" />
     <ClInclude Include="shaders\dx11_shaders.h" />
@@ -226,6 +229,8 @@
     <ClInclude Include="ui_paint.h" />
     <ClInclude Include="ui_state.h" />
     <ClInclude Include="ui_values.h" />
+    <ClInclude Include="window_details.h" />
+    <ClInclude Include="window_frame.h" />
     <ClInclude Include="shaders\quad_vs.h" />
   </ItemGroup>
   <ItemGroup>
@@ -238,6 +243,7 @@
     <ClCompile Include="dx12_pipeline.cpp" />
     <ClCompile Include="flashgui.cpp" />
     <ClCompile Include="fonts.cpp" />
+    <ClCompile Include="frame_pacer.cpp" />
     <ClCompile Include="hosted.cpp" />
     <ClCompile Include="image_decoder.cpp" />
     <ClCompile Include="input.cpp" />
@@ -250,6 +256,8 @@
     <ClCompile Include="renderer.cpp" />
     <ClCompile Include="win32_input.cpp" />
     <ClCompile Include="window.cpp" />
+    <ClCompile Include="window_control.cpp" />
+    <ClCompile Include="window_frame.cpp" />
     <ClCompile Include="shaders\quad_ps.c">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>

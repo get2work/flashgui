@@ -1,6 +1,7 @@
 #pragma once
 #include <Windows.h>
 #include <array>
+#include <atomic>
 #include <stdexcept>
 #include <type_traits>
 
@@ -127,6 +128,20 @@ namespace fgui {
 		std::array<s_slot, texture_capacity> m_slots{};
 	};
 
+	// during a call of a renderer that can run the window procedure
+	struct s_call_mark {
+		explicit s_call_mark(std::atomic<uint32_t>& caller) noexcept : m_caller(caller), m_outer(caller.exchange(GetCurrentThreadId())) {}
+		~s_call_mark() { m_caller = m_outer; }
+		s_call_mark(const s_call_mark&) = delete;
+		s_call_mark& operator=(const s_call_mark&) = delete;
+
+		std::atomic<uint32_t>& m_caller;
+		const uint32_t m_outer;
+	};
+
+	class c_context;
+	struct s_window_desc;
+
 	struct s_backend_access {
 		static c_backend* get(c_renderer* renderer) noexcept {
 			return renderer ? renderer->m_backend.get() : nullptr;
@@ -139,6 +154,21 @@ namespace fgui {
 		static bool frame_open(const c_renderer& renderer) noexcept {
 			return renderer.m_frame_open;
 		}
+
+		static const std::shared_ptr<c_frame_pacer>& pacer(const c_renderer& renderer) noexcept {
+			return renderer.m_pacer;
+		}
+
+		static std::atomic<uint32_t>& caller(c_renderer& renderer) noexcept {
+			return renderer.m_caller;
+		}
+
+		/*
+		* @param desc - null for the fixed window.
+		* @param hwnd - null to create one, else a window of the host.
+		* @brief A context whose window is real and whose backend is not, for tests without a graphics device. In flashgui.cpp.
+		*/
+		static bool start_window(c_context& context, const s_window_desc* desc, HWND hwnd, std::unique_ptr<c_backend> (*make)(c_window& target));
 
 		// what the open frame has drawn so far
 		static const s_draw_list& draws(const c_renderer& renderer) noexcept {

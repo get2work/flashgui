@@ -1,5 +1,7 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 
 #include "flashgui/handles.h"
@@ -55,6 +57,10 @@ namespace fgui {
 		/*
 		* @brief Releases renderer then window. Stop input sources and check capture_input(false) first.
 		* Keep the host window and external graphics objects alive through shutdown or destruction.
+		* Called by a message handler inside begin_frame, end_frame or another call of the renderer, it frees nothing yet:
+		* is_window_alive turns false, and the next shutdown, initialize or the end of the context does it.
+		* On another thread than the render loop's, end that loop first: c_window::close wakes it. While it is still in a call, also
+		* resting in end_frame, this refuses: a line on std::cerr, get_renderer stays, and nothing may be destroyed yet.
 		*/
 		void shutdown() noexcept;
 
@@ -65,6 +71,7 @@ namespace fgui {
 		c_input m_input;
 		std::unique_ptr<c_window> m_window;
 		std::unique_ptr<c_renderer> m_render;
+		bool m_shutdown_asked = false; // while a call of the renderer was running
 	};
 
 	/*
@@ -74,6 +81,15 @@ namespace fgui {
 	*/
 	bool initialize(UINT buffer_count = 4);
 	bool initialize(c_context& context, UINT buffer_count = 4);
+
+	/*
+	* @param desc - only read during the call.
+	* @brief Standalone D3D12 mode with a window of your choice. It is shown once everything else succeeded. Change it later through
+	* window or context.get_window().
+	* @return Like initialize(buffer_count), and false if desc contradicts itself. An active context ignores desc.
+	*/
+	bool initialize(const s_window_desc& desc, UINT buffer_count = 4);
+	bool initialize(c_context& context, const s_window_desc& desc, UINT buffer_count = 4);
 
 	/*
 	* @param hwnd - a window the caller created and keeps owning, required. Its styles, position and display affinity are
@@ -165,6 +181,24 @@ namespace fgui {
 	*/
 	void set_vsync(bool enabled);
 	void set_vsync(c_context& context, bool enabled);
+
+	/*
+	* @param fps - 0 for no limit, which is the default, or 0.1 to 10000. With vsync the lower one wins. Below 10 a message such
+	* as a moving mouse brings the next frame after 0.1 s.
+	* @brief s_frame_pacing::m_max_fps, the rest of the pacing stays. After initialize, like set_vsync.
+	* @return false for another value or without a renderer.
+	*/
+	bool set_max_fps(float fps) noexcept;
+	bool set_max_fps(c_context& context, float fps) noexcept;
+
+	/*
+	* @param contexts - all windows this thread draws, null and closed ones are left out.
+	* @brief For frame_wait::manual, before the message loop: returns when one of them is due, a message for this thread arrived or wake
+	* was called. Then handle the messages and draw those whose time_to_next_frame is 0. Without any window or limit left it returns at once.
+	*/
+	void wait_for_frame(c_context* const* contexts, size_t count) noexcept;
+	void wait_for_frame(std::initializer_list<c_context*> contexts) noexcept;
+	void wait_for_frame() noexcept; // the global one
 
 	extern std::unique_ptr<c_renderer> render;
 	extern std::unique_ptr<c_window> window; // the window rendered into, the library's own or the host's

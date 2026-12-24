@@ -225,11 +225,12 @@ void c_dx12_backend::create_device_and_swapchain() {
 		create_composition_target(hwnd);
 }
 
-// the swapchain becomes the content of a visual over the window's client area, topmost so it sits above any gdi content
+// the swapchain becomes the content of a visual over the window's client area. in a window of the host it sits above any gdi
+// content, in ours there is none and it lies below child windows
 void c_dx12_backend::create_composition_target(HWND hwnd) {
 	// d3d12 has no dxgi device to hand over, the swapchain needs none
 	throw_on_failure(DCompositionCreateDevice(nullptr, IID_PPV_ARGS(&dcomp_device)), "create the DirectComposition device");
-	throw_on_failure(dcomp_device->CreateTargetForHwnd(hwnd, TRUE, &dcomp_target), "create the DirectComposition target");
+	throw_on_failure(dcomp_device->CreateTargetForHwnd(hwnd, backend_desc.hwnd != nullptr, &dcomp_target), "create the DirectComposition target");
 	throw_on_failure(dcomp_device->CreateVisual(&dcomp_visual), "create the DirectComposition visual");
 	throw_on_failure(dcomp_visual->SetContent(own_swapchain.Get()), "set the swapchain as the visual's content");
 	throw_on_failure(dcomp_target->SetRoot(dcomp_visual.Get()), "set the root visual");
@@ -520,6 +521,18 @@ void c_dx12_backend::resize(uint32_t new_width, uint32_t new_height) {
 			latch_removal(S_OK, "recreate the render targets"); // without targets no later frame would ask
 		log_error((std::string("Failed to recreate the render targets: ") + e.what()).c_str());
 	}
+}
+
+void c_dx12_backend::fit_window(uint32_t window_width, uint32_t window_height) {
+	const auto rejections = m_rejections;
+	resize(window_width, window_height);
+
+	// a memory limit is no failure: the old size goes on until the window gets another one. after a stop recovery asks for the size
+	const bool fits = targets_ready && width == window_width && height == window_height;
+	if (fits || stopped() || device_lost || (targets_ready && m_rejections != rejections))
+		m_resize_retry.done();
+	else
+		m_resize_retry.failed(window_width, window_height, GetTickCount64());
 }
 
 void c_dx12_backend::create_pipeline() {
@@ -1107,6 +1120,11 @@ bool c_dx12_backend::host_window_alive() {
 	return !m_host_window_dead;
 }
 
+bool c_dx12_backend::window_empty() const noexcept {
+	RECT client{};
+	return IsIconic(m_window.handle) || !GetClientRect(m_window.handle, &client) || client.right <= 0 || client.bottom <= 0;
+}
+
 void c_dx12_backend::begin_frame() {
 	// a frame begun but never ended, an exception between the two
 	abandon_frame();
@@ -1138,44 +1156,40 @@ void c_dx12_backend::begin_frame() {
 			return;
 
 		if (IsIconic(backend_desc.hwnd) || client.right <= 0 || client.bottom <= 0) {
-			Sleep(10);
+			if (!m_paced)
+				Sleep(10);
 			return;
 		}
 
 		const uint32_t client_width = static_cast<uint32_t>(client.right);
 		const uint32_t client_height = static_cast<uint32_t>(client.bottom);
 
-		if (client_width != m_resize_width || client_height != m_resize_height) {
-			m_resize_width = client_width;
-			m_resize_height = client_height;
-			m_resize_delay = 0;
-			m_resize_retry_at = 0;
-		}
-
-		if ((!targets_ready || client_width != width || client_height != height) && GetTickCount64() >= m_resize_retry_at) {
-			resize(client_width, client_height);
+		// keep drawing into the old buffers if available, without flushing the queue every frame
+		if (targets_ready && client_width == width && client_height == height)
+			m_resize_retry.done();
+		else if (m_resize_retry.due(client_width, client_height, GetTickCount64())) {
+			fit_window(client_width, client_height);
 
 			if (targets_ready)
 				m_window.set_size(width, height);
-
-			// keep drawing into the old buffers if available, without flushing the queue every frame
-			if (!targets_ready || client_width != width || client_height != height) {
-				m_resize_delay = m_resize_delay ? (std::min)(m_resize_delay * 2, 1000UL) : 50;
-				m_resize_retry_at = GetTickCount64() + m_resize_delay;
-			}
 		}
 	}
 	else if (!hooked) {
-		if (m_window.needs_resize()) {
-			resize(m_window.width, m_window.height);
+		if (m_window_resized) {
+			fit_window(m_window.width, m_window.height);
 			return;
 		}
 
 		// nothing is presented while minimised, so nothing would throttle the caller's loop either
-		if (IsIconic(m_window.handle)) {
-			Sleep(10);
+		if (window_empty()) {
+			if (!m_paced)
+				Sleep(10);
 			return;
 		}
+
+		// no second message comes for a size that failed
+		if (m_resize_retry.failing() && m_resize_retry.due(m_window.width, m_window.height, GetTickCount64()))
+			fit_window(m_window.width, m_window.height);
 	}
 	else if (targets_ready) {
 		// nothing of the host's is held between frames, so it may have resized or replaced its buffers without
@@ -1355,7 +1369,7 @@ void c_dx12_backend::end_frame() {
 	if (!recording)
 		return;
 
-	if (!host_window_alive() || window_closed()) {
+	if (!host_window_alive() || window_closed() || (!hooked && !backend_desc.hwnd && window_empty())) {
 		abandon_frame();
 		return;
 	}
@@ -1792,6 +1806,19 @@ void c_dx12_backend::shutdown_contained() noexcept {
 	recording = nullptr;
 	m_recording_sample = nullptr;
 	swapchain = nullptr;
+
+	// a transparent window: its visual shows the swapchain, which the entry may keep. so the window loses it first. commit only
+	// queues that, dwm may read the last buffer until its next frame, as it may with the swapchain of an ordinary window
+	if (dcomp_target) {
+		const HRESULT hr[] = { dcomp_visual ? dcomp_visual->SetContent(nullptr) : S_OK, dcomp_target->SetRoot(nullptr), dcomp_device->Commit() };
+		// what they answer once the window is destroyed is not documented, and it shows nothing then
+		if (!m_custody->m_record.m_destroyed && (FAILED(hr[0]) || FAILED(hr[1]) || FAILED(hr[2])))
+			log_error("Failed to detach the DirectComposition tree");
+	}
+	dcomp_visual.Reset();
+	dcomp_target.Reset();
+	dcomp_device.Reset();
+
 	std::exchange(m_custody, nullptr)->detach_backend(*this, transfer, m_failure);
 }
 

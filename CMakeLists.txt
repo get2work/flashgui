@@ -31,6 +31,7 @@ add_library(flashgui STATIC
     flashgui/dx12_pipeline.cpp
     flashgui/flashgui.cpp
     flashgui/fonts.cpp
+    flashgui/frame_pacer.cpp
     flashgui/hosted.cpp
     flashgui/image_decoder.cpp
     flashgui/input.cpp
@@ -56,6 +57,8 @@ add_library(flashgui STATIC
     flashgui/ui_values.cpp
     flashgui/ui_window.cpp
     flashgui/window.cpp
+    flashgui/window_control.cpp
+    flashgui/window_frame.cpp
     flashgui/shaders/quad_ps.c
     flashgui/shaders/quad_vs.c
 )

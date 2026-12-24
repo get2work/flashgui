@@ -35,6 +35,30 @@ namespace fgui {
 	// whether d3d12 documents this removal reason. any other one does not prove that the device stopped, see loss_confirmed
 	bool removal_documented(int32_t reason) noexcept;
 
+	// when new buffers that could not be had are asked for again, both backends. milliseconds of GetTickCount64
+	class c_resize_retry {
+	public:
+		// true also while nothing has failed, and at once for another size
+		bool due(uint32_t width, uint32_t height, uint64_t now) const noexcept {
+			return !m_delay || width != m_width || height != m_height || now >= m_at;
+		}
+
+		void failed(uint32_t width, uint32_t height, uint64_t now) noexcept {
+			m_delay = m_delay && width == m_width && height == m_height ? (std::min)(m_delay * 2, 1000u) : 50u;
+			m_width = width;
+			m_height = height;
+			m_at = now + m_delay;
+		}
+
+		void done() noexcept { m_delay = 0; }
+		bool failing() const noexcept { return m_delay != 0; }
+
+	private:
+		uint32_t m_width = 0, m_height = 0;
+		uint32_t m_delay = 0;
+		uint64_t m_at = 0;
+	};
+
 	// what one outermost call may still wait for the gpu. lives on that call's stack, because the window and the backend can be
 	// gone before it ends. whatever it calls finds it through the slot
 	class c_wait_budget {
@@ -194,6 +218,15 @@ namespace fgui {
 	protected:
 		s_frame_result m_frame_result{};
 		s_frame_result m_last_finish_failure{};
+
+		// the renderer slows minimized frames down itself, so begin_frame need not
+		bool m_paced = false;
+
+		// this frame takes over the window's new size and draws nothing. valid during begin_frame
+		bool m_window_resized = false;
+
+		// the swapchain does not have the window's size, although it was asked for
+		c_resize_retry m_resize_retry;
 
 		// what quarantined the recording
 		int32_t recording_error() const noexcept { return m_frame_result.m_finish_error ? m_frame_result.m_finish_error : m_frame_result.m_reset_error; }

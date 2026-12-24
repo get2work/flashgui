@@ -142,7 +142,13 @@ struct s_settings_page {
 	int m_radius = 4;
 	bool m_motion = true;
 	bool m_sleep = true; // draw only when something changes
+	int m_limit = 3;     // of the frame rate, see frame_limit
 };
+
+/*
+* @return Frames per second, 0 for no limit.
+*/
+float frame_limit(const s_settings_page& page);
 
 // what the program knows about the frames before
 struct s_frame_info {

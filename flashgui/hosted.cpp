@@ -11,7 +11,11 @@ namespace fgui {
 	}
 
 	struct s_hosted_access {
-		static bool active(const c_context& context) noexcept { return context.m_render || context.m_window; }
+		static bool active(c_context& context) noexcept {
+			if (context.m_shutdown_asked)
+				context.shutdown();
+			return context.m_render || context.m_window;
+		}
 
 		static const s_context_config& config(const c_context& context) noexcept { return context.m_config; }
 

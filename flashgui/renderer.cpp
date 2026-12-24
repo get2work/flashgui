@@ -2,6 +2,7 @@
 #include "include/flashgui.h"
 #include "backend.h"
 #include "fonts.h"
+#include "frame_pacer.h"
 #include "image_decoder.h"
 #include "resources.h"
 #include <cmath>
@@ -291,6 +292,9 @@ c_renderer::c_renderer(std::unique_ptr<c_backend> backend, c_window* target, c_i
 		m_fonts = std::make_unique<c_fonts>();
 		// a frame can queue every native slot even with a smaller logical capacity
 		m_released_textures.reserve(texture_capacity);
+		m_pacer = std::make_shared<c_frame_pacer>(target ? target->handle : nullptr, target && target->m_owns_window);
+		if (target)
+			target->attach_pacer(m_pacer);
 	} catch (...) {
 		m_backend->shutdown();
 		throw;
@@ -302,6 +306,7 @@ c_renderer::~c_renderer() {
 		// the loader lock is held and other threads are gone, their native objects are left to the os
 		(void)m_fonts.release();
 		(void)m_backend.release();
+		c_frame_pacer::leave_to_os();
 		return;
 	}
 
@@ -332,10 +337,12 @@ void c_renderer::update_target_rect() {
 }
 
 void c_renderer::release_resources() {
+	const s_call_mark mark(m_caller);
 	m_backend->release_resources();
 }
 
 void c_renderer::create_resources() {
+	const s_call_mark mark(m_caller);
 	const c_window* const target = target_window();
 	m_backend->resize(target ? target->width : 0, target ? target->height : 0);
 }
@@ -475,6 +482,7 @@ void c_renderer::wait_for_gpu() {
 }
 
 void c_renderer::begin_frame() {
+	const s_call_mark mark(m_caller);
 	const auto waits = m_backend->share_waits();
 
 	// backend begin discards any unfinished recording after the cpu drain
@@ -504,18 +512,29 @@ void c_renderer::begin_frame() {
 		m_last_fps_update = now;
 	}
 
-	// latch WM_SIZE before begin_frame so a later message cannot change which frame is skipped
-	const c_window* const target = target_window();
-	m_skip_frame = target && target->needs_resize();
-
-	m_backend->begin_frame();
-
-	// a size change after this point is handled next frame
-	if (m_skip_frame) {
-		m_backend->abandon_frame();
-		if (c_window* const resized = target_window())
-			resized->resize_complete();
+	const auto waited = m_pacer->begin(now);
+	if (m_backend->m_stats_active) {
+		m_backend->m_stats.m_pace_wait_ns = waited.m_ns;
+		m_backend->m_stats.m_pace = waited.m_pace;
 	}
+
+	// latch WM_SIZE before begin_frame so a later message cannot change which frame is skipped. cleared before the backend reads
+	// the size: one that another thread writes meanwhile is handled next frame
+	c_window* const target = target_window();
+	m_skip_frame = m_resize_frame = target && target->needs_resize();
+	if (m_skip_frame)
+		target->resize_complete();
+	if (target)
+		target->publish_state(m_pacer->covered());
+
+	// a program that drops its minimized frames never comes to the wait in end_frame
+	m_backend->m_paced = std::exchange(m_ended, false) && m_pacer->pacing().m_minimized_fps != 0.f;
+	m_backend->m_window_resized = m_skip_frame;
+	m_backend->begin_frame();
+	m_backend->m_window_resized = false;
+
+	if (m_skip_frame)
+		m_backend->abandon_frame();
 	m_skip_frame = m_skip_frame || m_backend->stopped();
 
 	update_target_rect();
@@ -527,10 +546,29 @@ void c_renderer::begin_frame() {
 
 //TODO: optimize by multithreading upload and draw calls, optimize draws as well
 void c_renderer::end_frame() {
+	const s_call_mark mark(m_caller);
+	const bool open = m_frame_open;
 	finish_frame(drain::ended);
+	if (!open)
+		return;
+
+	// the program reads its messages next, so what it waits here does not make the input older
+	const auto mode = m_backend->mode();
+	const auto& result = m_backend->frame_result();
+	const bool presents = mode == render_mode::standalone || mode == render_mode::caller_window;
+	s_frame_end frame;
+	frame.m_stopped = m_backend->stopped() || m_backend->is_device_lost();
+	frame.m_retry = m_resize_frame;
+	frame.m_occluded = result.m_present_hr == DXGI_STATUS_OCCLUDED;
+	frame.m_failed = presents && (m_backend->m_resize_retry.failing() ||
+		(result.m_present != frame_present::presented && result.m_present != frame_present::other_status));
+	frame.m_may_wait = presents;
+	m_ended = true;
+	m_pacer->end(frame);
 }
 
 void c_renderer::abandon_frame() {
+	const s_call_mark mark(m_caller);
 	finish_frame(drain::abandoned);
 }
 
@@ -569,6 +607,26 @@ void c_renderer::finish_frame(drain action) {
 	m_input.end_frame();
 	m_backend->end_stats(m_drain != drain::ended);
 	m_drain = drain::none;
+}
+
+bool c_renderer::set_frame_pacing(const s_frame_pacing& pacing) noexcept {
+	return m_pacer->set_pacing(pacing);
+}
+
+const s_frame_pacing& c_renderer::frame_pacing() const noexcept {
+	return m_pacer->pacing();
+}
+
+void c_renderer::redraw_after(float seconds) noexcept {
+	m_pacer->redraw_after(seconds);
+}
+
+float c_renderer::time_to_next_frame() const noexcept {
+	return m_pacer->time_left();
+}
+
+void c_renderer::wake() noexcept {
+	m_pacer->wake();
 }
 
 void c_renderer::release_texture(texture_handle texture) {

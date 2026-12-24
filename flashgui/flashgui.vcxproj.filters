@@ -34,6 +34,9 @@
     <ClInclude Include="include\flashgui\window.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\flashgui\window_desc.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="include\flashgui\renderer.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -44,6 +47,9 @@
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="include\flashgui\frame_stats.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\frame_pacing.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="include\flashgui\handles.h">
@@ -64,6 +70,9 @@
     <ClInclude Include="frame_stats.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="frame_pacer.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="hosted_backend.h">
       <Filter>src</Filter>
     </ClInclude>
@@ -77,6 +86,12 @@
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="resources.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="window_details.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="window_frame.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="dx11_backend.h">
@@ -187,6 +202,15 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="window.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="frame_pacer.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="window_control.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="window_frame.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="dx11_backend.cpp">

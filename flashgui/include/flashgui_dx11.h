@@ -17,6 +17,12 @@ namespace fgui {
 	bool initialize_dx11(c_context& context, UINT buffer_count = 4);
 
 	/*
+	* @brief Standalone D3D11 mode with a window of your choice, see initialize(const s_window_desc&, UINT).
+	*/
+	bool initialize_dx11(const s_window_desc& desc, UINT buffer_count = 4);
+	bool initialize_dx11(c_context& context, const s_window_desc& desc, UINT buffer_count = 4);
+
+	/*
 	* @param hwnd - a valid window the caller owns. flashgui does not destroy it.
 	* @param buffer_count - swapchain buffer count.
 	* @param per_pixel_alpha - use a premultiplied composition swapchain instead of a plain HWND swapchain.

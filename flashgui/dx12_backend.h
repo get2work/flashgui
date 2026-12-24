@@ -46,10 +46,6 @@ namespace fgui {
 
 		s_backend_desc backend_desc;
 		bool m_host_window_dead = false;
-		uint32_t m_resize_width = 0;
-		uint32_t m_resize_height = 0;
-		DWORD m_resize_delay = 0;
-		ULONGLONG m_resize_retry_at = 0;
 
 		// per_pixel_alpha only, the swapchain is the visual's content
 		ComPtr<IDCompositionDevice> dcomp_device;
@@ -203,6 +199,12 @@ namespace fgui {
 		bool m_contained = false;
 		s_custody_entry* m_custody = nullptr; // until shutdown
 		void shutdown_contained() noexcept;
+
+		// resize for a window, which remembers whether that has to be tried again
+		void fit_window(uint32_t window_width, uint32_t window_height);
+
+		// minimized or without a client area. only while it is not closed
+		bool window_empty() const noexcept;
 
 		// the user closed the window or it is gone, it is only kept for what was already queued
 		bool window_closed() const noexcept { return m_custody && (m_custody->m_record.m_closed || window_gone()); }

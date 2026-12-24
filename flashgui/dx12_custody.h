@@ -169,6 +169,7 @@ namespace fgui {
 		std::atomic<c_window*> m_window = nullptr;
 		std::atomic<bool> m_issued = false; // from here on a close may not destroy the window
 		std::atomic<bool> m_closed = false; // never cleared for this window
+		std::atomic<bool> m_destroyed = false; // by its owner or the program, while its context lives
 		wchar_t m_class[48] = {}; // names this record, so no other window or linked copy can share the class
 		bool m_class_owned = false; // registered for this record, a class of the same name can also be foreign
 
