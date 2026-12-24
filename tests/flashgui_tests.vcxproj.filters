@@ -120,6 +120,12 @@
     <ClCompile Include="layer_tests.cpp">
       <Filter>cases</Filter>
     </ClCompile>
+    <ClCompile Include="draw_batch_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="draw_batch_pixel_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
     <ClCompile Include="frame_outcome_tests.cpp">
       <Filter>cases</Filter>
     </ClCompile>

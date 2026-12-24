@@ -47,7 +47,7 @@ x64\Release\flashgui_benchmarks.exe --backend dx12 --workload ui_scroll --out %O
 Run one process at a time and nothing else that uses the GPU. The whole matrix, typed at the prompt (double each `%b` and `%w` to `%%b` and `%%w` in a batch file):
 
 ```bat
-for %b in (dx11 dx12) do for %w in (empty ui_static ui_scroll text_handles text_family image_churn font_churn alt_textures alt_clips quads_large test_card) do x64\Release\flashgui_benchmarks.exe --backend %b --workload %w --out %OUT% --revision "%REV%" --hardware
+for %b in (dx11 dx12) do for %w in (empty ui_static ui_scroll text_handles text_family image_churn font_churn alt_textures alt_clips quads_large rows_single rows_batch rows_single_change rows_batch_change test_card) do x64\Release\flashgui_benchmarks.exe --backend %b --workload %w --out %OUT% --revision "%REV%" --hardware
 ```
 
 | Exit | Last line | Meaning |
@@ -76,9 +76,11 @@ Every scene is a function of the seed, the arguments and the frame index. No clo
 | `alt_textures` | instances, 512 | A fixed grid of image quads whose neighbours never share a texture: one draw call and bind per instance. |
 | `alt_clips` | instances, 512 | The same grid untextured, neighbours alternating between two clip rectangles that both contain them. |
 | `quads_large` | instances, 20000 | One homogeneous batch of 6 × 6 untextured quads, one draw call. Past the initial instance buffers of both backends; the growth happens in warmup. |
+| `rows_single`, `rows_batch` | rows, 200 | Rows of a plate, an icon and two texts, 21 instances each, by descriptor calls and as one `c_draw_batch`. Identical every frame. |
+| `rows_single_change`, `rows_batch_change` | rows, 200 | The same with another active row in every frame: two short texts of the batch change. |
 | `test_card` | | The frame of [exe_demo](../exe_demo/winmain.cpp) with its FPS, mouse, click, wheel and typed labels frozen to fixed strings and INSERT not held. It decodes the demo's embedded logo. |
 
-`ui_static` against `ui_scroll` and `text_handles` against `text_family` are matched pairs. The churn workloads create and retire a texture every frame, the worst case; each frame then contains a completion wait of the backend, and that wait, not drawing, sets their frame time (see `gpu_wait_ns` below). Keep them apart from the warmed ones. A sweep over `--count` on `quads_large`, `alt_textures` and `alt_clips` covers the growth and batch rows of the proposed matrix. Not covered: overdraw, rotation and thin-line sweeps, decoded-image and atlas-pressure cases, resize, minimize, abandoned frames, composition and external swapchains.
+`ui_static` against `ui_scroll`, `text_handles` against `text_family` and each `rows_single` against its `rows_batch` are matched pairs; the last ones are also measured [without a window](replay/README.md). The churn workloads create and retire a texture every frame, the worst case; each frame then contains a completion wait of the backend, and that wait, not drawing, sets their frame time (see `gpu_wait_ns` below). Keep them apart from the warmed ones. A sweep over `--count` on `quads_large`, `alt_textures` and `alt_clips` covers the growth and batch rows of the proposed matrix. Not covered: overdraw, rotation and thin-line sweeps, decoded-image and atlas-pressure cases, resize, minimize, abandoned frames, composition and external swapchains.
 
 ## Protocol
 

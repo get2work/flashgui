@@ -22,6 +22,7 @@ endif()
 find_package(directx-headers CONFIG REQUIRED)
 
 add_library(flashgui STATIC
+    flashgui/draw_batch.cpp
     flashgui/dx11_backend.cpp
     flashgui/dx11_hosted_backend.cpp
     flashgui/dx11_pipeline.cpp

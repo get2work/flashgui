@@ -6,6 +6,7 @@
 
 #include "flashgui/handles.h"
 #include "flashgui/renderer.h"
+#include "flashgui/draw_batch.h"
 #include "flashgui/window.h"
 #include "flashgui/input.h"
 #include "flashgui/win32_input.h"

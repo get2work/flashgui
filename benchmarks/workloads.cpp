@@ -58,6 +58,9 @@ namespace {
 		std::vector<s_quad> m_quads;
 		std::vector<std::vector<uint8_t>> m_pixels;
 		uint32_t m_edge = 0;
+		c_draw_batch m_batch;
+		std::vector<c_batch_item> m_states;
+		size_t m_active = 0;
 	};
 
 	s_state state;
@@ -429,6 +432,54 @@ namespace {
 			render->draw_quad(quad.m_pos, { 6, 6 }, quad.m_colour);
 	}
 
+	// a row is a plate, an icon and two texts, 21 instances. those beyond the target start again at its top, so none is culled
+	constexpr std::string_view online = "Online", active = "Active";
+
+	s_pointf row_place(size_t row, float x) { return { x, static_cast<float>(row % static_cast<size_t>(state.m_size.y / 24) * 24) }; }
+	s_fill_desc row_plate(size_t row) { return { s_rectf::from_extent(row_place(row, 8.f), { 380.f, 20.f }), { 0.2f, 0.3f, 0.4f, 1.f }, 0.f, pixel_snap::nearest }; }
+	s_image_desc row_icon(size_t row) { return { state.m_images[0], s_rectf::from_extent(row_place(row, 12.f), { 16.f, 16.f }), {}, pixel_snap::nearest }; }
+	s_text_desc row_text(size_t row, float x) { return { L"Verdana", 14.f, row_place(row, x) }; }
+
+	void setup_rows(const s_options& options) {
+		begin_setup(options);
+		c_random random(options.m_seed);
+		make_images(random, 1, 16);
+		require_font(L"Verdana", 14);
+		const uint32_t rows = count_or_default(options, 200);
+		for (uint32_t i = 0; i < rows; ++i)
+			state.m_lines.push_back("Row number " + std::to_string(1000 + i % 9000));
+
+		state.m_batch.reserve(size_t(rows) * 4);
+		for (size_t i = 0; i < rows; ++i) {
+			state.m_batch.add_quad(row_plate(i));
+			state.m_batch.add_image(row_icon(i));
+			state.m_batch.add_text(state.m_lines[i], row_text(i, 40.f));
+			state.m_states.push_back(state.m_batch.add_text(i ? online : active, row_text(i, 300.f)));
+		}
+	}
+
+	void draw_rows(size_t active_row) {
+		auto& r = *render;
+		for (size_t i = 0; i < state.m_lines.size(); ++i) {
+			r.draw_quad_desc(row_plate(i));
+			r.draw_image_desc(row_icon(i));
+			r.draw_text_desc(state.m_lines[i], row_text(i, 40.f));
+			r.draw_text_desc(i == active_row ? active : online, row_text(i, 300.f));
+		}
+	}
+
+	void draw_rows_single(uint64_t) { draw_rows(0); }
+	void draw_rows_batch(uint64_t) { render->draw_batch(state.m_batch); }
+
+	// another row is the active one in every frame, so two short texts change
+	void draw_rows_single_change(uint64_t frame) { draw_rows(frame % state.m_lines.size()); }
+	void draw_rows_batch_change(uint64_t frame) {
+		state.m_batch.set_text(state.m_states[state.m_active], online);
+		state.m_active = frame % state.m_states.size();
+		state.m_batch.set_text(state.m_states[state.m_active], active);
+		render->draw_batch(state.m_batch);
+	}
+
 	void setup_test_card(const s_options& options) {
 		begin_setup(options);
 		state.m_fonts = { require_font(L"Verdana", 20, DWRITE_FONT_WEIGHT_BOLD), require_font(L"Verdana", 15), require_font(L"Impact", 28) };
@@ -524,6 +575,10 @@ namespace {
 		{ "alt_textures", "a fixed grid of image quads alternating between two textures, one draw call each", 512, 1000000, "instances", setup_alt_textures, draw_alt_textures },
 		{ "alt_clips", "a fixed grid of untextured quads alternating between two clip rectangles, one draw call each", 512, 1000000, "instances", setup_alt_clips, draw_alt_clips },
 		{ "quads_large", "large homogeneous batch: untextured 6x6 quads at seeded positions in one draw call", 20000, 1000000, "instances", setup_quads_large, draw_quads_large },
+		{ "rows_single", "rows of plate, icon and two texts through the descriptor calls, identical every frame", 200, 100000, "rows, 21 instances each", setup_rows, draw_rows_single },
+		{ "rows_batch", "the rows_single frame as one c_draw_batch", 200, 100000, "rows, 21 instances each", setup_rows, draw_rows_batch },
+		{ "rows_single_change", "rows_single with another active row in every frame", 200, 100000, "rows, 21 instances each", setup_rows, draw_rows_single_change },
+		{ "rows_batch_change", "the rows_single_change frame as one c_draw_batch, two texts of it change", 200, 100000, "rows, 21 instances each", setup_rows, draw_rows_batch_change },
 		{ "test_card", "the exe_demo test card with its fps, input and counter labels frozen", 0, 0, "", setup_test_card, draw_test_card },
 	};
 }

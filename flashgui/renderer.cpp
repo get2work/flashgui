@@ -103,7 +103,7 @@ namespace {
 		return x != instance.pos.x && y != instance.pos.y && std::abs(x) <= draw_limit && std::abs(y) <= draw_limit;
 	}
 
-	bool set_box(s_shape_instance& instance, s_rectf bounds, const s_color& color, pixel_snap snap, float rotation, double scale, bool directed = false, double minimum = 0.) {
+	__forceinline bool set_box(s_shape_instance& instance, s_rectf bounds, const s_color& color, pixel_snap snap, float rotation, double scale, bool directed = false, double minimum = 0.) {
 		s_device_point start({ bounds.m_left, bounds.m_top }, scale);
 		s_device_point end({ bounds.m_right, bounds.m_bottom }, scale);
 		if (!std::isfinite(rotation) || !set_paint(instance, color, snap) || !start.resolve(snap) || !end.resolve(snap))
@@ -173,11 +173,125 @@ namespace {
 		return (b.m_x - a.m_x) * (c.m_y - a.m_y) != (b.m_y - a.m_y) * (c.m_x - a.m_x);
 	}
 
-	int32_t clip_edge(double edge, double scale, int32_t limit) {
-		return static_cast<int32_t>(std::ceil(std::clamp(edge * scale, 0., static_cast<double>(limit)) - 0.5));
+	int32_t clip_edge(double edge, double scale, double high, double low = 0.) {
+		return static_cast<int32_t>(std::ceil(std::clamp(edge * scale, low, high) - 0.5));
 	}
 
-	const s_font_atlas* text_atlas(c_fonts& fonts, const s_text_desc& desc, double scale, s_pointf& pos) {
+	// from here on what a draw call makes of its descriptor, shared with build_item so that a batch draws the same. the caller
+	// sets shape_type. its enum is private, so functions that depend on it deduce it.
+	// forced where the second caller made the compiler stop inlining, which cost each draw call 2 ns
+	template <typename t_shape>
+	__forceinline bool make_box(s_shape_instance& instance, t_shape type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation, double scale) {
+		const double stroke = static_cast<double>(width) * scale;
+		if ((type == t_shape::quad_outline || type == t_shape::circle_outline) && !valid_width(stroke))
+			return false;
+
+		// sd_ellipse divides by both radii and their squares
+		const double minimum = type == t_shape::circle || type == t_shape::circle_outline ? min_sdf_span : 0.;
+		if (!set_box(instance, bounds, color, snap, rotation, scale, type == t_shape::image_quad, minimum))
+			return false;
+
+		instance.stroke_width = static_cast<float>(stroke);
+		return true;
+	}
+
+	__forceinline bool make_rounded_quad(s_shape_instance& instance, const s_rounded_quad_desc& desc, double scale) {
+		double border = static_cast<double>(desc.m_border_width) * scale;
+		if (border != 0. && (!valid_width(border) || !valid_color(desc.m_border_color)))
+			return false;
+		if (desc.m_bottom_color && !valid_color(*desc.m_bottom_color))
+			return false;
+
+		if (!set_box(instance, desc.m_bounds, desc.m_color, desc.m_snap, desc.m_rotation_radians, scale) ||
+			!set_radii(instance, desc.m_radii, scale))
+			return false;
+
+		// the inner edge is a device edge too
+		if (border != 0. && desc.m_snap == pixel_snap::nearest)
+			border = (std::max)(std::floor(border + 0.5), 1.);
+
+		// a negative first value means no fade. equal ends count as none, the packed one is rounded and could band
+		const bool fade = desc.m_bottom_color && !same_color(*desc.m_bottom_color, desc.m_color);
+		const auto bottom = fade ? pack_color(*desc.m_bottom_color) : DirectX::XMFLOAT2(-1.f, 0.f);
+		const auto rim = border != 0. ? pack_color(desc.m_border_color) : DirectX::XMFLOAT2(0.f, 0.f);
+		instance.uv = { bottom.x, bottom.y, rim.x, rim.y };
+		instance.stroke_width = static_cast<float>(border);
+		return true;
+	}
+
+	bool make_line(s_shape_instance& instance, const s_line_desc& desc, double scale) {
+		const double width = static_cast<double>(desc.m_width) * scale;
+		if (!valid_width(width))
+			return false;
+
+		s_device_point a(desc.m_start, scale), b(desc.m_end, scale);
+		const bool centres = desc.m_snap == pixel_snap::nearest && (static_cast<int>(std::floor(width + 0.5)) & 1);
+		if (!set_paint(instance, desc.m_color, desc.m_snap) || !a.resolve(desc.m_snap, centres) || !b.resolve(desc.m_snap, centres))
+			return false;
+
+		const double reach = 0.5 * (std::max)(width, 1.) + 1.;
+		if (!set_bounds(instance,
+			std::floor((std::min)(a.m_x, b.m_x) - reach), std::floor((std::min)(a.m_y, b.m_y) - reach),
+			std::ceil((std::max)(a.m_x, b.m_x) + reach), std::ceil((std::max)(a.m_y, b.m_y) + reach)))
+			return false;
+
+		const auto start = a.packed(), end = b.packed();
+		instance.stroke_width = static_cast<float>(width);
+		instance.params = { start.m_x, start.m_y, end.m_x, end.m_y };
+		return true;
+	}
+
+	__forceinline bool make_triangle(s_shape_instance& instance, const s_triangle_desc& desc, double scale) {
+		s_device_point a(desc.m_p1, scale), b(desc.m_p2, scale), c(desc.m_p3, scale);
+		if (!set_paint(instance, desc.m_color, desc.m_snap) || !a.resolve(desc.m_snap) ||
+			!b.resolve(desc.m_snap) || !c.resolve(desc.m_snap) || !valid_triangle(a, b, c))
+			return false;
+
+		// a scaled triangle can collapse when narrowed to the shader's inputs
+		const auto p1 = a.packed(), p2 = b.packed(), p3 = c.packed();
+		if (!valid_triangle(p1, p2, p3))
+			return false;
+
+		if (!set_bounds(instance,
+			std::floor(std::min({ a.m_x, b.m_x, c.m_x }) - 1.), std::floor(std::min({ a.m_y, b.m_y, c.m_y }) - 1.),
+			std::ceil(std::max({ a.m_x, b.m_x, c.m_x }) + 1.), std::ceil(std::max({ a.m_y, b.m_y, c.m_y }) + 1.)))
+			return false;
+
+		instance.uv = { p1.m_x, p1.m_y, p2.m_x, p2.m_y };
+		instance.params = { p3.m_x, p3.m_y, 0.f, 0.f };
+		return true;
+	}
+
+	// size: of the whole image. params are how far from each border the outermost sample may lie, which the shader does not read yet
+	bool set_source(s_shape_instance& instance, s_rectf part, s_pointf size) {
+		const double width = size.m_x, height = size.m_y;
+		const auto settle = [](double& edge, double extent) {
+			// a view that ends at the border can miss it a little when it was computed in floats
+			constexpr double slack = 1. / 256.;
+			const bool inside = edge >= -slack && edge <= extent + slack;
+			edge = inside ? std::clamp(edge, 0., extent) : edge;
+			return inside;
+		};
+		double left = part.m_left, top = part.m_top, right = part.m_right, bottom = part.m_bottom;
+		if (!settle(left, width) || !settle(right, width) || !settle(top, height) || !settle(bottom, height) || left == right || top == bottom)
+			return false;
+
+		instance.uv = { static_cast<float>(left / width), static_cast<float>(top / height),
+			static_cast<float>(right / width), static_cast<float>(bottom / height) };
+		instance.params = {
+			static_cast<float>((std::floor((std::min)(left, right)) + 0.5) / width), static_cast<float>((std::floor((std::min)(top, bottom)) + 0.5) / height),
+			static_cast<float>((width - std::ceil((std::max)(left, right)) + 0.5) / width), static_cast<float>((height - std::ceil((std::max)(top, bottom)) + 0.5) / height)
+		};
+		return true;
+	}
+
+	template <typename t_shape>
+	bool make_image(s_shape_instance& instance, t_shape type, const s_image_desc& desc, s_pointf size, double scale) {
+		return make_box(instance, type, desc.m_bounds, desc.m_tint, desc.m_snap, 0.f, 0.f, scale) &&
+			(!desc.m_source || set_source(instance, *desc.m_source, size));
+	}
+
+	const s_font_atlas* text_atlas(c_fonts& fonts, const s_text_desc& desc, double scale, s_pointf& pos, font_handle* used = nullptr) {
 		if (!desc.m_family || !*desc.m_family || !valid_color(desc.m_color) || desc.m_weight < 1 || desc.m_weight > 999)
 			return nullptr;
 
@@ -188,6 +302,8 @@ namespace {
 
 		pos = origin.packed();
 		const auto font = fonts.get_or_create_font(desc.m_family, static_cast<DWRITE_FONT_WEIGHT>(desc.m_weight), DWRITE_FONT_STYLE_NORMAL, static_cast<int>(pixels));
+		if (used)
+			*used = font;
 		return fonts.find_atlas(font);
 	}
 
@@ -248,6 +364,93 @@ namespace {
 		}
 
 		return { (std::max)(width, pen_x), static_cast<float>(line_top + atlas.line_height) };
+	}
+
+	// emit(instance) per glyph with ink. pos is the snapped one of text_atlas
+	template <typename fn>
+	void make_text(s_shape_instance& instance, const s_font_atlas& atlas, std::string_view text, const s_text_desc& desc, s_pointf pos, fn&& emit) {
+		instance.clr = { desc.m_color.m_r, desc.m_color.m_g, desc.m_color.m_b, desc.m_color.m_a };
+
+		// long lines and runs of newlines can exceed integer pixel offsets
+		layout_text<double>(atlas, text, [&](const s_font_glyph_info& glyph, float pen_x, double line_top) {
+			if (!glyph.w)
+				return;
+
+			const double x = static_cast<double>(pos.m_x) + std::round(pen_x) + glyph.bearing_x;
+			const double y = line_top + pos.m_y + atlas.ascent + glyph.bearing_y;
+			if (!set_bounds(instance, x, y, x + glyph.w, y + glyph.h))
+				return;
+
+			instance.uv = { glyph.u0, glyph.v0, glyph.u1, glyph.v1 };
+			emit(instance);
+		});
+	}
+
+	// all that these can touch. the vertex shader grows a box by a pixel, then it turns
+	s_rectf area_of(const s_shape_instance* shapes, uint32_t count) {
+		if (!count)
+			return {};
+
+		constexpr double far_away = (std::numeric_limits<float>::max)();
+		double left = far_away, top = far_away, right = -far_away, bottom = -far_away;
+		for (uint32_t i = 0; i < count; ++i) {
+			const auto& shape = shapes[i];
+			double reach_x = std::abs(shape.size.x) / 2. + 1., reach_y = std::abs(shape.size.y) / 2. + 1.;
+			if (shape.rotation != 0.f)
+				reach_x = reach_y = std::hypot(reach_x, reach_y);
+			const double x = shape.pos.x + shape.size.x / 2., y = shape.pos.y + shape.size.y / 2.;
+			left = (std::min)(left, x - reach_x);
+			top = (std::min)(top, y - reach_y);
+			right = (std::max)(right, x + reach_x);
+			bottom = (std::max)(bottom, y + reach_y);
+		}
+		return s_rectf::from_edges(static_cast<float>(left), static_cast<float>(top), static_cast<float>(right), static_cast<float>(bottom));
+	}
+
+	bool touches(const s_rectf& area, int32_t dx, int32_t dy, const s_rect& scissor) {
+		return area.m_left + dx < scissor.right && area.m_right + dx > scissor.left && area.m_top + dy < scissor.bottom && area.m_bottom + dy > scissor.top;
+	}
+
+	bool offset_pixels(float offset, double scale, int32_t& out) {
+		const double pixels = std::floor(offset * scale + 0.5);
+		if (!(std::abs(pixels) <= draw_limit))
+			return false;
+
+		out = static_cast<int32_t>(pixels);
+		return true;
+	}
+
+	// uv and params of the other shapes are no positions
+	template <typename t_shape>
+	void move_shapes(s_shape_instance* shapes, uint32_t count, t_shape type, float dx, float dy) {
+		for (auto* shape = shapes; shape != shapes + count; ++shape) {
+			shape->pos.x += dx;
+			shape->pos.y += dy;
+			if (type == t_shape::line) {
+				shape->params = { shape->params.x + dx, shape->params.y + dy, shape->params.z + dx, shape->params.w + dy };
+			} else if (type == t_shape::triangle) {
+				shape->uv = { shape->uv.x + dx, shape->uv.y + dy, shape->uv.z + dx, shape->uv.w + dy };
+				shape->params.x += dx;
+				shape->params.y += dy;
+			}
+		}
+	}
+
+	template <typename t_shape>
+	void fade_shapes(s_shape_instance* shapes, uint32_t count, t_shape type, float opacity) {
+		// alpha is the low channel, see pack_color
+		const auto fade = [opacity](float& packed) {
+			const float high = std::floor(packed / 4096.f) * 4096.f;
+			packed = high + std::floor((packed - high) * opacity + 0.5f);
+		};
+		for (auto* shape = shapes; shape != shapes + count; ++shape) {
+			shape->clr.w *= opacity;
+			if (type == t_shape::rounded_quad) {
+				fade(shape->uv.w);
+				if (shape->uv.x >= 0.f)
+					fade(shape->uv.y);
+			}
+		}
 	}
 
 	// the next push_back cannot throw
@@ -892,22 +1095,14 @@ void c_renderer::draw_triangle(vec2i p1, vec2i p2, vec2i p3, DirectX::XMFLOAT4 c
 	));
 }
 
-void c_renderer::record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation, texture_handle texture) {
+void c_renderer::record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation) {
 	if (!m_frame_open || m_skip_frame)
-		return;
-	const double stroke = static_cast<double>(width) * m_dpi_scale;
-	if ((type == quad_outline || type == circle_outline) && !valid_width(stroke))
 		return;
 
 	s_shape_instance instance{};
-	// sd_ellipse divides by both radii and their squares
-	const double minimum = type == circle || type == circle_outline ? min_sdf_span : 0.;
-	if (!set_box(instance, bounds, color, snap, rotation, m_dpi_scale, type == image_quad, minimum))
-		return;
-
-	instance.stroke_width = static_cast<float>(stroke);
 	instance.shape_type = type;
-	push_instance(instance, texture);
+	if (make_box(instance, type, bounds, color, snap, width, rotation, m_dpi_scale))
+		push_instance(instance);
 }
 
 void c_renderer::draw_quad_desc(const s_fill_desc& desc) {
@@ -930,56 +1125,20 @@ void c_renderer::draw_rounded_quad_desc(const s_rounded_quad_desc& desc) {
 	if (!m_frame_open || m_skip_frame)
 		return;
 
-	double border = static_cast<double>(desc.m_border_width) * m_dpi_scale;
-	if (border != 0. && (!valid_width(border) || !valid_color(desc.m_border_color)))
-		return;
-	if (desc.m_bottom_color && !valid_color(*desc.m_bottom_color))
-		return;
-
 	s_shape_instance instance{};
-	if (!set_box(instance, desc.m_bounds, desc.m_color, desc.m_snap, desc.m_rotation_radians, m_dpi_scale) ||
-		!set_radii(instance, desc.m_radii, m_dpi_scale))
-		return;
-
-	// the inner edge is a device edge too
-	if (border != 0. && desc.m_snap == pixel_snap::nearest)
-		border = (std::max)(std::floor(border + 0.5), 1.);
-
-	// a negative first value means no fade. equal ends count as none, the packed one is rounded and could band
-	const bool fade = desc.m_bottom_color && !same_color(*desc.m_bottom_color, desc.m_color);
-	const auto bottom = fade ? pack_color(*desc.m_bottom_color) : DirectX::XMFLOAT2(-1.f, 0.f);
-	const auto rim = border != 0. ? pack_color(desc.m_border_color) : DirectX::XMFLOAT2(0.f, 0.f);
-	instance.uv = { bottom.x, bottom.y, rim.x, rim.y };
-	instance.stroke_width = static_cast<float>(border);
 	instance.shape_type = rounded_quad;
-	push_instance(instance);
+	if (make_rounded_quad(instance, desc, m_dpi_scale))
+		push_instance(instance);
 }
 
 void c_renderer::draw_line_desc(const s_line_desc& desc) {
 	if (!m_frame_open || m_skip_frame)
 		return;
 
-	const double width = static_cast<double>(desc.m_width) * m_dpi_scale;
-	if (!valid_width(width))
-		return;
-
 	s_shape_instance instance{};
-	s_device_point a(desc.m_start, m_dpi_scale), b(desc.m_end, m_dpi_scale);
-	const bool centres = desc.m_snap == pixel_snap::nearest && (static_cast<int>(std::floor(width + 0.5)) & 1);
-	if (!set_paint(instance, desc.m_color, desc.m_snap) || !a.resolve(desc.m_snap, centres) || !b.resolve(desc.m_snap, centres))
-		return;
-
-	const double reach = 0.5 * (std::max)(width, 1.) + 1.;
-	if (!set_bounds(instance,
-		std::floor((std::min)(a.m_x, b.m_x) - reach), std::floor((std::min)(a.m_y, b.m_y) - reach),
-		std::ceil((std::max)(a.m_x, b.m_x) + reach), std::ceil((std::max)(a.m_y, b.m_y) + reach)))
-		return;
-
-	const auto start = a.packed(), end = b.packed();
 	instance.shape_type = line;
-	instance.stroke_width = static_cast<float>(width);
-	instance.params = { start.m_x, start.m_y, end.m_x, end.m_y };
-	push_instance(instance);
+	if (make_line(instance, desc, m_dpi_scale))
+		push_instance(instance);
 }
 
 void c_renderer::draw_triangle_desc(const s_triangle_desc& desc) {
@@ -987,25 +1146,9 @@ void c_renderer::draw_triangle_desc(const s_triangle_desc& desc) {
 		return;
 
 	s_shape_instance instance{};
-	s_device_point a(desc.m_p1, m_dpi_scale), b(desc.m_p2, m_dpi_scale), c(desc.m_p3, m_dpi_scale);
-	if (!set_paint(instance, desc.m_color, desc.m_snap) || !a.resolve(desc.m_snap) ||
-		!b.resolve(desc.m_snap) || !c.resolve(desc.m_snap) || !valid_triangle(a, b, c))
-		return;
-
-	// a scaled triangle can collapse when narrowed to the shader's inputs
-	const auto p1 = a.packed(), p2 = b.packed(), p3 = c.packed();
-	if (!valid_triangle(p1, p2, p3))
-		return;
-
-	if (!set_bounds(instance,
-		std::floor(std::min({ a.m_x, b.m_x, c.m_x }) - 1.), std::floor(std::min({ a.m_y, b.m_y, c.m_y }) - 1.),
-		std::ceil(std::max({ a.m_x, b.m_x, c.m_x }) + 1.), std::ceil(std::max({ a.m_y, b.m_y, c.m_y }) + 1.)))
-		return;
-
 	instance.shape_type = triangle;
-	instance.uv = { p1.m_x, p1.m_y, p2.m_x, p2.m_y };
-	instance.params = { p3.m_x, p3.m_y, 0.f, 0.f };
-	push_instance(instance);
+	if (make_triangle(instance, desc, m_dpi_scale))
+		push_instance(instance);
 }
 
 void c_renderer::draw_image_desc(const s_image_desc& desc) {
@@ -1013,8 +1156,13 @@ void c_renderer::draw_image_desc(const s_image_desc& desc) {
 		return;
 
 	const auto texture = m_resources->resolve(desc.m_image);
-	if (texture)
-		record_box(image_quad, desc.m_bounds, desc.m_tint, desc.m_snap, 0.f, 0.f, texture);
+	if (!texture)
+		return;
+
+	s_shape_instance instance{};
+	instance.shape_type = image_quad;
+	if (make_image(instance, image_quad, desc, desc.m_source ? m_resources->size(desc.m_image) : s_pointf(), m_dpi_scale))
+		push_instance(instance, texture);
 }
 
 void c_renderer::draw_text_desc(std::string_view text, const s_text_desc& desc) {
@@ -1028,21 +1176,7 @@ void c_renderer::draw_text_desc(std::string_view text, const s_text_desc& desc) 
 
 	s_shape_instance instance{};
 	instance.shape_type = text_quad;
-	instance.clr = { desc.m_color.m_r, desc.m_color.m_g, desc.m_color.m_b, desc.m_color.m_a };
-
-	// long lines and runs of newlines can exceed integer pixel offsets
-	layout_text<double>(*atlas, text, [&](const s_font_glyph_info& glyph, float pen_x, double line_top) {
-		if (!glyph.w)
-			return;
-
-		const double x = static_cast<double>(pos.m_x) + std::round(pen_x) + glyph.bearing_x;
-		const double y = line_top + pos.m_y + atlas->ascent + glyph.bearing_y;
-		if (!set_bounds(instance, x, y, x + glyph.w, y + glyph.h))
-			return;
-
-		instance.uv = { glyph.u0, glyph.v0, glyph.u1, glyph.v1 };
-		push_instance(instance, atlas->texture);
-	});
+	make_text(instance, *atlas, text, desc, pos, [this, texture = atlas->texture](const s_shape_instance& glyph) { push_instance(glyph, texture); });
 }
 
 s_pointf c_renderer::measure_text_desc(std::string_view text, const s_text_desc& desc) const {
@@ -1065,13 +1199,212 @@ bool c_renderer::get_text_metrics(const s_text_desc& desc, s_text_metrics& out) 
 	return true;
 }
 
+void c_renderer::build_item(c_draw_batch& batch, uint32_t index) {
+	auto& item = batch.m_items[index];
+	auto& range = batch.m_ranges[index];
+	auto& built = batch.m_built;
+	auto& shapes = built.m_instances;
+	const auto type = static_cast<shape_type>(item.m_type);
+
+	// in its old place as long as it fits, then at the end
+	const auto end = static_cast<uint32_t>(shapes.size());
+	uint32_t first = range.m_first, count = 0;
+	const auto emit = [&](const s_shape_instance& shape) {
+		if (first != end && count == range.m_room) {
+			shapes.resize(size_t(end) + count);
+			std::copy_n(shapes.begin() + first, count, shapes.begin() + end);
+			first = end;
+		}
+		if (first == end)
+			shapes.push_back(shape);
+		else
+			shapes[size_t(first) + count] = shape;
+		++count;
+	};
+
+	s_shape_instance shape{};
+	shape.shape_type = type;
+	texture_handle texture = 0;
+	bool made = false;
+	if (const auto* text = std::get_if<c_draw_batch::s_text>(&item.m_desc)) {
+		auto desc = text->m_desc;
+		desc.m_family = text->m_family.c_str();
+		item.m_font = {};
+		if (!text->m_text.empty()) {
+			s_pointf pos;
+			const auto* atlas = text_atlas(*m_fonts, desc, m_dpi_scale, pos, &item.m_font);
+			if (!atlas)
+				return; // stays listed, the font can become available
+			texture = atlas->texture;
+			make_text(shape, *atlas, text->m_text, desc, pos, emit);
+		}
+		made = true;
+	} else {
+		if (const auto* fill = std::get_if<s_fill_desc>(&item.m_desc))
+			made = make_box(shape, type, fill->m_bounds, fill->m_color, fill->m_snap, 0.f, fill->m_rotation_radians, m_dpi_scale);
+		else if (const auto* outline = std::get_if<s_outline_desc>(&item.m_desc))
+			made = make_box(shape, type, outline->m_bounds, outline->m_color, outline->m_snap, outline->m_width, outline->m_rotation_radians, m_dpi_scale);
+		else if (const auto* rounded = std::get_if<s_rounded_quad_desc>(&item.m_desc))
+			made = make_rounded_quad(shape, *rounded, m_dpi_scale);
+		else if (const auto* segment = std::get_if<s_line_desc>(&item.m_desc))
+			made = make_line(shape, *segment, m_dpi_scale);
+		else if (const auto* corners = std::get_if<s_triangle_desc>(&item.m_desc))
+			made = make_triangle(shape, *corners, m_dpi_scale);
+		else if (const auto* image = std::get_if<s_image_desc>(&item.m_desc)) {
+			texture = m_resources->resolve(image->m_image);
+			made = texture && make_image(shape, type, *image, m_resources->size(image->m_image), m_dpi_scale);
+		}
+		if (made)
+			emit(shape);
+	}
+
+	// up to here an exception leaves the item listed, and what it wrote is room to spare
+	built.m_live = built.m_live - range.m_count + count;
+	if (first == end)
+		range.m_room = count;
+	range.m_first = first;
+	range.m_count = count;
+	range.m_texture = texture;
+	range.m_area = area_of(shapes.data() + first, count);
+	range.m_state = made ? c_draw_batch::item_state::ready : c_draw_batch::item_state::missing;
+}
+
+void c_renderer::build_batch(c_draw_batch& batch) {
+	using item_state = c_draw_batch::item_state;
+	auto& ranges = batch.m_ranges;
+	auto& changed = batch.m_changed;
+	auto& built = batch.m_built;
+
+	const auto owner = m_resources->owner(), removals = m_resources->removals();
+	if (built.m_owner != owner || built.m_scale != m_dpi_scale) {
+		changed.reserve(ranges.size()); // nothing after it throws, or a part would keep the old scale
+		changed.clear();
+		for (uint32_t i = 0; i < ranges.size(); ++i) {
+			ranges[i].m_first = ranges[i].m_count = ranges[i].m_room = 0;
+			ranges[i].m_state = item_state::changed;
+			changed.push_back(i);
+		}
+		built.m_instances.clear();
+		built.m_clips.clear();
+		built.m_live = 0;
+		built.m_owner = owner;
+		built.m_scale = m_dpi_scale;
+	} else if (built.m_removals != removals) {
+		changed.reserve(ranges.size());
+		for (uint32_t i = 0; i < ranges.size(); ++i) {
+			if (ranges[i].m_state != item_state::ready)
+				continue;
+
+			// a dead image stays dead, an atlas can be built again
+			const auto& item = batch.m_items[i];
+			if (const auto* image = std::get_if<s_image_desc>(&item.m_desc)) {
+				if (!m_resources->resolve(image->m_image))
+					ranges[i].m_state = item_state::missing;
+			} else if (item.m_font && !m_resources->resolve(item.m_font)) {
+				ranges[i].m_state = item_state::changed;
+				changed.push_back(i);
+			}
+		}
+	}
+	built.m_removals = removals;
+
+	while (built.m_clips.size() < batch.m_clips.size()) {
+		const auto& [bounds, parent] = batch.m_clips[built.m_clips.size()];
+		s_rect rect;
+		if (!bounds.empty())
+			rect = { clip_edge(bounds.m_left, m_dpi_scale, draw_limit, -draw_limit), clip_edge(bounds.m_top, m_dpi_scale, draw_limit, -draw_limit),
+				clip_edge(bounds.m_right, m_dpi_scale, draw_limit, -draw_limit), clip_edge(bounds.m_bottom, m_dpi_scale, draw_limit, -draw_limit) };
+		built.m_clips.push_back(parent ? rect.intersect(built.m_clips[parent - 1]) : rect);
+	}
+
+	if (!changed.empty()) {
+		// each once, also after an exception
+		const auto unlist = [&] {
+			changed.erase(std::remove_if(changed.begin(), changed.end(), [&](uint32_t i) { return ranges[i].m_state != item_state::changed; }), changed.end());
+		};
+		try {
+			for (const uint32_t index : changed)
+				build_item(batch, index);
+		} catch (...) {
+			unlist();
+			throw;
+		}
+		unlist();
+	}
+
+	constexpr size_t always_kept = 1024;
+	if (built.m_instances.size() > built.m_live * 2 && built.m_instances.size() > built.m_live + always_kept) {
+		std::vector<s_shape_instance> packed;
+		packed.reserve(built.m_live);
+		for (auto& range : ranges) {
+			const auto from = built.m_instances.begin() + range.m_first;
+			range.m_first = static_cast<uint32_t>(packed.size());
+			range.m_room = range.m_count;
+			packed.insert(packed.end(), from, from + range.m_count);
+		}
+		built.m_instances.swap(packed);
+	}
+}
+
+void c_renderer::draw_batch(c_draw_batch& batch, s_pointf offset, float opacity) {
+	if (!m_frame_open || m_skip_frame || !(opacity > 0.f && opacity <= 1.f))
+		return;
+
+	const s_rect outer = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
+	int32_t dx = 0, dy = 0;
+	if (outer.empty() || !offset_pixels(offset.m_x, m_dpi_scale, dx) || !offset_pixels(offset.m_y, m_dpi_scale, dy))
+		return;
+
+	build_batch(batch);
+
+	const size_t shape_count = m_draw_list.instances.size(), cmd_count = m_draw_list.cmds.size();
+	const s_draw_cmd last_cmd = cmd_count ? m_draw_list.cmds.back() : s_draw_cmd{};
+	uint32_t missing = 0, clip = 0;
+	s_rect scissor = outer;
+	try {
+		for (size_t i = 0; i < batch.m_ranges.size(); ++i) {
+			const auto& range = batch.m_ranges[i];
+			if (!range.m_visible)
+				continue;
+			if (range.m_state != c_draw_batch::item_state::ready) {
+				++missing;
+				continue;
+			}
+			if (range.m_clip != clip) {
+				clip = range.m_clip;
+				scissor = outer;
+				if (clip) {
+					const s_rect& own = batch.m_built.m_clips[clip - 1];
+					scissor = s_rect{ own.left + dx, own.top + dy, own.right + dx, own.bottom + dy }.intersect(outer);
+				}
+			}
+			if (!range.m_count || scissor.empty() || !touches(range.m_area, dx, dy, scissor))
+				continue;
+
+			auto* const shapes = m_draw_list.append(&batch.m_built.m_instances[range.m_first], range.m_count, range.m_texture, scissor);
+			const auto type = static_cast<shape_type>(batch.m_items[i].m_type);
+			if (dx || dy)
+				move_shapes(shapes, range.m_count, type, static_cast<float>(dx), static_cast<float>(dy));
+			if (opacity != 1.f)
+				fade_shapes(shapes, range.m_count, type, opacity);
+		}
+	} catch (...) {
+		m_draw_list.instances.resize(shape_count);
+		m_draw_list.cmds.resize(cmd_count);
+		if (cmd_count)
+			m_draw_list.cmds.back() = last_cmd;
+		throw;
+	}
+	batch.m_built.m_missing = missing;
+}
+
 image_handle c_renderer::create_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height) {
 	const auto img = m_resources->candidate<image_handle>();
 	if (!img)
 		return 0;
 
 	const auto texture = m_backend->create_texture(width, height, rgba_pixels);
-	m_resources->commit(img, texture);
+	m_resources->commit(img, texture, width, height);
 	return is_valid(img) ? img : image_handle{};
 }
 
@@ -1098,6 +1431,10 @@ image_handle c_renderer::load_image(const uint8_t* rgba_pixels, uint32_t width, 
 
 void c_renderer::unload_image(image_handle img) {
 	release_texture(m_resources->remove(img));
+}
+
+s_pointf c_renderer::image_size(image_handle img) const noexcept {
+	return m_resources->size(img);
 }
 
 void c_renderer::draw_image(image_handle img, vec2i pos, vec2i size, DirectX::XMFLOAT4 tint) {

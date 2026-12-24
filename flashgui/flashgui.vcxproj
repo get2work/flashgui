@@ -202,6 +202,7 @@
     <ClInclude Include="include\flashgui.h" />
     <ClInclude Include="include\flashgui_dx11.h" />
     <ClInclude Include="include\flashgui_dx12.h" />
+    <ClInclude Include="include\flashgui\draw_batch.h" />
     <ClInclude Include="include\flashgui\draw_list.h" />
     <ClInclude Include="include\flashgui\drawing.h" />
     <ClInclude Include="include\flashgui\frame_pacing.h" />
@@ -234,6 +235,7 @@
     <ClInclude Include="shaders\quad_vs.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="draw_batch.cpp" />
     <ClCompile Include="dx11_backend.cpp" />
     <ClCompile Include="dx11_hosted_backend.cpp" />
     <ClCompile Include="dx11_pipeline.cpp" />

@@ -521,3 +521,46 @@ void report_problems(fgui::c_ui_context& ui) {
 	}
 	//@end
 }
+
+//@batch
+struct s_message_log {
+	fgui::c_draw_batch m_batch; // keeps the laid out text
+	int m_lines = 0;
+};
+
+void add_message(s_message_log& messages, const std::string& text, const fgui::s_color& color) {
+	messages.m_batch.add_text(text, { L"Segoe UI", 13.f, { 0.f, 20.f * static_cast<float>(messages.m_lines++) }, color });
+}
+
+void draw_messages(fgui::c_ui_context& ui, s_message_log& messages) {
+	if (auto area = ui.scroll_area("messages", 200.f)) {
+		// room in the layout for all lines, the area does the scrolling and clipping
+		const auto item = ui.item("lines", fgui::ui_role::none, { 0.f, 20.f * static_cast<float>(messages.m_lines) });
+		ui.renderer().draw_batch(messages.m_batch, { item.m_bounds.m_left, item.m_bounds.m_top });
+	}
+}
+//@end
+
+//@icons
+// icons of 16 x 16 pixels side by side in one image, one transparent pixel between them
+bool icon_button(fgui::c_ui_context& ui, fgui::image_handle sheet, int index) {
+	const fgui::s_ui_item item = ui.item(index, fgui::ui_role::button, { 24.f, 24.f });
+	const bool clicked = ui.button_behavior(item).m_activated;
+
+	fgui::s_image_desc icon;
+	icon.m_image = sheet;
+	icon.m_bounds = fgui::s_rectf::from_extent({ item.m_bounds.m_left + 4.f, item.m_bounds.m_top + 4.f }, { 16.f, 16.f });
+	icon.m_source = fgui::s_rectf::from_extent({ 17.f * static_cast<float>(index), 0.f }, { 16.f, 16.f });
+	icon.m_tint = ui.color(item.m_hovered ? fgui::ui_color::text_primary : fgui::ui_color::text_secondary);
+	icon.m_snap = fgui::pixel_snap::nearest;
+	ui.renderer().draw_image_desc(icon);
+
+	if (item.m_show_focus) {
+		fgui::s_ui_paint ring;
+		ring.m_part = fgui::ui_part::focus;
+		ring.m_bounds = item.m_bounds;
+		ui.paint(ring);
+	}
+	return clicked;
+}
+//@end

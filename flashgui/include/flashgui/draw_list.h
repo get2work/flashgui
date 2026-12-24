@@ -69,19 +69,35 @@ namespace fgui {
 
 		// texture 0 means untextured: those shapes never sample, so they join whatever texture the current command binds
 		void push(const s_shape_instance& instance, texture_handle texture, const s_rect& scissor) {
-			if (!cmds.empty() && cmds.back().scissor == scissor && cmds.back().texture == 0)
-				cmds.back().texture = texture;
-
-			if (cmds.empty() || cmds.back().scissor != scissor || (texture != 0 && cmds.back().texture != texture))
-				cmds.push_back({ texture, scissor, static_cast<uint32_t>(instances.size()), 0 });
-
+			open_command(texture, scissor);
 			instances.push_back(instance);
 			++cmds.back().instance_count;
+		}
+
+		/*
+		* @param first - count instances outside of this list.
+		* @brief The same as count calls of push.
+		* @return The copies, for changes before the next draw.
+		*/
+		s_shape_instance* append(const s_shape_instance* first, uint32_t count, texture_handle texture, const s_rect& scissor) {
+			open_command(texture, scissor);
+			instances.insert(instances.end(), first, first + count);
+			cmds.back().instance_count += count;
+			return instances.data() + instances.size() - count;
 		}
 
 		void clear() {
 			instances.clear();
 			cmds.clear();
+		}
+
+	private:
+		void open_command(texture_handle texture, const s_rect& scissor) {
+			if (!cmds.empty() && cmds.back().scissor == scissor && cmds.back().texture == 0)
+				cmds.back().texture = texture;
+
+			if (cmds.empty() || cmds.back().scissor != scissor || (texture != 0 && cmds.back().texture != texture))
+				cmds.push_back({ texture, scissor, static_cast<uint32_t>(instances.size()), 0 });
 		}
 	};
 }

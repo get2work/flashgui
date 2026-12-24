@@ -149,5 +149,11 @@ namespace fgui {
 		s_rectf m_bounds{};
 		s_color m_tint{};
 		pixel_snap m_snap = pixel_snap::none;
+
+		// a part of the image in its own pixels, from its top left. empty: all of it. a reversed axis mirrors as in m_bounds, both
+		// together do not. scaled or on fractions of a pixel its edges mix with what lies next to it in the image: leave one
+		// transparent pixel between separate icons. parts that touch when drawn, like tiles, need whole pixels and no scaling instead.
+		// the draw is ignored if the part reaches out of the image or has no area
+		std::optional<s_rectf> m_source{};
 	};
 }

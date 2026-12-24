@@ -6,8 +6,8 @@
 namespace fgui::tests {
 	static constexpr s_need rows[] = {
 		// calculations, and drawing for a backend that records. all of them share one process
-		{ "ansi_decode_*", needs::nothing }, { "batch_*", needs::nothing }, { "card_*", needs::nothing }, { "descriptor_values", needs::nothing }, { "frame_outcomes", needs::nothing },
-		{ "frame_stats_samples", needs::nothing }, { "hosted_frames_*", needs::nothing }, { "image_decoder", needs::nothing },
+		{ "ansi_decode_*", needs::nothing }, { "batch_*", needs::nothing }, { "card_*", needs::nothing }, { "descriptor_values", needs::nothing }, { "draw_batch_*", needs::nothing }, { "frame_outcomes", needs::nothing },
+		{ "frame_stats_samples", needs::nothing }, { "hosted_frames_*", needs::nothing }, { "image_decoder", needs::nothing }, { "image_part_*", needs::nothing },
 		{ "input_click_long_press", needs::nothing }, { "input_event_*", needs::nothing }, { "layer_*", needs::nothing }, { "legacy_consumer", needs::nothing },
 		{ "resource_generations", needs::nothing }, { "retention_*", needs::nothing }, { "shape_flat_inputs", needs::nothing },
 		{ "text_*", needs::nothing }, { "ui_*", needs::nothing }, { "wait_budget", needs::nothing },
@@ -28,7 +28,8 @@ namespace fgui::tests {
 		{ "utf8_*", needs::messages },
 
 		// a device and textures
-		{ "combined_interleaved_dx11", needs::device }, { "hosted_*", needs::device }, { "layer_pixels_*", needs::device },
+		{ "combined_interleaved_dx11", needs::device }, { "draw_batch_pixels_*", needs::device }, { "draw_batch_uploads_dx12", needs::device },
+		{ "hosted_*", needs::device }, { "image_part_pixels_*", needs::device }, { "layer_pixels_*", needs::device },
 		{ "layer_uploads_dx12", needs::device }, { "renderer_input_dx11", needs::device }, { "rounded_*", needs::device }, { "shape_*", needs::device },
 		{ "ui_look_*", needs::device }, { "ui_pixels_*", needs::device },
 

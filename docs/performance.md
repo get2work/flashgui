@@ -162,6 +162,34 @@ GPU time of existing drawing with the shaders that know rounded quads, against `
 - **Decision (Core):** accepted, one pixel shader stays for all shapes. A separate one for rounded quads would add a pipeline change and a draw call at each switch between boxes and text. That price was not measured.
 - **Keep `nointerpolation`** on `inst_uv` and `inst_params`. Without it, outlines and ellipses cost up to 68 % more on DX12 as long as the shader has the rounded quad. Measure every later change of the shared pixel shader on a card, with DX12.
 
+<a id="draw-batches"></a>
+
+## Draw batches: recording against repeating (2026-12-23)
+
+CPU time to record one frame, with draw calls and with one [`c_draw_batch`](public_api.md#draw-batches) that gives the same instances and draws. From [benchmarks/replay](../benchmarks/replay/README.md), Release x64, on a backend that only copies the stream: **no window, no device, nothing about uploads, the graphics card or `Present`.** Lowest and highest median of three runs, in µs per frame.
+
+| Scene | Instances | Draw calls | Batch |
+| --- | ---: | ---: | ---: |
+| 40 rows of plate, icon and two texts | 840 | 13.2 to 17.3 | 1.9 to 3.1 |
+| 200 rows | 4,200 | 71.8 to 96.4 | 11.4 to 15.3 |
+| 952 rows | 19,992 | 358 to 473 | 61 to 75 |
+| 200 rows, two short texts change in every frame | 4,200 | 75.0 to 99.1 | 10.9 to 15.5 |
+| 952 rows, two short texts change | 19,992 | 368 to 500 | 55 to 80 |
+| Plain quads alone | 840 | 16.5 to 19.7 | 5.9 to 11.5 |
+| Plain quads alone | 4,200 | 75.4 to 95.8 | 35.3 to 62.3 |
+| Plain quads alone | 20,000 | 368 to 488 | 200 to 302 |
+| 300 texts, none changes | 4,200 | 59.0 to 94.6 | 5.6 to 7.8 |
+| 300 texts, 30 change | 4,200 | 56.4 to 92.8 | 13.0 to 19.1 |
+| 300 texts, 150 change | 4,200 | 59.6 to 93.3 | 43.1 to 64.2 |
+| 300 texts, all change | 4,200 | 55.6 to 93.3 | **80.0 to 118.6** |
+
+- **Gain:** about 5 to 8 times for rows with text, 10 to 12 times for unchanged text, 1.5 to 3 times for plain quads. In absolute terms an ordinary screen of 840 instances saves 11 to 14 µs per frame, which nobody sees.
+- **Break-even:** with half of the texts changing a batch still saves about a quarter to a third. With all of them changing, or a batch filled anew in every frame, it costs more than draw calls (about 1.3 to 1.5 times).
+- **Not visible:** 100,000 quads of which 122 are in view cost 0.2 to 0.3 ms, for the test of each area.
+- **Allocations:** none in a warm frame, also while texts change. Only a batch filled anew allocates, once per text here.
+- **Programs without batches (2026-12-24):** 48 alternating runs against the commit before, with a copy of the old program as the control, which stayed within 0.6 %. The same or faster: quads, lines, triangles, handle text; rounded quads take 8 % less, images 33 % less. A little slower: texts by descriptor 2 % (about 2.5 ns per call of 13 glyphs), a scrolling UI scene of 641 instances 1 to 2 % (under 0.1 µs per frame), the demo card under 1 %. No allocations in a warm frame, as before.
+- **Limits:** one machine, shared with other programs, clocks not fixed; the runs differ by up to a factor of two. Two of the three runs are from before the `__forceinline` in `renderer.cpp`, so their draw calls of quads are about 8 % too high. Read the ratios as orders of magnitude.
+
 ## Proposed benchmark matrix
 
 The runner implements a subset of this matrix; rows without a workload (resize, minimize, abandoned frames, composition, external swapchains, overdraw and rotation sweeps) are proposals. Construct UI-like scenes with draw calls; no widget framework is assumed.

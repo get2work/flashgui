@@ -40,6 +40,9 @@
     <ClInclude Include="include\flashgui\renderer.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\flashgui\draw_batch.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="include\flashgui\draw_list.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -245,6 +248,9 @@
     </ClCompile>
     <ClCompile Include="shaders\quad_vs.c">
       <Filter>src\shaders</Filter>
+    </ClCompile>
+    <ClCompile Include="draw_batch.cpp">
+      <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="renderer.cpp">
       <Filter>src</Filter>

@@ -19,13 +19,14 @@ language mode. See [build](build.md) and [architecture](architecture.md).
 | [flashgui/renderer.h](../flashgui/include/flashgui/renderer.h), [flashgui/window.h](../flashgui/include/flashgui/window.h) | `c_renderer`, `c_window`. |
 | [flashgui/window_desc.h](../flashgui/include/flashgui/window_desc.h), [flashgui/frame_pacing.h](../flashgui/include/flashgui/frame_pacing.h) | `s_window_desc`, `s_window_state`, `s_window_region`; `s_frame_pacing`. Included by the two above. See [Windows of the library](#windows-of-the-library) and [Frame rate and slowdown](#frame-rate-and-slowdown). |
 | [flashgui/vec2.h](../flashgui/include/flashgui/vec2.h), [flashgui/handles.h](../flashgui/include/flashgui/handles.h), [flashgui/draw_list.h](../flashgui/include/flashgui/draw_list.h) | Vectors, handles, `s_context_config`, context status and retention statistics, rectangle and exposed command data. |
+| [flashgui/draw_batch.h](../flashgui/include/flashgui/draw_batch.h) | `c_draw_batch`, `c_batch_item`: draws that are described once and repeated; see [Draw batches](#draw-batches). |
 | [flashgui/drawing.h](../flashgui/include/flashgui/drawing.h) | Float `s_pointf`, `s_rectf`, `s_color`, `pixel_snap`, the `s_*_desc` records and `s_text_metrics`; see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented). |
 | [flashgui/input.h](../flashgui/include/flashgui/input.h), [flashgui/win32_input.h](../flashgui/include/flashgui/win32_input.h) | `c_input`, `s_input_state`, `s_input_events`, `input`, message translation and `c_win32_input`. |
 | [flashgui/frame_stats.h](../flashgui/include/flashgui/frame_stats.h) | Experimental opt-in `s_frame_stats`; see [Frame statistics](#frame-statistics-flashguiframe_statsh-experimental). |
 | [flashgui/ui.h](../flashgui/include/flashgui/ui.h), [flashgui/ui_style.h](../flashgui/include/flashgui/ui_style.h) | Optional UI, in development: `c_ui_context`, controls, style. Not in the umbrella; see [Optional UI](#ui). |
 | [flashgui/hosted.h](../flashgui/include/flashgui/hosted.h) | Hosted rendering calls, results and tickets for DX11 and DX12; see [Hosted rendering](#hosted-rendering). |
 
-These are all 17 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, `mouse_capture.h`, the private `frame_stats.h`) is private and not installed.
+These are all 18 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, `mouse_capture.h`, the private `frame_stats.h`) is private and not installed.
 
 `fgui::render` and `fgui::window` are owning `std::unique_ptr<c_renderer>` and
 `std::unique_ptr<c_window>`. Check initialization before dereferencing. Do not
@@ -633,6 +634,51 @@ renderer.end_layer();
 - `std::bad_alloc` leaves everything as it was. After one from `end_frame` the frame is still open: call it again or
   `abandon_frame`.
 
+<a id="draw-batches"></a>
+
+### Draw batches
+
+**New, tested on a recording CPU backend, not on a graphics device yet.** A `c_draw_batch` keeps draws that stay the same over many frames. You describe
+them once, then one call repeats them. Text is laid out only when it changes.
+
+```cpp
+// illustrative
+fgui::c_draw_batch panel;
+panel.add_quad({ fgui::s_rectf::from_extent({ 0.f, 0.f }, { 280.f, 60.f }), { 0.12f, 0.13f, 0.16f } });
+panel.add_text("Server", { L"Segoe UI", 14.f, { 12.f, 8.f } });
+const auto status = panel.add_text("Offline", { L"Segoe UI", 16.f, { 12.f, 30.f } });
+
+// in every frame, wherever a draw call could stand
+panel.set_text(status, online ? "Online" : "Offline"); // the same text again costs next to nothing
+renderer.draw_batch(panel, { 40.f, 80.f });            // the place of its origin, optionally an opacity
+```
+
+**When it pays off, and when not**
+
+- **It does** for a lot of text or many shapes that stay the same: a long table, a map, a log, an overlay full of labels. What pays is not measuring and converting again. If a few
+  lines of a large batch change, only those are done again.
+- **It does not** for an ordinary screen. Recording one costs a few microseconds, so nobody will see a difference. Use a batch there only if it makes your code shorter.
+- **It costs more** than draw calls if you clear and fill it in every frame, or if most of its texts change in every frame. It saves no work of the graphics card.
+- [Measured numbers](performance.md#draw-batches).
+
+**What to know**
+
+- **Same picture.** A batch gives what the same draw calls would give at that point, in the clip and the layer of that moment. It never needs more draw calls than they do. Items that lie
+  outside of the clip are left out.
+- **Offset.** It is rounded to whole pixels, and the batch moves in one piece, so an edge or a text can lie up to one pixel beside where the same single draw would put it, at every scale, also at 1. Only a whole
+  offset at scale 1 gives exactly the same. What has to stay glued to the content of a batch belongs into the batch.
+- **Changing.** `set_...` replaces one item, also between two draws of the same frame. To remove one, hide it with `set_visible`. `clear` removes all and keeps the memory; every id from
+  before is refused after it.
+- **Copies.** Ids made before a copy or an assignment are valid in both batches, each for its own item. Ids made after it belong only to the batch that made them, the other one refuses them (`false`).
+- **Clips.** `push_clip` and `pop_clip` of the batch hold for the items added in between and move with it. Its layer is the one you draw it in.
+- **It looks after itself.** Another DPI scale or renderer converts it again at the next draw, an unloaded font is built again. **An unloaded image is not**: its items draw nothing until
+  `set_image` gives them a live one, also after a shutdown and a new `initialize`. `missing_items()` counts what had nothing to draw with in the last draw.
+- **Lifetime.** Any order is fine: fill it before the initialization, change or destroy it right after `draw_batch`, keep it through a shutdown. It holds no GPU memory.
+- **Threads.** One at a time. Filling needs no renderer, so a worker can fill one and hand it over with `std::move`.
+- **Two renderers in turn** convert everything each time. Give each its own copy.
+- **Exceptions.** `std::bad_alloc` leaves the batch as it was. From `draw_batch` it leaves the frame as it was too, and the next call goes on.
+- Not possible: scaling, turning or tinting a whole batch, layers or other batches inside, italic text. One very long text is one item, so add it line by line.
+
 ## Images, fonts and numeric handles
 
 ```text
@@ -642,6 +688,7 @@ image_handle load_image_from_memory(const unsigned char* img_data, int img_size)
 void draw_image(image_handle img, vec2i pos, vec2i size,
                 DirectX::XMFLOAT4 tint = { 1.f, 1.f, 1.f, 1.f });
 void unload_image(image_handle img);
+s_pointf image_size(image_handle img) const noexcept; // pixels as loaded, zero for an image that is not live
 ```
 
 Pass tightly packed straight RGBA8 bytes to the raw overload. It copies before
@@ -652,6 +699,24 @@ PNG/JPEG data. `img_size` is a positive byte count fitting `int`. Decode failure
 are logged. Decoding happens in a private translation unit; no decoder type or stb header is public. Source storage is not retained after the call. Drawing samples the
 whole image with linear filtering, tint and optional mirroring via negative size.
 An empty handle (`nullptr`) or a stale one draws nothing. Prefer loading once rather than inside a frame loop.
+
+<a id="image-parts"></a>**A part of an image (new, tested on a recording CPU backend only).** `s_image_desc::m_source` picks a rectangle in pixels of the image, so many icons can share one image and
+one of the 254 texture slots:
+
+```cpp
+// illustrative. icons of 16 x 16 in one row, one transparent pixel between them
+fgui::s_image_desc icon{ sheet, fgui::s_rectf::from_extent({ 8.f, 8.f }, { 16.f, 16.f }), {}, fgui::pixel_snap::nearest };
+icon.m_source = fgui::s_rectf::from_extent({ index * 17.f, 0.f }, { 16.f, 16.f });
+renderer.draw_image_desc(icon);
+```
+
+- **Separate icons: leave one transparent pixel between them** if they are drawn at another size or on fractions of a pixel. Filtering mixes neighbouring pixels of the image, so without it a trace of the next
+  icon shows at the edge. One is enough at every size. Drawn 1:1 and snapped, icons need none.
+- **Parts that touch when drawn** (tiles of a map, the pieces of a nine-slice): no transparent pixel there, or a thin seam shows. Draw them on whole pixels and not scaled: one pixel of the image for one of
+  the target, `pixel_snap::nearest`, and an image made for that DPI scale. If they have to be scaled, repeat the border pixels of each part around it in the image.
+- For sharp icons use `pixel_snap::nearest` and a sheet made for that size: 16 units at a scale of 1.5 need 24 pixels.
+- A reversed axis mirrors, as in `m_bounds`. A part that reaches out of the image or has no area draws nothing.
+- Icons that follow each other share a draw call. Icon, text, icon, text still changes the texture each time, so draw all icons, then all texts.
 
 ```text
 std::vector<std::wstring> get_font_families() const;
@@ -965,9 +1030,9 @@ These declarations are visible, but are not a second initialization or submissio
   size, color constructor with optional rotation, stroke width, type (all zero),
   UVs (full rectangle) and parameters (zero). `s_draw_cmd` holds texture, scissor,
   first instance and count. `s_draw_list` exposes `instances`, `cmds`,
-  `void push(const s_shape_instance&, texture_handle, const s_rect&)` and
+  `void push(const s_shape_instance&, texture_handle, const s_rect&)`, `append` for several instances at once and
   `void clear()`. The renderer owns its own private list; constructing another
-  does not render it. No public custom submission or persistent list API exists.
+  does not render it. No public custom submission exists. To repeat draws use a [draw batch](#draw-batches).
 
 <a id="ui"></a>
 
@@ -1225,6 +1290,8 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
 - **Layers, text weight and metrics, `target_size`, `input`, `set_cursor` (new, tested on WARP; `set_cursor` in hidden library windows on the graphics card):** additive.
   Weight 400 is what descriptors drew before. **Migration:** rebuild every consumer, `s_text_desc` and `c_renderer` grow and
   the linker does not notice an old object file. A structured binding of `s_text_desc` stops compiling.
+- **Draw batches, parts of an image, `image_size` (new, tested on a CPU backend only):** additive. A draw without `m_source` records what it did before.
+  **Migration:** rebuild every consumer, `s_image_desc` grows and the linker does not notice an old object file. A structured binding of `s_image_desc` stops compiling.
 - **Context (P03, implemented):** see Explicit contexts above and
   [resource lifetime](resource_lifetime.md#p03-lifetime-freeze). The default path
   and `render.reset()` then `window.reset()` are preserved.
@@ -1244,7 +1311,7 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
   the DPI scale are callable (see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented)).
   Legacy calls are unchanged and `vec2f` overloads were not added to the existing `{x, y}` calls; the two
   legacy outlines still order width and rotation differently. Remaining P04 work is in the roadmap.
-- **Later modules:** shaped text, reusable `c_draw_list` recording, effects and embedded 3D
+- **Later modules:** shaped text, effects and embedded 3D
   are not methods on today's renderer. The optional UI is a class of its own beside it.
   Keep rendering independently usable. See [design system](design_system.md),
   [coding standards](coding_standards.md) and [testing](testing.md).

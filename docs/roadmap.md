@@ -216,7 +216,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 **Status:** Planned. **Objective:** Mix rendering paths without changing painter order.
 
-**Exists today:** `s_draw_list` batches adjacent scissor/texture-compatible instances; 76-byte `s_shape_instance`, per-shape rotation, no persistent replay. **Required changes:** Add transform state, typed command ranges and validated replay.
+**Exists today:** `s_draw_list` batches adjacent scissor/texture-compatible instances; 76-byte `s_shape_instance`, per-shape rotation, repeated draws from the CPU (P05-003). **Required changes:** Add transform state, typed command ranges and validated replay.
 
 **Dependencies:** P03, P04. **Affected modules:** Draw list, renderer, backend submission, frame buffers, shaders. **Responsible:** Graphics Architect, Geometry Engineer, DirectX Engineer, Performance Engineer.
 
@@ -224,11 +224,11 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [ ] P05-002 Support mixed command ranges.
   - [ ] P05-002.a Record ordered instance and indexed ranges with explicit state boundaries; validate offsets, index limits and adjacent-only batching.
   - [ ] P05-002.b Replay both on DX11 and DX12 with compatible host state restoration.
-- [ ] P05-003 Add opt-in immutable cached lists; track context, resource versions, transforms, clip, scale and target dependencies. Reject stale replay, release pins safely and bound cache memory.
+- [ ] P05-003 Add opt-in lists of repeated draws that can be changed item by item. After another scale, another renderer or an unloaded font a list converts itself again; an image that was unloaded draws nothing and is counted, and a stale handle never shows another image. No pins and no memory limit as long as nothing of a list stays on the GPU. *Implemented as `c_draw_batch` ([ADR-015](decisions.md), `draw_batch_*` cases, CPU backend only, reviewed). Open: pixels on both backends, a run on a graphics card.*
 
 **Acceptance:** Mixed translucent draws match uncached reference in original order; no global sort or growth of the 76-byte basic record. **Required tests:** Nested translate/rotate/scale, reflections, singular transforms, overlapping A/B/A textures and paths, cache replay after unload, DPI change, resize, abandon and context destruction.
 
-**Performance:** Compare plain-quad CPU/GPU time and upload bytes; report replay break-even and invalidation cost. **Compatibility/migration:** Immediate drawing remains default; preserve shape tags and identity output. **Safe parallelism/ownership:** Architect owns command schema; geometry owns transform math, DirectX owns replay, cache work follows stable replay.
+**Performance:** Compare plain-quad CPU/GPU time and upload bytes; report replay break-even and the cost of converting again ([CPU part](performance.md#draw-batches)). **Compatibility/migration:** Immediate drawing remains default; preserve shape tags and identity output. **Safe parallelism/ownership:** Architect owns command schema; geometry owns transform math, DirectX owns replay, cache work follows stable replay.
 
 ## P06 — Advanced 2D shapes, paths and images
 
@@ -242,7 +242,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [ ] P06-002 Generate bounded path geometry.
   - [ ] P06-002.a Flatten curves and arcs at device-space tolerance with bounded recursion.
   - [ ] P06-002.b Tessellate contours with explicit fill rules, joins, caps and miter limits. Reject unsupported topology before emitting partial ranges.
-- [ ] P06-003 Add image source regions, explicit sampling, rotation, mirroring and nine-slice margins; define edge clamping and small-destination behavior.
+- [ ] P06-003 Add image source regions, explicit sampling, rotation, mirroring and nine-slice margins; define edge clamping and small-destination behavior. *Source regions are implemented (`s_image_desc::m_source`, `image_part_values`, CPU backend only). Open: the line in the shared pixel shader that keeps samples inside of the part, which needs pixel tests and a timing run on a card; until then sheets need one transparent pixel between separate icons, and parts that touch when drawn whole pixels without scaling.*
 
 **Acceptance:** No visible seams, out-of-range indices or atlas bleed in reference scenes; transparent intersections retain order. **Required tests:** Extreme radii, degenerate curves, holes, winding, acute joins, fractional rotations, repeated stops and tiny mirrored slices on both backends.
 

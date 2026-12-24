@@ -223,6 +223,19 @@ that exist today.
 - **Limits of the wait.** It never dispatches a message, so no code of the program runs inside `end_frame` because of it. Nothing waits longer than 0.1 s without looking at messages, `wake`
   and closing, so a program that reads its messages between two frames is never taken for a hanging one.
 
+## ADR-015 — A batch keeps descriptors and converts itself again
+
+**2026-12-24 · Implemented, reviewed (pass with notes), tested on a CPU backend, no pixels yet**
+
+- **Context and options.** Large content that stays the same is laid out and converted in every frame. P05-003 asked for immutable lists that reject a replay after a change of scale, font or
+  context, which leaves the repair to every program. A buffer that stays on the GPU would also save the copy, but it needs versions, fences and memory limits on both backends, and it cannot
+  leave out what is not visible.
+- **Decision and rationale.** `c_draw_batch` keeps the descriptors and the instances made of them. The draw copies the visible ones into the frame's stream. After another scale, another renderer
+  or an unloaded font it converts again by itself. No backend, shader or lifetime rule changes, and everything can be tested without a device. After a copy both batches take the ids from before it, and
+  each alone those of its later items.
+- **Tradeoff and compatibility.** The copy and the upload remain. A buffer on the GPU is worth another look when a real program spends more than about 100 µs per frame on repeating unchanged
+  batches; the public calls would stay. Left out: removing single items, tint, scale and rotation of a whole batch, automatic batching.
+
 ## Gate decisions
 
 ### 2026-12-21 — Phase 1 conditionally accepted for behavior-preserving P02

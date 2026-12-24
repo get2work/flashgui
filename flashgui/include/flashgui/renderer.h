@@ -18,6 +18,7 @@
 
 namespace fgui {
 	class c_backend;
+	class c_draw_batch;
 	class c_fonts;
 	class c_frame_pacer;
 	class c_input;
@@ -155,8 +156,8 @@ namespace fgui {
 		void draw_triangle_desc(const s_triangle_desc& desc);
 
 		/*
-		* @param desc - a live image from this renderer, directed bounds and straight tint.
-		* @brief Draw the whole image, mirrored on each reversed axis.
+		* @param desc - a live image from this renderer, directed bounds, straight tint and optionally a part of the image.
+		* @brief Draw the image or that part, mirrored on each reversed axis.
 		*/
 		void draw_image_desc(const s_image_desc& desc);
 
@@ -181,6 +182,16 @@ namespace fgui {
 		* @return false for an invalid descriptor or unavailable font.
 		*/
 		bool get_text_metrics(const s_text_desc& desc, s_text_metrics& out) const;
+
+		/*
+		* @param batch - from flashgui/draw_batch.h. Not kept: change, draw again or destroy it right afterwards.
+		* @param offset - logical units, rounded to whole target pixels. The batch moves in one piece, nothing in it shifts.
+		* @param opacity - 0 to 1, multiplied into every color. Items that overlap show through each other then.
+		* @brief Draws all visible items here, in the order of the other draws, inside of the current clip and layer. The first draw,
+		* another scale and another renderer convert everything, later ones only what changed. Can create atlases like draw_text_desc.
+		* Ignored where draws are, and for an offset beyond 2^20 pixels or another opacity. An exception leaves the frame as it was.
+		*/
+		void draw_batch(c_draw_batch& batch, s_pointf offset = {}, float opacity = 1.f);
 
 		// size of the box draw_text fills from pos: widest line's pen advance by line count * line height
 		vec2f measure_text(std::string_view text, font_handle font) const;
@@ -231,7 +242,13 @@ namespace fgui {
 		* Outside a frame, texture destruction is requested immediately and may block.
 		*/
 		void unload_image(image_handle img);
-		
+
+		/*
+		* @brief Render thread only.
+		* @return Width and height in pixels as loaded, zero for an image that is not live.
+		*/
+		s_pointf image_size(image_handle img) const noexcept;
+
 		// 0 for a missing family, size_px <= 0, glyphs not fitting a 4096x4096 atlas, or no free identity or texture.
 		// build failures are remembered; texture failures retry after a backend free, not a queued unload
 		font_handle get_font(std::wstring_view family,
@@ -319,8 +336,12 @@ namespace fgui {
 		c_window* target_window() const noexcept; // null for a destroyed one if the backend knows, ask again after each call to it
 		void update_target_rect();
 		void push_instance(const s_shape_instance& instance, texture_handle texture = 0);
-		void record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation, texture_handle texture = 0);
+		void record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation);
 		void start_run(uint32_t order);
+
+		// what changed since the last draw, or everything for another renderer or scale
+		void build_batch(c_draw_batch& batch);
+		void build_item(c_draw_batch& batch, uint32_t index);
 
 		enum class drain : uint8_t { none, forgotten, ended, abandoned };
 		void finish_frame(drain action);
@@ -372,6 +393,7 @@ namespace fgui {
 		std::chrono::steady_clock::time_point m_last_fps_update; // Last time FPS was updated
 
 		friend struct s_backend_access;
+		friend class c_draw_batch; // names its items by shape_type
 		c_window* const m_window;
 		c_input& m_input;
 		std::unique_ptr<c_backend> m_backend;

@@ -114,6 +114,8 @@
     <ClCompile Include="combination_tests.cpp" />
     <ClCompile Include="context_tests.cpp" />
     <ClCompile Include="layer_tests.cpp" />
+    <ClCompile Include="draw_batch_tests.cpp" />
+    <ClCompile Include="draw_batch_pixel_tests.cpp" />
     <ClCompile Include="frame_outcome_tests.cpp" />
     <ClCompile Include="hosted_dx11_tests.cpp" />
     <ClCompile Include="hosted_dx12_fixture.cpp" />

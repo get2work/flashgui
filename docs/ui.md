@@ -12,7 +12,7 @@ variables, and a program that does not include it links none of it.
 - [A settings window](#a-settings-window) · [Inside your own renderer](#inside-your-own-renderer) · [Frame rules](#frame-rules)
 - [Keys and ids](#keys-and-ids) · [Results and saving](#results-and-saving) · [Controls](#controls) · [Layout](#layout)
 - [Popups, menus and dialogs](#popups-menus-and-dialogs) · [Notices and tooltips](#notices-and-tooltips) · [Keyboard](#keyboard)
-- [Themes and scale](#themes-scale-and-density) · [Your own controls](#your-own-controls) · [Performance](#performance)
+- [Themes and scale](#themes-scale-and-density) · [Your own controls](#your-own-controls) · [Batches and icons](#batches-and-icons) · [Performance](#performance)
 - [Known limits](#known-limits) · [Coming from ImGui](#coming-from-imgui) · [Common mistakes](#common-mistakes)
 
 ## A settings window
@@ -720,6 +720,69 @@ if (item.m_show_focus) {
 <!--/code-->
 
 `item.m_hover` and `m_press` fade between 0 and 1; `m_hovered` and `m_active` switch at once.
+
+## Batches and icons
+
+**New, tested with a recording backend only.** The UI records its own controls anew every frame. For **your** content that
+stays the same, a log, a table, a map, a `c_draw_batch` keeps the laid out text and `draw_batch` repeats it.
+
+<!--code:batch-->
+```cpp
+struct s_message_log {
+	fgui::c_draw_batch m_batch; // keeps the laid out text
+	int m_lines = 0;
+};
+
+void add_message(s_message_log& messages, const std::string& text, const fgui::s_color& color) {
+	messages.m_batch.add_text(text, { L"Segoe UI", 13.f, { 0.f, 20.f * static_cast<float>(messages.m_lines++) }, color });
+}
+
+void draw_messages(fgui::c_ui_context& ui, s_message_log& messages) {
+	if (auto area = ui.scroll_area("messages", 200.f)) {
+		// room in the layout for all lines, the area does the scrolling and clipping
+		const auto item = ui.item("lines", fgui::ui_role::none, { 0.f, 20.f * static_cast<float>(messages.m_lines) });
+		ui.renderer().draw_batch(messages.m_batch, { item.m_bounds.m_left, item.m_bounds.m_top });
+	}
+}
+```
+<!--/code-->
+
+- `add_...` takes the descriptors of the renderer and returns an id for `set_...` and `set_visible`; `clear` removes all.
+- Colors are stored with the items: after a change of the theme, set them again.
+- It pays for much text or many shapes that stay. For an ordinary screen nobody will see a difference, and refilling it
+  every frame costs more than drawing. See [draw batches](public_api.md#draw-batches).
+
+**A part of an image** (`s_image_desc::m_source`, in the image's pixels) lets many icons share one image.
+
+<!--code:icons-->
+```cpp
+// icons of 16 x 16 pixels side by side in one image, one transparent pixel between them
+bool icon_button(fgui::c_ui_context& ui, fgui::image_handle sheet, int index) {
+	const fgui::s_ui_item item = ui.item(index, fgui::ui_role::button, { 24.f, 24.f });
+	const bool clicked = ui.button_behavior(item).m_activated;
+
+	fgui::s_image_desc icon;
+	icon.m_image = sheet;
+	icon.m_bounds = fgui::s_rectf::from_extent({ item.m_bounds.m_left + 4.f, item.m_bounds.m_top + 4.f }, { 16.f, 16.f });
+	icon.m_source = fgui::s_rectf::from_extent({ 17.f * static_cast<float>(index), 0.f }, { 16.f, 16.f });
+	icon.m_tint = ui.color(item.m_hovered ? fgui::ui_color::text_primary : fgui::ui_color::text_secondary);
+	icon.m_snap = fgui::pixel_snap::nearest;
+	ui.renderer().draw_image_desc(icon);
+
+	if (item.m_show_focus) {
+		fgui::s_ui_paint ring;
+		ring.m_part = fgui::ui_part::focus;
+		ring.m_bounds = item.m_bounds;
+		ui.paint(ring);
+	}
+	return clicked;
+}
+```
+<!--/code-->
+
+- Leave one transparent pixel between icons, or a trace of the neighbour shows when they are scaled.
+- `nav_list` icons are whole images, a part cannot be used there.
+- [Parts of an image](public_api.md#image-parts).
 
 ## Performance
 

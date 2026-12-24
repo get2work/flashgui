@@ -61,7 +61,7 @@ namespace fgui {
 		}
 
 		template <resource_kind kind>
-		void commit(c_handle<kind> handle, texture_handle texture) noexcept {
+		void commit(c_handle<kind> handle, texture_handle texture, uint32_t width = 0, uint32_t height = 0) noexcept {
 			const auto i = index(handle);
 			if (!i || texture < 2 || texture >= texture_capacity + 2 || m_slots[i - 1].m_texture)
 				return;
@@ -69,6 +69,8 @@ namespace fgui {
 			auto& slot = m_slots[i - 1];
 			slot.m_kind = kind;
 			slot.m_texture = texture;
+			slot.m_width = width;
+			slot.m_height = height;
 		}
 
 		template <resource_kind kind>
@@ -76,6 +78,19 @@ namespace fgui {
 			const auto i = index(handle);
 			return i ? m_slots[i - 1].m_texture : 0;
 		}
+
+		s_pointf size(image_handle img) const noexcept {
+			if (!resolve(img))
+				return {};
+			const auto& slot = m_slots[img.m_index - 1];
+			return { static_cast<float>(slot.m_width), static_cast<float>(slot.m_height) };
+		}
+
+		// no other table ever has it, an address can repeat
+		uint64_t owner() const noexcept { return m_owner; }
+
+		// as long as it stays the same, every texture that was resolved is still the right one
+		uint64_t removals() const noexcept { return m_removals; }
 
 		static bool advance_generation(uint32_t& generation) noexcept {
 			if (generation == UINT32_MAX)
@@ -95,6 +110,7 @@ namespace fgui {
 			slot.m_texture = 0;
 			slot.m_kind = resource_kind::none;
 			slot.m_exhausted = !advance_generation(slot.m_generation);
+			++m_removals;
 			return texture;
 		}
 
@@ -120,10 +136,13 @@ namespace fgui {
 			texture_handle m_texture = 0;
 			resource_kind m_kind = resource_kind::none;
 			bool m_exhausted = false;
+			uint32_t m_width = 0; // of an image, in pixels
+			uint32_t m_height = 0;
 		};
 
 		uint32_t m_capacity;
 		uint64_t m_owner = 0;
+		uint64_t m_removals = 0;
 		std::array<s_slot, texture_capacity> m_slots{};
 	};
 
