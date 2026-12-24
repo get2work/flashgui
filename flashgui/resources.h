@@ -167,6 +167,11 @@ namespace fgui {
 		}
 
 		/*
+		* @brief Another thread draws with this renderer or waits in it, so nothing may be freed. Tells so on std::cerr. In flashgui.cpp.
+		*/
+		static bool refuses_shutdown(const c_renderer& renderer) noexcept;
+
+		/*
 		* @param desc - null for the fixed window.
 		* @param hwnd - null to create one, else a window of the host.
 		* @brief A context whose window is real and whose backend is not, for tests without a graphics device. In flashgui.cpp.

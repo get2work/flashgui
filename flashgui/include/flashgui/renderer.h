@@ -51,7 +51,8 @@ namespace fgui {
 
 		// drops an open frame without drawing it, for an exception between begin_frame and end_frame, an external swapchain can
 		// be resized right after. no gpu wait, unless an image or font was unloaded in that frame: its texture is freed here,
-		// which waits for the queue
+		// which waits for the queue. on any thread as soon as no other one is in a call of this renderer, so it also ends a frame
+		// that a thread left open which goes on with other work
 		void abandon_frame();
 
 		void wait_for_gpu();

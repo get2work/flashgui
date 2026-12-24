@@ -11,7 +11,7 @@ namespace fgui {
 	enum class hosted_status : uint8_t {
 		ok,
 		skipped,             // zero-sized target, no frame was opened
-		busy,                // the gpu has not reached a reported fence value yet, try again later
+		busy,                // the gpu has not reached a reported fence value yet, try again later. or another thread, see shutdown_hosted
 		unreported,          // frames wait for a report, trying again does not help
 		not_initialized,
 		already_initialized,
@@ -106,7 +106,12 @@ namespace fgui {
 
 	/*
 	* @brief Never waits. ok if everything was released or nothing was initialized. busy and unreported change nothing, the
-	* context stays usable.
+	* context stays usable. Join the thread that draws first, as for c_context::shutdown.
+	* @return busy, on D3D11 too, and a line on std::cerr: another thread is in a call of this context. Join it, never try again
+	* until it works: between two calls nobody can see whether that thread goes on. busy without that line, D3D12 only: the gpu
+	* has not reached a reported fence value yet, trying again later is right.
+	* frame_open: also for a frame that another thread left open. As soon as no thread is in a call of this context, any one may
+	* end it with get_renderer()->abandon_frame(). On D3D12 it has to be reported then, like every frame.
 	* After a device loss it can be ok with unreported frames. On D3D12 do this before it, and before context.shutdown() or the
 	* destructor: close or release their lists as for report_discarded, then release the last reference to the command queue,
 	* swapchains created on it included. Work still queued there can otherwise crash the process.

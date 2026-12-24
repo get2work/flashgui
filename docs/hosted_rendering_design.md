@@ -87,6 +87,8 @@ Hosted functions take a `c_context&`. **There are no overloads for the global `f
 
 One context may be used by one thread at a time, **reports included**. A host that submits on another thread hands the ticket back to the UI thread or takes a lock. A context may move between threads. Different contexts are independent, also on one device. In DX11 the host serializes the whole `end_frame_hosted` call with its other use of the immediate context.
 
+**Shutdown from another thread:** join the thread that draws first. If it is in a call of the context, `shutdown_hosted` returns `busy` on both APIs, before it frees anything. That is a last guard, not a way to wait: between two calls the shutdown succeeds although that thread goes on. **Join, do not poll.** The `busy` for a fence value is another one, there trying again later is right; `std::cerr` tells them apart.
+
 ## 3. Structure and seams
 
 ### 3.1 Classes
@@ -196,7 +198,7 @@ namespace fgui {
 	enum class hosted_status : uint8_t {
 		ok,
 		skipped,             // zero-sized target, no frame was opened
-		busy,                // the gpu has not reached a reported fence value yet, try again later
+		busy,                // the gpu has not reached a reported fence value yet, try again later. or another thread, see shutdown_hosted
 		unreported,          // frames wait for a report, trying again does not help
 		not_initialized,
 		already_initialized,
@@ -291,7 +293,12 @@ namespace fgui {
 
 	/*
 	* @brief Never waits. ok if everything was released or nothing was initialized. busy and unreported change nothing, the
-	* context stays usable.
+	* context stays usable. Join the thread that draws first, as for c_context::shutdown.
+	* @return busy, on D3D11 too, and a line on std::cerr: another thread is in a call of this context. Join it, never try again
+	* until it works: between two calls nobody can see whether that thread goes on. busy without that line, D3D12 only: the gpu
+	* has not reached a reported fence value yet, trying again later is right.
+	* frame_open: also for a frame that another thread left open. As soon as no thread is in a call of this context, any one may
+	* end it with get_renderer()->abandon_frame(). On D3D12 it has to be reported then, like every frame.
 	* After a device loss it can be ok with unreported frames. On D3D12 do this before it, and before context.shutdown() or the
 	* destructor: close or release their lists as for report_discarded, then release the last reference to the command queue,
 	* swapchains created on it included. Work still queued there can otherwise crash the process.
@@ -887,7 +894,8 @@ The hosted format cases have rendered the accepted formats on WARP. On hardware,
 | --- | --- | --- |
 | `shutdown_hosted(context)` | releases everything, `ok`; also `ok` on an empty context | `busy` or `unreported` as in [§5.2](#52-states), **nothing unresolved changes**; the context stays usable |
 | `context.shutdown()`, destructor | releases everything | everything FlashGUI owns moves to custody; the context is empty and can be initialized again |
-| either, on DX11 | releases everything | does not occur |
+| either, on DX11 | releases everything | does not occur: without reports nothing is unresolved |
+| either, while another thread is in a call | `shutdown_hosted`: `busy`, on DX11 too; `context.shutdown()`: refuses. Nothing is freed ([§2.4](#24-threads)) | the same |
 
 **DLL process exit (memory review C3, by reading, not run; also for the slice J guide):** a hosted DX11 context still alive at process exit inside a DLL releases the host's device under the loader lock. Shut it down before that.
 
@@ -989,7 +997,8 @@ Setup builds everything in local owners and publishes last. Nothing has been rec
 | End without begin | `no_frame`, no change |
 | `end_frame_hosted` after a plain `render->begin_frame()` | `no_frame`, but that skipped frame is closed, as by `render->end_frame()`. Nothing is drawn. |
 | Draw outside a frame, or after a begin that failed | ignored, as today |
-| `shutdown_hosted` during a frame | `frame_open`, no change |
+| `shutdown_hosted` during a frame | `frame_open`, no change. Also if a thread that goes on with other work left it open: once no thread is in a call, any one may call `get_renderer()->abandon_frame()`, on DX12 report the frame, then shut down |
+| `shutdown_hosted` while another thread is in a call | `busy` on both APIs, a line on `std::cerr`, no change, no slot freed |
 | `context.shutdown()` or destruction during a frame | the frame is abandoned, then [§10.1](#101-checked-and-unchecked-shutdown) |
 | Resize during a frame | impossible: the size is fixed at begin |
 | Begin with size 0 | `skipped`, no frame opened; other arguments are not looked at |

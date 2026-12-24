@@ -239,12 +239,13 @@ namespace fgui {
 		if (s_backend_access::frame_open(*context.get_renderer()))
 			return { hosted_status::frame_open };
 
-		if (const auto dx12 = dynamic_cast<c_dx12_hosted_backend*>(backend)) {
-			if (const auto result = dx12->check_shutdown(); !result)
-				return result;
-		}
+		// first: the check below frees what the other thread may use
+		if (s_backend_access::refuses_shutdown(*context.get_renderer()))
+			return { hosted_status::busy };
+		if (const auto result = backend->check_shutdown(); !result)
+			return result;
 		context.shutdown();
-		return { context.get_renderer() ? hosted_status::busy : hosted_status::ok }; // it refuses while another thread is in a call
+		return { context.get_renderer() ? hosted_status::busy : hosted_status::ok }; // it asks again
 	}
 
 	s_hosted_info get_hosted_info(const c_context& context) noexcept {

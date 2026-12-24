@@ -26,18 +26,24 @@ namespace fgui {
 		return runs;
 	}
 
+	bool s_backend_access::refuses_shutdown(const c_renderer& renderer) noexcept {
+		const auto use = pacer(renderer)->use().now();
+		if (!use.any() || use.m_thread == GetCurrentThreadId() || !thread_runs(use.m_thread))
+			return false;
+
+		constexpr const char* refused = "[flashgui] shutdown refused: another thread draws with this context or waits for its next frame, nothing was freed. Join it first\n";
+		OutputDebugStringA(refused);
+		std::cerr << refused;
+		return true;
+	}
+
 	void c_context::shutdown() noexcept {
-		const auto use = m_render ? s_backend_access::pacer(*m_render)->use().now() : c_renderer_use::s_now{};
-		const bool here = use.m_thread == GetCurrentThreadId();
-		if (use.any() && !here && thread_runs(use.m_thread)) {
-			constexpr const char* refused = "[flashgui] shutdown refused: another thread draws with this context or waits for its next frame, nothing was freed. Join it first\n";
-			OutputDebugStringA(refused);
-			std::cerr << refused;
+		if (m_render && s_backend_access::refuses_shutdown(*m_render))
 			return;
-		}
 
 		// Present and ResizeBuffers deliver messages, their caller still needs all of this
-		m_shutdown_asked = here && use.m_calls;
+		const auto use = m_render ? s_backend_access::pacer(*m_render)->use().now() : c_renderer_use::s_now{};
+		m_shutdown_asked = use.m_calls && use.m_thread == GetCurrentThreadId();
 		if (m_shutdown_asked) {
 			OutputDebugStringA("[flashgui] shutdown inside a call of the renderer, the context ends with the next one\n");
 			return;

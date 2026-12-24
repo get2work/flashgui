@@ -46,9 +46,7 @@ namespace fgui {
 		s_hosted_result report_completed(c_hosted_ticket ticket) noexcept override;
 		s_hosted_result report_discarded(c_hosted_ticket ticket) noexcept override;
 		s_hosted_result report_idle() noexcept override;
-
-		// ok if shutdown releases everything, otherwise why not
-		s_hosted_result check_shutdown() noexcept;
+		s_hosted_result check_shutdown() noexcept override;
 
 		s_hosted_info info() const noexcept override;
 		s_context_status status() const noexcept override;

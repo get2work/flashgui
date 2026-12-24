@@ -64,6 +64,8 @@ namespace fgui {
 		virtual s_hosted_result report_idle() noexcept {
 			return lost() ? s_hosted_result{ hosted_status::device_lost, m_device_error } : s_hosted_result{ hosted_status::ok };
 		}
+		// ok if shutdown releases everything, otherwise why not. frees what the gpu has finished
+		virtual s_hosted_result check_shutdown() noexcept { return { hosted_status::ok }; }
 		virtual s_hosted_info info() const noexcept { return {}; }
 		virtual bool upload_pending(texture_handle) const noexcept { return false; }
 

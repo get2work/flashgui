@@ -63,7 +63,8 @@ namespace fgui {
 		* On another thread than the render loop's, join that thread first, c_window::close wakes it. While it has a frame open, is
 		* in a call of the renderer or in wait_for_frame, this refuses: a line on std::cerr, get_renderer stays, and nothing may be
 		* destroyed yet. Between two frames nobody can see whether the loop goes on, so never repeat this or get_renderer until it
-		* works. The destructor does not ask at all.
+		* works. The destructor does not ask at all. A frame that was left open on a thread that goes on with other work also
+		* refuses, until get_renderer()->abandon_frame() ends it.
 		*/
 		void shutdown() noexcept;
 

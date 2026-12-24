@@ -614,27 +614,95 @@ namespace {
 		void destroy_texture(texture_handle) override {}
 		uint32_t texture_free_count() const override { return 0; }
 		void shutdown() override {}
+		s_hosted_result check_shutdown() noexcept override {
+			++m_checks;
+			return { m_answer };
+		}
 
 		std::function<void()> m_on_begin;
+		int m_checks = 0; // a real one frees something in there
+		hosted_status m_answer = hosted_status::ok;
 
 	private:
 		int32_t removed_reason() const noexcept override { return 0; }
 	};
+
+	c_idle_hosted& start_idle(c_context& context) {
+		FGUI_CHECK(s_backend_access::start_window(context, nullptr, GetDesktopWindow(), [](c_window&) -> std::unique_ptr<c_backend> { return std::make_unique<c_idle_hosted>(); }));
+		auto* const backend = dynamic_cast<c_idle_hosted*>(s_backend_access::get(context.get_renderer()));
+		FGUI_CHECK(backend);
+		return *backend;
+	}
 }
 
 FGUI_TEST(window_shutdown_hosted) {
 	// ok means that everything was released, so not while another thread is in a call
 	c_context context;
-	FGUI_CHECK(s_backend_access::start_window(context, nullptr, GetDesktopWindow(), [](c_window&) -> std::unique_ptr<c_backend> { return std::make_unique<c_idle_hosted>(); }));
+	auto& backend = start_idle(context);
 	auto& renderer = *context.get_renderer();
-	auto* const backend = dynamic_cast<c_idle_hosted*>(s_backend_access::get(&renderer));
-	FGUI_CHECK(backend);
 	auto answer = hosted_status::ok;
-	backend->m_on_begin = [&] { (void)told_by([&] { std::thread([&] { answer = shutdown_hosted(context).m_status; }).join(); }); };
+	std::string told;
+	backend.m_on_begin = [&] { told += told_by([&] { std::thread([&] { answer = shutdown_hosted(context).m_status; }).join(); }); };
 	renderer.begin_frame();
 	renderer.end_frame();
-	FGUI_CHECK(answer == hosted_status::busy && context.get_renderer() == &renderer);
+	FGUI_CHECK(answer == hosted_status::busy && context.get_renderer() == &renderer && count_of(told, "another thread") == 1);
 	FGUI_CHECK(shutdown_hosted(context).m_status == hosted_status::ok && !context.get_renderer());
+}
+
+FGUI_TEST(window_shutdown_hosted_first) {
+	// a refusal frees nothing, so the backend is not even asked
+	c_context context;
+	auto& backend = start_idle(context);
+	auto& renderer = *context.get_renderer();
+	backend.m_answer = hosted_status::unreported;
+	auto answer = hosted_status::ok;
+	backend.m_on_begin = [&] { (void)told_by([&] { std::thread([&] { answer = shutdown_hosted(context).m_status; }).join(); }); };
+	renderer.begin_frame();
+	renderer.end_frame();
+	FGUI_CHECK(answer == hosted_status::busy && !backend.m_checks);
+
+	FGUI_CHECK(shutdown_hosted(context).m_status == hosted_status::unreported && backend.m_checks == 1 && context.get_renderer() == &renderer);
+	backend.m_answer = hosted_status::ok;
+	FGUI_CHECK(shutdown_hosted(context).m_status == hosted_status::ok && !context.get_renderer());
+}
+
+FGUI_TEST(window_shutdown_left_open) {
+	// a thread of a pool leaves its frame open and goes on with other work. abandon_frame ends it from here
+	for (const bool hosted : { false, true }) {
+		c_context context;
+		if (hosted)
+			(void)start_idle(context);
+		else
+			FGUI_CHECK(start_shown(context, nullptr, GetDesktopWindow()));
+		auto& renderer = *context.get_renderer();
+		std::atomic<bool> drawn = false, done = false;
+		std::thread pool([&] {
+			renderer.begin_frame();
+			renderer.draw_quad({ 0, 0 }, { 8, 8 }, { 1.f, 1.f, 1.f, 1.f });
+			drawn = true;
+			while (!done)
+				Sleep(1);
+		});
+		while (!drawn)
+			Sleep(1);
+
+		auto answer = hosted_status::ok;
+		const auto stop = [&] {
+			if (hosted)
+				answer = shutdown_hosted(context).m_status;
+			else
+				context.shutdown();
+		};
+		const auto told = told_by(stop);
+		const bool kept = context.get_renderer() == &renderer && answer == (hosted ? hosted_status::frame_open : hosted_status::ok);
+		if (kept)
+			renderer.abandon_frame();
+		const auto after = told_by(stop);
+		const bool freed = !context.get_renderer() && answer == hosted_status::ok;
+		done = true;
+		pool.join();
+		FGUI_CHECK(kept && count_of(told, "another thread") == (hosted ? 0 : 1) && freed && after.empty());
+	}
 }
 
 FGUI_TEST(window_shutdown_elsewhere) {

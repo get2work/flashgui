@@ -263,7 +263,10 @@ and no real device removal or visible window was tested. The only performance fi
   `context.shutdown()` refuses: one line on `std::cerr`, `get_renderer()` stays, nothing is freed, and nothing the context
   uses may be destroyed yet. **Never poll `shutdown()` or `get_renderer()`:** between two frames nobody can see whether that
   thread goes on, so the call succeeds and frees what the next frame uses. The destructor of a context and `render.reset()`
-  do not ask at all. A frame left open by a thread that has ended does not count.
+  do not ask at all. A frame left open by a thread that has ended does not count. One left open by a thread that goes on, as
+  in a thread pool, does: call `abandon_frame()`, on any thread, as soon as no other one is in a call of the renderer. Then
+  the shutdown succeeds. `shutdown_hosted` answers `busy` when it refuses, on DX11 too: join then, do not try again.
+  For a frame left open it answers `frame_open`.
 - **DLLs.** A DLL that contains FlashGUI stays loaded while it has such a context, even after `FreeLibrary`. It stays
   loaded until the process exits once a shutdown or a failed `initialize` left unproven work behind, the device was lost,
   or a context became `terminal` for any reason but `recording_failed`. A context that recovered before its shutdown, or
