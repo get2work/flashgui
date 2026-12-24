@@ -1818,8 +1818,12 @@ void c_dx12_backend::shutdown_contained() noexcept {
 	if (dcomp_target) {
 		const HRESULT hr[] = { dcomp_visual ? dcomp_visual->SetContent(nullptr) : S_OK, dcomp_target->SetRoot(nullptr), dcomp_device->Commit() };
 		// what they answer once the window is destroyed is not documented, and it shows nothing then
-		if (!m_custody->m_record.m_destroyed && (FAILED(hr[0]) || FAILED(hr[1]) || FAILED(hr[2])))
-			log_error("Failed to detach the DirectComposition tree");
+		if (!m_custody->m_record.m_destroyed && (FAILED(hr[0]) || FAILED(hr[1]) || FAILED(hr[2]))) {
+			char message[160];
+			sprintf_s(message, "Failed to detach the DirectComposition tree, HRESULT of content 0x%08X, root 0x%08X, commit 0x%08X",
+				static_cast<unsigned>(hr[0]), static_cast<unsigned>(hr[1]), static_cast<unsigned>(hr[2]));
+			log_error(message);
+		}
 	}
 	dcomp_visual.Reset();
 	dcomp_target.Reset();

@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <utility>
 
 // library windows with a real swapchain, one or two in each case and no more than these. what needs no swapchain is in
 // window_live_tests.cpp. window_chain_* run hidden on a private desktop, window_show_* are for eyes: docs/testing.md has the order
@@ -19,7 +20,9 @@ namespace {
 	bool start(api which, c_context& context, const s_window_desc& desc) {
 		std::puts("ISOLATED"); // an error of the library fails the case
 		disable_text_service();
-		if (which == api::dx12)
+		// once: enabled again beside a device it removes that one
+		static bool asked = false;
+		if (which == api::dx12 && !std::exchange(asked, true))
 			request_dx12_debug();
 		return which == api::dx11 ? initialize_dx11(context, desc, 2) : initialize(context, desc, 2);
 	}
@@ -71,11 +74,16 @@ namespace {
 	void check_present(const c_context& context) {
 		const auto& result = result_of(context);
 		const bool presented = result.m_present != frame_present::not_attempted && (result.m_present_hr == S_OK || result.m_present_hr == DXGI_STATUS_OCCLUDED);
+		if (!presented)
+			std::printf("recording %d issued %d signal 0x%08x status %d result 0x%08x lost %d\n", int(result.m_recording), result.m_issued, unsigned(result.m_signal_error),
+				int(result.m_present), unsigned(result.m_present_hr), is_device_lost(context));
 		FGUI_CHECK(presented);
 	}
 
 	void check_nothing_issued(const c_context& context) {
 		const auto& result = result_of(context);
+		if (result.m_issued || result.m_present != frame_present::not_attempted)
+			std::printf("recording %d issued %d status %d result 0x%08x\n", int(result.m_recording), result.m_issued, int(result.m_present), unsigned(result.m_present_hr));
 		FGUI_CHECK(!result.m_issued && result.m_present == frame_present::not_attempted);
 	}
 
@@ -88,12 +96,18 @@ namespace {
 			messages->GetMessage(i, nullptr, &size);
 			const std::unique_ptr<uint8_t[]> data(new uint8_t[size]);
 			const auto message = reinterpret_cast<D3D12_MESSAGE*>(data.get());
-			FGUI_CHECK(messages->GetMessage(i, message, &size) == S_OK && message->Severity > D3D12_MESSAGE_SEVERITY_ERROR);
+			FGUI_CHECK(messages->GetMessage(i, message, &size) == S_OK);
+			if (message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR)
+				std::printf("D3D12 #%d: %s\n", message->ID, message->pDescription);
+			FGUI_CHECK(message->Severity > D3D12_MESSAGE_SEVERITY_ERROR);
 		}
 	}
 
 	void check_custody(uint32_t entries, uint32_t retained) {
 		const auto stats = get_retention_stats();
+		if (stats.m_entries != entries || stats.m_retained_entries != retained)
+			std::printf("entries %u retained %u events %u resources %u failure %d\n", stats.m_entries, stats.m_retained_entries, stats.m_retained_events,
+				stats.m_retained_resources, int(stats.m_last_failure));
 		FGUI_CHECK(stats.m_entries == entries && stats.m_retained_entries == retained);
 	}
 
@@ -110,6 +124,8 @@ namespace {
 		check_present(context);
 		const auto size = context.get_window()->get_size();
 		const auto* const backend = s_backend_access::get(context.get_renderer());
+		if (int(backend->get_width()) != size.x || int(backend->get_height()) != size.y)
+			std::printf("buffers %ux%u, window %dx%d\n", backend->get_width(), backend->get_height(), size.x, size.y);
 		FGUI_CHECK(int(backend->get_width()) == size.x && int(backend->get_height()) == size.y);
 	}
 
@@ -123,15 +139,18 @@ namespace {
 		c_context tool;
 		auto desc = small_window(true);
 		desc.m_owner = hwnd;
-		FGUI_CHECK(start_shown(tool, &desc) && IsWindowVisible(tool.get_window()->handle));
-		FGUI_CHECK(context.get_window()->close() && !is_window_alive(context));
+		FGUI_CHECK(start_shown(tool, &desc));
+		FGUI_CHECK(IsWindowVisible(tool.get_window()->handle));
+		FGUI_CHECK(context.get_window()->close());
+		FGUI_CHECK(!is_window_alive(context));
 		FGUI_CHECK(!is_window_alive(tool) || !IsWindowVisible(tool.get_window()->handle));
 		draw(context);
 		check_nothing_issued(context);
 		if (which == api::dx12)
 			check_debug(context);
 		context.shutdown();
-		FGUI_CHECK(!IsWindow(hwnd) && !is_window_alive(tool));
+		FGUI_CHECK(!IsWindow(hwnd));
+		FGUI_CHECK(!is_window_alive(tool));
 		check_custody(0, 0);
 	}
 
@@ -238,8 +257,9 @@ FGUI_TEST(window_chain_retained_dx12) {
 	}
 	draw(context);
 	context.shutdown();
-	FGUI_CHECK(IsWindow(hwnd) && !IsWindowVisible(hwnd));
 	check_custody(1, 1);
+	FGUI_CHECK(IsWindow(hwnd));
+	FGUI_CHECK(!IsWindowVisible(hwnd));
 
 	FGUI_CHECK(SUCCEEDED(gate->Signal(1)));
 	Sleep(300);

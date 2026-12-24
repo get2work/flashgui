@@ -14,7 +14,7 @@ namespace fgui::tests {
 		{ "pace_*", needs::nothing }, { "window_styles", needs::nothing }, { "window_desc_invalid", needs::nothing }, { "window_hit_*", needs::nothing },
 		{ "window_client_rect", needs::nothing }, { "window_place", needs::nothing }, { "window_limits", needs::nothing }, { "window_wakes", needs::nothing }, { "window_thread_dpi", needs::nothing },
 		{ "window_destroyed", needs::nothing }, { "window_size_kept", needs::nothing }, { "window_shutdown_*", needs::nothing }, { "window_resize_*", needs::nothing },
-		{ "window_foreign_owner", needs::nothing }, { "window_needs", needs::nothing },
+		{ "window_foreign_owner", needs::nothing }, { "window_needs", needs::nothing }, { "window_findings", needs::nothing },
 		{ "window_usage", needs::nothing },
 
 		// hidden windows for messages, no device. they share a process as well

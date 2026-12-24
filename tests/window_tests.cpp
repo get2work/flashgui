@@ -262,6 +262,53 @@ FGUI_TEST(window_hit_fixed) {
 	FGUI_CHECK(hit(view, 400, 0) == HTTOP && hit(view, 0, 0) == HTTOPLEFT);
 }
 
+FGUI_TEST(window_hit_live) {
+	// what window_live_messages may expect of a frame of the program that does not resize, after a move to another place at 96 dpi
+	s_window_desc desc;
+	desc.m_frame = window_frame::custom;
+	const RECT insets = frame_insets(desc, false, native_insets(window_styles(desc, false), 96));
+	const RECT moved = shrink({ 60, 60, 760, 560 }, insets), client{ moved.left, moved.top, moved.left + 400, moved.top + 300 };
+	FGUI_CHECK(same(client, { 68, 60, 468, 360 }));
+
+	const s_window_region bar[] = { region(0.f, 0.f, 400.f, 30.f, window_part::caption), region(300.f, 0.f, 340.f, 30.f, window_part::maximize_button),
+		region(340.f, 0.f, 400.f, 30.f, window_part::client) };
+	s_hit_view view;
+	view.m_client = client;
+	view.m_resizable = view.m_can_maximize = false;
+	view.m_border = 8;
+	view.m_regions = bar;
+	view.m_region_count = 3;
+	FGUI_CHECK(hit_test(view, { 120 + 100, 90 + 1 }) == HTCLIENT); // where the edge was before the move: 31 pixels below the new one
+	FGUI_CHECK(hit(view, 100, 1) == HTCAPTION);
+	view.m_region_count = 0;
+	FGUI_CHECK(hit(view, 100, 1) == HTBORDER && hit(view, -3, 100) == HTBORDER && hit(view, 100, 200) == HTCLIENT);
+}
+
+FGUI_TEST(window_findings) {
+	// a case on a desktop goes on after a failed check, and fails at its end with all of them in the log
+	c_findings found("first");
+	FGUI_SAME(found, 1 + 1, 2);
+	FGUI_CLOSE(found, 1.f, 1.5f);
+	FGUI_HOLDS(found, true);
+	FGUI_DONE(found);
+	FGUI_CHECK(!found.count());
+
+	std::fflush(stdout);
+	FGUI_SAME(found, 1 + 1, 3);
+	found.at("second");
+	FGUI_CLOSE(found, 1.f, not_a_number);
+	FGUI_SAME(found, (RECT{ 1, 2, 3, 4 }), (RECT{ 1, 2, 3, 5 }));
+	FGUI_HOLDS(found, (SetLastError(5), false));
+	FGUI_CHECK(found.count() == 4);
+	bool failed = false;
+	try {
+		FGUI_DONE(found);
+	} catch (...) {
+		failed = true;
+	}
+	FGUI_CHECK(failed);
+}
+
 FGUI_TEST(window_client_rect) {
 	// 96 dpi: 8 pixels left, right and below, 31 above with the title bar
 	constexpr int border = 8;
