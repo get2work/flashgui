@@ -48,6 +48,13 @@ void c_window::detach() noexcept {
 		PostQuitMessage(0);
 }
 
+static bool show_cursor(uint16_t id) {
+	const HCURSOR cursor = id ? LoadCursorW(nullptr, MAKEINTRESOURCEW(id)) : nullptr;
+	if (cursor)
+		SetCursor(cursor);
+	return cursor != nullptr;
+}
+
 // one procedure per entry, foreign code can replace a window's user data but not which record its class belongs to
 template <size_t index>
 static LRESULT CALLBACK enrolled_procedure(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
@@ -89,7 +96,7 @@ LRESULT CALLBACK hk::window_procedure(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
 			target->detach();
 		}
 		else if (target->window_proc(hwnd, msg, wparam, lparam))
-			return 0;
+			return msg == WM_SETCURSOR; // everything else answers 0
 	}
 	return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
@@ -124,7 +131,7 @@ LRESULT s_window_record::dispatch(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
 			}
 		}
 		else if (target->window_proc(hwnd, msg, wparam, lparam))
-			return 0;
+			return msg == WM_SETCURSOR;
 	}
 	return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
@@ -293,6 +300,11 @@ bool c_window::minimized() const {
 	return m_owns_window ? m_minimized.load() : IsIconic(handle) != FALSE;
 }
 
+void c_window::set_window_input(bool enabled) {
+	if (m_window_input.exchange(enabled) != enabled)
+		m_input.cancel(input_cancel::source_change);
+}
+
 LRESULT c_window::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 	s_custody_entry* custody = custody_entry(m_custody_slot);
 
@@ -321,6 +333,10 @@ LRESULT c_window::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 				handle = nullptr;
 				detach();
 
+				// no message is read from here on, the release of a held button neither
+				if (m_window_input)
+					m_input.cancel(input_cancel::source_change);
+
 				// last, its message can destroy us as well
 				if (GetCapture() == hwnd)
 					ReleaseCapture();
@@ -329,6 +345,16 @@ LRESULT c_window::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 				m_closing = false;
 		}
 		return 1;
+	case WM_SETCURSOR:
+		// wparam is the window under the pointer, a child has a cursor of its own
+		if (m_owns_window && handle == hwnd && reinterpret_cast<HWND>(wparam) == hwnd && LOWORD(lparam) == HTCLIENT && show_cursor(m_cursor))
+			return 1;
+		break;
+	case WM_MOUSEMOVE:
+		// windows sends no WM_SETCURSOR while the mouse is captured
+		if (m_owns_window && handle == hwnd && GetCapture() == hwnd)
+			show_cursor(m_cursor);
+		break;
 	case WM_SIZE:
 	{
 		m_minimized = (wparam == SIZE_MINIMIZED);
@@ -349,8 +375,13 @@ LRESULT c_window::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	}
 	}
 
-	if (m_window_input)
-		win32_input_translate(m_input, msg, wparam, lparam);
+	if (m_window_input) {
+		win32_input_message(m_input, hwnd, msg, wparam, lparam);
+
+		// another thread switched it off meanwhile, its cancel can have come before this message
+		if (!m_window_input)
+			m_input.cancel(input_cancel::source_change);
+	}
 
 	// an up's wparam has the buttons still held
 	if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN)

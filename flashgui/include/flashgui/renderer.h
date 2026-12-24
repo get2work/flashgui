@@ -76,6 +76,11 @@ namespace fgui {
 		float dpi_scale() const noexcept;
 
 		/*
+		* @return Logical size of the render target as of the last begin_frame, zero while it has none.
+		*/
+		s_pointf target_size() const noexcept;
+
+		/*
 		* @param client - raw client pixels, without a pixel-centre offset.
 		* @brief Map the current client area to the frame target, then undo dpi_scale().
 		* Assume a 1:1 client/target ratio if unavailable. Invalid points return zero.
@@ -86,6 +91,12 @@ namespace fgui {
 		* @brief Convert this renderer's published mouse position without changing the input state.
 		*/
 		s_pointf logical_mouse_position() const noexcept;
+
+		/*
+		* @return The input this renderer publishes at begin_frame, the same object from construction on: fgui::input for the
+		* global renderer, get_input() for one of a context. Before initialization there is no renderer, ask those.
+		*/
+		c_input& input() const noexcept;
 
 		// draws outside a frame are ignored. colours are straight alpha, filled shapes cover their pixels exactly at integer
 		// positions. a negative size spans pos + size..pos (an image is mirrored along that axis), a stroke width <= 0 draws nothing
@@ -124,6 +135,12 @@ namespace fgui {
 		void draw_circle_outline_desc(const s_outline_desc& desc);
 
 		/*
+		* @param desc - fill, optional fade to a second color and optional border in one draw.
+		* @brief Colors fade premultiplied. Negative or nonfinite radii and border widths ignore the whole draw.
+		*/
+		void draw_rounded_quad_desc(const s_rounded_quad_desc& desc);
+
+		/*
 		* @param desc - endpoints and width in logical units, unsnapped by default.
 		* @brief Round caps. Coincident endpoints draw a dot.
 		*/
@@ -143,11 +160,11 @@ namespace fgui {
 
 		/*
 		* @param text - utf-8, with the same layout and fallback as draw_text.
-		* @param desc - family, logical em size, logical top-left and straight RGBA.
+		* @param desc - family, logical em size, logical top-left, straight RGBA and weight.
 		* @brief Snap the origin to whole target pixels. Both calls use the frozen scale and require
 		* pixels = floor(double(size) * double(scale) + 0.5) in [1,512]. Size 15.f at 1.3f gives 19, not 20.
 		* Measurement can also create an atlas. Cached sizes survive scale changes; use the original
-		* pixel count with get_font(family, pixels) to retrieve the normal face for unload_font.
+		* pixel count and weight with get_font to retrieve the face for unload_font. Each weight has its own atlas.
 		*/
 		void draw_text_desc(std::string_view text, const s_text_desc& desc);
 
@@ -155,6 +172,13 @@ namespace fgui {
 		* @return Logical line box extent, or zero for an invalid descriptor or unavailable font.
 		*/
 		s_pointf measure_text_desc(std::string_view text, const s_text_desc& desc) const;
+
+		/*
+		* @param out - receives the font's metrics at the frozen scale, unchanged on failure.
+		* @brief Can create an atlas like measure_text_desc.
+		* @return false for an invalid descriptor or unavailable font.
+		*/
+		bool get_text_metrics(const s_text_desc& desc, s_text_metrics& out) const;
 
 		// size of the box draw_text fills from pos: widest line's pen advance by line count * line height
 		vec2f measure_text(std::string_view text, font_handle font) const;
@@ -170,6 +194,25 @@ namespace fgui {
 		*/
 		void push_clip_rect_f(s_rectf bounds);
 		void pop_clip_rect();
+
+		/*
+		* @param order - what follows lies above lower orders. Equal orders keep their call order.
+		* @brief Starts with the whole target as clip. Layers can nest, the outer order does not limit the inner one. Draws
+		* before the first layer stay below all. Ignored where draws are. std::bad_alloc leaves everything as it was.
+		*/
+		void begin_layer(uint32_t order);
+
+		/*
+		* @brief Goes on in the enclosing layer, or in order 0, with the clips from before begin_layer. An extra call does
+		* nothing. After std::bad_alloc the layer is still open.
+		*/
+		void end_layer();
+
+		/*
+		* @brief Puts everything since the first begin_layer in order, later draws lie above it. end_frame does it if nobody
+		* did. std::bad_alloc leaves the frame open and as it was, also from end_frame: call again or abandon_frame.
+		*/
+		void merge_layers();
 
 		// Load a straight alpha RGBA image (4 bytes per pixel) and return a handle for drawing, 0 on failure
 		image_handle load_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height);
@@ -238,7 +281,8 @@ namespace fgui {
 			line				= 4,
 			text_quad			= 5,
 			triangle			= 6,
-			image_quad			= 7
+			image_quad			= 7,
+			rounded_quad		= 8
 		};
 
 		c_renderer(std::unique_ptr<c_backend> backend, c_window* target, c_input& source, s_context_config config);
@@ -246,6 +290,7 @@ namespace fgui {
 		void update_target_rect();
 		void push_instance(const s_shape_instance& instance, texture_handle texture = 0);
 		void record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation, texture_handle texture = 0);
+		void start_run(uint32_t order);
 
 		enum class drain : uint8_t { none, forgotten, ended, abandoned };
 		void finish_frame(drain action);
@@ -273,7 +318,22 @@ namespace fgui {
 		float m_dpi_scale = 1.f;
 
 		s_rect m_target_rect; // whole render target, the scissor while no clip is pushed
-		std::vector<s_rect> m_clip_stack; // each entry is already intersected with the one below it
+		std::vector<s_rect> m_clip_stack; // each entry is already intersected with the one below it, a layer's first is the target
+
+		struct s_layer {
+			uint32_t m_order;
+			size_t m_clips; // of the enclosing layer
+		};
+		std::vector<s_layer> m_layers; // open ones
+
+		// commands between two layer switches
+		struct s_layer_run {
+			uint32_t m_first;
+			uint32_t m_end;
+			uint32_t m_order;
+		};
+		std::vector<s_layer_run> m_layer_runs; // since the first layer or the last merge
+		std::vector<s_draw_cmd> m_merged_cmds; // changes places with the draw list's
 
 		uint32_t m_frame_count = 0; // Total frame count this second
 		int m_fps = 0; // FPS value

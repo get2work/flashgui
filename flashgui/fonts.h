@@ -70,6 +70,7 @@ namespace fgui {
 		std::array<s_font_glyph_info, last_codepoint - first_codepoint + 1> glyphs{}; // codepoints the font lacks hold a copy of '?'
 		int ascent = 0;      // line top -> baseline, pixels
 		int line_height = 0; // ascent + descent + line gap, pixels
+		float m_cap_height = 0.f; // baseline -> top of the capitals, pixels, not rounded
 		texture_handle texture = 0; // only built fonts get an atlas entry
 		int atlas_w = 0;
 		int atlas_h = 0;

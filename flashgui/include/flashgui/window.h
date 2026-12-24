@@ -37,6 +37,14 @@ namespace fgui {
 		HINSTANCE get_instance() const { return m_hinstance; }
 		DWORD get_pid() const { return m_pid; }
 
+		/*
+		* @param id - a system cursor such as IDC_IBEAM, or MAKEINTRESOURCEW(32513) without UNICODE. Null or a name gives the default.
+		* @brief Cursor over the client area of a standalone window, the arrow by default. From any thread, shown with the next
+		* mouse movement, while a button is held also outside the window. A borrowed window ignores it, its owner answers
+		* WM_SETCURSOR.
+		*/
+		void set_cursor(LPCWSTR id) noexcept { m_cursor = id && IS_INTRESOURCE(id) ? static_cast<uint16_t>(reinterpret_cast<uintptr_t>(id)) : uint16_t(32512); }
+
 		HWND handle = nullptr;
 		UINT width = 800;
 		UINT height = 600;
@@ -51,7 +59,7 @@ namespace fgui {
 		}
 
 		// standalone: whether the window's mouse/keyboard messages reach its input target, on by default. off for a source of your own
-		void set_window_input(bool enabled) { m_window_input = enabled; }
+		void set_window_input(bool enabled);
 
 		// the standalone window's procedure, hk::window_procedure forwards to it. nonzero = the message is consumed
 		LRESULT window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
@@ -81,5 +89,6 @@ namespace fgui {
 
 		std::atomic<bool> m_minimized = false;
 		std::atomic<bool> m_window_input = true;
+		std::atomic<uint16_t> m_cursor = 0; // in padding like m_custody_slot. 0 = never set, 32512 = IDC_ARROW
 	};
 }

@@ -181,6 +181,7 @@ const wchar_t* c_fonts::rasterize_atlas(s_font_atlas& atlas, std::vector<uint8_t
 	const float scale = (float)atlas.key.size_px / (float)metrics.designUnitsPerEm;
 	atlas.ascent = int(std::ceil(metrics.ascent * scale));
 	atlas.line_height = atlas.ascent + int(std::ceil(metrics.descent * scale)) + int(std::lround(metrics.lineGap * scale));
+	atlas.m_cap_height = metrics.capHeight * scale;
 
 	constexpr uint32_t glyph_count = s_font_atlas::last_codepoint - s_font_atlas::first_codepoint + 1;
 

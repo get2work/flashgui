@@ -8,8 +8,9 @@ struct PS_INPUT
     float inst_stroke : TEXCOORD3; // stroke width for outlines and lines
     float4 inst_clr : TEXCOORD4; // straight alpha RGBA color, used for both fill and stroke
     nointerpolation uint inst_type : TEXCOORD5; // shape type
-    float4 inst_uv : TEXCOORD6; // UV rect (u0,v0,u1,v1) for glyphs and images, triangle p1/p2
-    float4 inst_params : TEXCOORD7; // line endpoints, triangle p3
+    // packed colors would not survive interpolation
+    nointerpolation float4 inst_uv : TEXCOORD6; // UV rect (u0,v0,u1,v1) for glyphs and images, triangle p1/p2, rounded quad bottom/border
+    nointerpolation float4 inst_params : TEXCOORD7; // line endpoints, triangle p3, radii clockwise from the top left
 };
 
 Texture2D shape_tex : register(t0);
@@ -61,56 +62,93 @@ float sd_triangle(float2 p, float2 a, float2 b, float2 c)
     return min(d0, min(d1, d2));
 }
 
+// share of the pixel inside an axis aligned box, exact even for one thinner than a pixel
+float cover_box(float2 p, float2 size)
+{
+    float2 inside = saturate(min(p + 0.5, 1.0) + min(size - p + 0.5, 1.0) - 1.0);
+    return inside.x * inside.y;
+}
+
+// a corner can reach past the middle of the box when its neighbours are smaller, so the nearest of all four counts
+float sd_corners(float2 p, float2 size, float4 radii)
+{
+    float4 x = radii - float4(p.x, size.x - p.x, size.x - p.x, p.x);
+    float4 y = radii - float4(p.y, p.y, size.y - p.y, size.y - p.y);
+    float4 arc_x = max(x, 0.0), arc_y = max(y, 0.0);
+    float4 d = radii - sqrt(arc_x * arc_x + arc_y * arc_y) - min(max(x, y), 0.0);
+    return min(min(d.x, d.y), min(d.z, d.w));
+}
+
+// two channels per float, see pack_color in renderer.cpp. returns premultiplied
+float4 unpack_color(float2 packed)
+{
+    float2 high = floor(packed / 4096.0);
+    float4 clr = float4(high, packed - high * 4096.0).xzyw / 4080.0;
+    return float4(clr.rgb * clr.a, clr.a);
+}
+
+// border and fill share a pixel instead of being blended over each other
+float4 rounded_quad(PS_INPUT input)
+{
+    float width = input.inst_stroke;
+    float d = sd_corners(input.local, input.inst_size, input.inst_params);
+    float outer = min(cover_box(input.local, input.inst_size), saturate(d + 0.5));
+    float inner = min(cover_box(input.local - width, input.inst_size - 2.0 * width), saturate(d - width + 0.5));
+
+    float4 fill = float4(input.inst_clr.rgb * input.inst_clr.a, input.inst_clr.a);
+    if (input.inst_uv.x >= 0.0)
+        fill = lerp(fill, unpack_color(input.inst_uv.xy), saturate(input.local.y / input.inst_size.y));
+    return fill * inner + unpack_color(input.inst_uv.zw) * (outer - inner);
+}
+
 float4 main(PS_INPUT input) : SV_TARGET
 {
     float coverage = 1.0;
     float d;
 
-    switch (input.inst_type)
+    // not a switch: warp runs every case of one for every pixel. textures have one mip level, a branch has no safe derivatives
+    [branch] if (input.inst_type == 0) // filled box
     {
-    case 0: // filled box
         coverage = saturate(sd_box(input.local, input.inst_size) + 0.5);
-        break;
-
-    case 1: // box outline, the stroke lies inside the box. min(d, -d) would leave a faint edge at width 0
+    }
+    else [branch] if (input.inst_type == 1) // box outline, the stroke lies inside the box. min(d, -d) would leave a faint edge at width 0
+    {
         d = sd_box(input.local, input.inst_size);
         coverage = input.inst_stroke > 0.0 ? saturate(min(d, input.inst_stroke - d) + 0.5) : 0.0;
-        break;
-
-    case 2: // filled ellipse inscribed in the box
+    }
+    else [branch] if (input.inst_type == 2) // filled ellipse inscribed in the box
+    {
         coverage = saturate(sd_ellipse(input.local - 0.5 * input.inst_size, 0.5 * input.inst_size) + 0.5);
-        break;
-
-    case 3: // ellipse outline, inside the box
+    }
+    else [branch] if (input.inst_type == 3) // ellipse outline, inside the box
+    {
         d = sd_ellipse(input.local - 0.5 * input.inst_size, 0.5 * input.inst_size);
         coverage = input.inst_stroke > 0.0 ? saturate(min(d, input.inst_stroke - d) + 0.5) : 0.0;
-        break;
-
-    case 4: // line, thinner than a pixel fades instead of shrinking
+    }
+    else [branch] if (input.inst_type == 4) // line, thinner than a pixel fades instead of shrinking
     {
         float half_width = 0.5 * max(input.inst_stroke, 1.0);
         d = dist_segment(input.sv_position.xy, input.inst_params.xy, input.inst_params.zw);
         coverage = saturate(half_width - d + 0.5) * saturate(input.inst_stroke);
-        break;
     }
-
-    case 5: // glyph, the atlas stores grayscale coverage
+    else [branch] if (input.inst_type == 5) // glyph, the atlas stores grayscale coverage
     {
         float2 uv = lerp(input.inst_uv.xy, input.inst_uv.zw, input.quad_pos);
-        coverage = shape_tex.Sample(point_samp, uv).a;
-        break;
+        coverage = shape_tex.SampleLevel(point_samp, uv, 0.0).a;
     }
-
-    case 6: // filled triangle
+    else [branch] if (input.inst_type == 6) // filled triangle
+    {
         coverage = saturate(sd_triangle(input.sv_position.xy, input.inst_uv.xy, input.inst_uv.zw, input.inst_params.xy) + 0.5);
-        break;
-
-    case 7: // image, premultiplied on load
+    }
+    else [branch] if (input.inst_type == 7) // image, premultiplied on load
     {
         float2 uv = lerp(input.inst_uv.xy, input.inst_uv.zw, input.quad_pos);
-        float4 texel = shape_tex.Sample(linear_samp, uv);
+        float4 texel = shape_tex.SampleLevel(linear_samp, uv, 0.0);
         return texel * float4(input.inst_clr.rgb * input.inst_clr.a, input.inst_clr.a);
     }
+    else [branch] if (input.inst_type == 8)
+    {
+        return rounded_quad(input);
     }
 
     // the blend state is premultiplied (ONE, INV_SRC_ALPHA)

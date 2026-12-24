@@ -37,8 +37,8 @@ namespace fgui {
 		float stroke_width; // outline / line width in pixels
 		DirectX::XMFLOAT4 clr; // straight alpha rgba (0f-1f), the pixel shader premultiplies
 		uint32_t shape_type; // c_renderer::shape_type, the shaders switch on the same numbers
-		DirectX::XMFLOAT4 uv; // u0,v0,u1,v1 for text/images, triangle p1.xy p2.xy
-		DirectX::XMFLOAT4 params; // line start.xy end.xy, triangle p3.xy
+		DirectX::XMFLOAT4 uv; // u0,v0,u1,v1 for text/images, triangle p1.xy p2.xy, rounded quad packed bottom.xy border.xy
+		DirectX::XMFLOAT4 params; // line start.xy end.xy, triangle p3.xy, rounded quad radii clockwise from the top left
 
 		s_shape_instance(vec2i _pos, vec2i _size, DirectX::XMFLOAT4 _clr, float _rotation = 0.f, float _stroke_width = 0.f, uint32_t _shape_type = 0, DirectX::XMFLOAT4 _uv = { 0.f, 0.f, 1.f, 1.f }, DirectX::XMFLOAT4 _params = { 0.f, 0.f, 0.f, 0.f })
 			: pos(_pos),

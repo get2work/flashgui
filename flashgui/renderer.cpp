@@ -46,6 +46,10 @@ namespace {
 		return channel(color.m_r) && channel(color.m_g) && channel(color.m_b) && channel(color.m_a);
 	}
 
+	bool same_color(const s_color& a, const s_color& b) {
+		return a.m_r == b.m_r && a.m_g == b.m_g && a.m_b == b.m_b && a.m_a == b.m_a;
+	}
+
 	bool set_paint(s_shape_instance& instance, const s_color& color, pixel_snap snap) {
 		if (snap != pixel_snap::none && snap != pixel_snap::nearest)
 			return false;
@@ -98,6 +102,61 @@ namespace {
 		return x != instance.pos.x && y != instance.pos.y && std::abs(x) <= draw_limit && std::abs(y) <= draw_limit;
 	}
 
+	bool set_box(s_shape_instance& instance, s_rectf bounds, const s_color& color, pixel_snap snap, float rotation, double scale, bool directed = false, double minimum = 0.) {
+		s_device_point start({ bounds.m_left, bounds.m_top }, scale);
+		s_device_point end({ bounds.m_right, bounds.m_bottom }, scale);
+		if (!std::isfinite(rotation) || !set_paint(instance, color, snap) || !start.resolve(snap) || !end.resolve(snap))
+			return false;
+
+		if (!directed) {
+			if (start.m_x > end.m_x)
+				std::swap(start.m_x, end.m_x);
+			if (start.m_y > end.m_y)
+				std::swap(start.m_y, end.m_y);
+		}
+		if (!set_bounds(instance, start.m_x, start.m_y, end.m_x, end.m_y, minimum))
+			return false;
+
+		constexpr double turn = 6.283185307179586;
+		if (std::abs(rotation) >= turn) {
+			// a rounded divisor loses the phase after many turns
+			const double angle = rotation;
+			rotation = static_cast<float>(std::atan2(std::sin(angle), std::cos(angle)));
+		}
+		instance.rotation = rotation;
+		return true;
+	}
+
+	// needs the final size, snapping can shrink the box
+	bool set_radii(s_shape_instance& instance, const s_corner_radii& radii, double scale) {
+		const double top_left = radii.m_top_left * scale, top_right = radii.m_top_right * scale;
+		const double bottom_right = radii.m_bottom_right * scale, bottom_left = radii.m_bottom_left * scale;
+		for (const double radius : { top_left, top_right, bottom_right, bottom_left })
+			if (!std::isfinite(radius) || radius < 0.)
+				return false;
+
+		double fit = 1.;
+		const auto limit = [&fit](double side, double sum) {
+			if (sum > side)
+				fit = (std::min)(fit, side / sum);
+		};
+		limit(instance.size.x, top_left + top_right);
+		limit(instance.size.x, bottom_left + bottom_right);
+		limit(instance.size.y, top_left + bottom_left);
+		limit(instance.size.y, top_right + bottom_right);
+		instance.params = { static_cast<float>(top_left * fit), static_cast<float>(top_right * fit),
+			static_cast<float>(bottom_right * fit), static_cast<float>(bottom_left * fit) };
+		return true;
+	}
+
+	// two 12-bit channels are the most a float holds exactly. 4080 is 16 * 255, so 8-bit colors lose nothing
+	DirectX::XMFLOAT2 pack_color(const s_color& color) {
+		const auto pack = [](float high, float low) {
+			return std::floor(high * 4080.f + 0.5f) * 4096.f + std::floor(low * 4080.f + 0.5f);
+		};
+		return { pack(color.m_r, color.m_g), pack(color.m_b, color.m_a) };
+	}
+
 	template <typename t_point>
 	bool valid_edge(t_point a, t_point b) {
 		const double x = static_cast<double>(b.m_x) - a.m_x;
@@ -118,7 +177,7 @@ namespace {
 	}
 
 	const s_font_atlas* text_atlas(c_fonts& fonts, const s_text_desc& desc, double scale, s_pointf& pos) {
-		if (!desc.m_family || !*desc.m_family || !valid_color(desc.m_color))
+		if (!desc.m_family || !*desc.m_family || !valid_color(desc.m_color) || desc.m_weight < 1 || desc.m_weight > 999)
 			return nullptr;
 
 		const double pixels = std::floor(desc.m_size * scale + 0.5);
@@ -127,7 +186,7 @@ namespace {
 			return nullptr;
 
 		pos = origin.packed();
-		const auto font = fonts.get_or_create_font(desc.m_family, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, static_cast<int>(pixels));
+		const auto font = fonts.get_or_create_font(desc.m_family, static_cast<DWRITE_FONT_WEIGHT>(desc.m_weight), DWRITE_FONT_STYLE_NORMAL, static_cast<int>(pixels));
 		return fonts.find_atlas(font);
 	}
 
@@ -189,6 +248,13 @@ namespace {
 
 		return { (std::max)(width, pen_x), static_cast<float>(line_top + atlas.line_height) };
 	}
+
+	// the next push_back cannot throw
+	template <typename t>
+	void make_room(std::vector<t>& list) {
+		if (list.size() == list.capacity())
+			list.reserve((std::max)(list.size() * 2, size_t(8)));
+	}
 }
 
 s_rectf s_rectf::from_extent(s_pointf origin, s_pointf extent) noexcept {
@@ -210,7 +276,7 @@ bool s_rectf::empty() const noexcept {
 }
 
 c_renderer::c_renderer(std::unique_ptr<c_backend> backend)
-	: c_renderer(std::move(backend), window.get(), input, {}) {}
+	: c_renderer(std::move(backend), window.get(), fgui::input, {}) {}
 
 c_renderer::c_renderer(std::unique_ptr<c_backend> backend, c_window& target, c_input& source, s_context_config config)
 	: c_renderer(std::move(backend), &target, source, config) {}
@@ -306,6 +372,10 @@ float c_renderer::dpi_scale() const noexcept {
 	return m_dpi_scale;
 }
 
+s_pointf c_renderer::target_size() const noexcept {
+	return { m_target_rect.right / m_dpi_scale, m_target_rect.bottom / m_dpi_scale };
+}
+
 s_pointf c_renderer::client_to_logical(s_pointf client) const noexcept {
 	double x = client.m_x, y = client.m_y;
 	// attached windows cache the target dimensions, not necessarily the client size
@@ -327,6 +397,10 @@ s_pointf c_renderer::client_to_logical(s_pointf client) const noexcept {
 s_pointf c_renderer::logical_mouse_position() const noexcept {
 	const auto& pos = m_input.state().mouse_pos;
 	return client_to_logical({ static_cast<float>(pos.x), static_cast<float>(pos.y) });
+}
+
+c_input& c_renderer::input() const noexcept {
+	return m_input;
 }
 
 void c_renderer::set_frame_stats(bool enabled) {
@@ -368,7 +442,7 @@ void c_backend::end_record_stats(const s_draw_list& list) noexcept {
 	m_stats.m_record_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_phase_start).count();
 	m_phase_start = now;
 	m_stats.m_instances = list.instances.size();
-	m_stats.m_commands = list.cmds.size();
+	m_stats.m_commands = std::count_if(list.cmds.begin(), list.cmds.end(), [](const s_draw_cmd& cmd) { return cmd.instance_count != 0; });
 	m_stats.m_draw_list_capacity_bytes = list.instances.capacity() * sizeof(s_shape_instance) + list.cmds.capacity() * sizeof(s_draw_cmd);
 }
 
@@ -446,6 +520,7 @@ void c_renderer::begin_frame() {
 
 	update_target_rect();
 	m_clip_stack.clear();
+	m_layers.clear();
 	m_frame_open = true;
 	m_backend->begin_record_stats();
 }
@@ -469,6 +544,8 @@ void c_renderer::finish_frame(drain action) {
 		if (result.m_issued)
 			action = drain::ended;
 		else {
+			if (action == drain::ended)
+				merge_layers();
 			m_backend->end_record_stats(m_draw_list);
 			if (action == drain::abandoned)
 				m_backend->abandon_frame();
@@ -479,6 +556,7 @@ void c_renderer::finish_frame(drain action) {
 			}
 		}
 		m_draw_list.clear();
+		m_layer_runs.clear();
 		m_drain = action;
 	} else if (m_drain == drain::forgotten && action != drain::forgotten) {
 		// the interrupted begin never reached the backend's implicit discard
@@ -568,8 +646,84 @@ void c_renderer::push_clip_rect_f(s_rectf bounds) {
 }
 
 void c_renderer::pop_clip_rect() {
-	if (m_frame_open && !m_clip_stack.empty())
+	const size_t kept = m_layers.empty() ? 0 : m_layers.back().m_clips + 1;
+	if (m_frame_open && m_clip_stack.size() > kept)
 		m_clip_stack.pop_back();
+}
+
+// an empty command: the next draw joins it or starts its own, never one of the run before
+void c_renderer::start_run(uint32_t order) {
+	auto& cmds = m_draw_list.cmds;
+	make_room(cmds);
+	make_room(m_layer_runs);
+	m_layer_runs.push_back({ static_cast<uint32_t>(cmds.size()), 0, order });
+	cmds.push_back({ 0, m_target_rect, static_cast<uint32_t>(m_draw_list.instances.size()), 0 });
+}
+
+void c_renderer::begin_layer(uint32_t order) {
+	if (!m_frame_open || m_skip_frame)
+		return;
+
+	make_room(m_clip_stack);
+	make_room(m_layers);
+	start_run(order);
+	m_layers.push_back({ order, m_clip_stack.size() });
+	m_clip_stack.push_back(m_target_rect);
+}
+
+void c_renderer::end_layer() {
+	if (!m_frame_open || m_skip_frame || m_layers.empty())
+		return;
+
+	start_run(m_layers.size() > 1 ? m_layers[m_layers.size() - 2].m_order : 0);
+	m_clip_stack.resize(m_layers.back().m_clips);
+	m_layers.pop_back();
+}
+
+void c_renderer::merge_layers() {
+	if (m_layer_runs.empty())
+		return;
+
+	auto& cmds = m_draw_list.cmds;
+	m_merged_cmds.clear();
+	m_merged_cmds.reserve(cmds.size() + 1); // nothing below allocates
+
+	for (size_t i = 0; i < m_layer_runs.size(); ++i)
+		m_layer_runs[i].m_end = i + 1 < m_layer_runs.size() ? m_layer_runs[i + 1].m_first : static_cast<uint32_t>(cmds.size());
+	m_merged_cmds.assign(cmds.begin(), cmds.begin() + m_layer_runs.front().m_first);
+	std::sort(m_layer_runs.begin(), m_layer_runs.end(), [](const s_layer_run& a, const s_layer_run& b) {
+		return a.m_order != b.m_order ? a.m_order < b.m_order : a.m_first < b.m_first;
+	});
+
+	for (const auto& run : m_layer_runs) {
+		for (uint32_t i = run.m_first; i < run.m_end; ++i) {
+			const auto& cmd = cmds[i];
+			if (!cmd.instance_count)
+				continue;
+
+			// the rule of s_draw_list::push, for neighbours in the instance stream
+			if (!m_merged_cmds.empty()) {
+				auto& last = m_merged_cmds.back();
+				if (last.scissor == cmd.scissor && last.first_instance + last.instance_count == cmd.first_instance &&
+					(!last.texture || !cmd.texture || last.texture == cmd.texture)) {
+					last.texture = last.texture ? last.texture : cmd.texture;
+					last.instance_count += cmd.instance_count;
+					continue;
+				}
+			}
+			m_merged_cmds.push_back(cmd);
+		}
+	}
+
+	// push counts on a last command that ends where the stream ends
+	const auto end = static_cast<uint32_t>(m_draw_list.instances.size());
+	const bool moved = !m_merged_cmds.empty() && m_merged_cmds.back().first_instance + m_merged_cmds.back().instance_count != end;
+	m_layer_runs.clear();
+	if (!m_layers.empty())
+		m_layer_runs.push_back({ static_cast<uint32_t>(m_merged_cmds.size()), 0, m_layers.back().m_order }); // still open
+	if (moved || !m_layers.empty())
+		m_merged_cmds.push_back({ 0, m_target_rect, end, 0 });
+	cmds.swap(m_merged_cmds);
 }
 
 std::vector<std::wstring> c_renderer::get_font_families() const {
@@ -671,37 +825,18 @@ void c_renderer::draw_triangle(vec2i p1, vec2i p2, vec2i p3, DirectX::XMFLOAT4 c
 }
 
 void c_renderer::record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation, texture_handle texture) {
-	if (!m_frame_open || m_skip_frame || !std::isfinite(rotation))
+	if (!m_frame_open || m_skip_frame)
 		return;
 	const double stroke = static_cast<double>(width) * m_dpi_scale;
 	if ((type == quad_outline || type == circle_outline) && !valid_width(stroke))
 		return;
 
 	s_shape_instance instance{};
-	s_device_point start({ bounds.m_left, bounds.m_top }, m_dpi_scale);
-	s_device_point end({ bounds.m_right, bounds.m_bottom }, m_dpi_scale);
-	if (!set_paint(instance, color, snap) || !start.resolve(snap) || !end.resolve(snap))
-		return;
-
-	if (type != image_quad) {
-		if (start.m_x > end.m_x)
-			std::swap(start.m_x, end.m_x);
-		if (start.m_y > end.m_y)
-			std::swap(start.m_y, end.m_y);
-	}
-
 	// sd_ellipse divides by both radii and their squares
 	const double minimum = type == circle || type == circle_outline ? min_sdf_span : 0.;
-	if (!set_bounds(instance, start.m_x, start.m_y, end.m_x, end.m_y, minimum))
+	if (!set_box(instance, bounds, color, snap, rotation, m_dpi_scale, type == image_quad, minimum))
 		return;
 
-	constexpr double turn = 6.283185307179586;
-	if (std::abs(rotation) >= turn) {
-		// a rounded divisor loses the phase after many turns
-		const double angle = rotation;
-		rotation = static_cast<float>(std::atan2(std::sin(angle), std::cos(angle)));
-	}
-	instance.rotation = rotation;
 	instance.stroke_width = static_cast<float>(stroke);
 	instance.shape_type = type;
 	push_instance(instance, texture);
@@ -721,6 +856,35 @@ void c_renderer::draw_quad_outline_desc(const s_outline_desc& desc) {
 
 void c_renderer::draw_circle_outline_desc(const s_outline_desc& desc) {
 	record_box(circle_outline, desc.m_bounds, desc.m_color, desc.m_snap, desc.m_width, desc.m_rotation_radians);
+}
+
+void c_renderer::draw_rounded_quad_desc(const s_rounded_quad_desc& desc) {
+	if (!m_frame_open || m_skip_frame)
+		return;
+
+	double border = static_cast<double>(desc.m_border_width) * m_dpi_scale;
+	if (border != 0. && (!valid_width(border) || !valid_color(desc.m_border_color)))
+		return;
+	if (desc.m_bottom_color && !valid_color(*desc.m_bottom_color))
+		return;
+
+	s_shape_instance instance{};
+	if (!set_box(instance, desc.m_bounds, desc.m_color, desc.m_snap, desc.m_rotation_radians, m_dpi_scale) ||
+		!set_radii(instance, desc.m_radii, m_dpi_scale))
+		return;
+
+	// the inner edge is a device edge too
+	if (border != 0. && desc.m_snap == pixel_snap::nearest)
+		border = (std::max)(std::floor(border + 0.5), 1.);
+
+	// a negative first value means no fade. equal ends count as none, the packed one is rounded and could band
+	const bool fade = desc.m_bottom_color && !same_color(*desc.m_bottom_color, desc.m_color);
+	const auto bottom = fade ? pack_color(*desc.m_bottom_color) : DirectX::XMFLOAT2(-1.f, 0.f);
+	const auto rim = border != 0. ? pack_color(desc.m_border_color) : DirectX::XMFLOAT2(0.f, 0.f);
+	instance.uv = { bottom.x, bottom.y, rim.x, rim.y };
+	instance.stroke_width = static_cast<float>(border);
+	instance.shape_type = rounded_quad;
+	push_instance(instance);
 }
 
 void c_renderer::draw_line_desc(const s_line_desc& desc) {
@@ -821,6 +985,16 @@ s_pointf c_renderer::measure_text_desc(std::string_view text, const s_text_desc&
 
 	const auto extent = layout_text<double>(*atlas, text, [](const s_font_glyph_info&, float, double) {});
 	return { extent.x / m_dpi_scale, extent.y / m_dpi_scale };
+}
+
+bool c_renderer::get_text_metrics(const s_text_desc& desc, s_text_metrics& out) const {
+	s_pointf pos;
+	const auto* atlas = text_atlas(*m_fonts, desc, m_dpi_scale, pos);
+	if (!atlas)
+		return false;
+
+	out = { atlas->ascent / m_dpi_scale, atlas->m_cap_height / m_dpi_scale, atlas->line_height / m_dpi_scale };
+	return true;
 }
 
 image_handle c_renderer::create_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height) {

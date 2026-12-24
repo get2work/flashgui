@@ -95,57 +95,144 @@ static LRESULT CALLBACK subclass_procedure(HWND hwnd, UINT msg, WPARAM wparam, L
 	return IsWindowUnicode(hwnd) ? CallWindowProcW(original, hwnd, msg, wparam, lparam) : CallWindowProcA(original, hwnd, msg, wparam, lparam);
 }
 
+// as of the message being handled, not of now. keys pressed before the window had the focus were never sent to it
+static uint8_t message_modifiers() {
+	const auto down = [](int vk) { return GetKeyState(vk) < 0; };
+	uint8_t modifiers = 0;
+
+	if (down(VK_SHIFT))
+		modifiers |= modifier_shift;
+	if (down(VK_CONTROL))
+		modifiers |= modifier_ctrl;
+	if (down(VK_MENU))
+		modifiers |= modifier_alt;
+	if (down(VK_LWIN) || down(VK_RWIN))
+		modifiers |= modifier_super;
+	return modifiers;
+}
+
+static void push_mouse(c_input& target, input_event_type type, int button, WPARAM wparam, POINT pos) {
+	s_input_event event;
+	event.m_type = type;
+	event.m_button = static_cast<uint8_t>(button);
+	event.m_position = vec2i(static_cast<int>(pos.x), static_cast<int>(pos.y));
+	event.m_has_position = true;
+	event.m_modifiers = message_modifiers();
+
+	if (wparam & MK_SHIFT)
+		event.m_modifiers |= modifier_shift;
+	if (wparam & MK_CONTROL)
+		event.m_modifiers |= modifier_ctrl;
+	target.push(event);
+}
+
+static void push_wheel(c_input& target, HWND hwnd, WPARAM wparam, LPARAM lparam, bool horizontal) {
+	const float notches = GET_WHEEL_DELTA_WPARAM(wparam) / static_cast<float>(WHEEL_DELTA);
+
+	s_input_event event;
+	event.m_type = input_event_type::wheel;
+	event.m_wheel = horizontal ? vec2f(notches, 0.f) : vec2f(0.f, notches);
+	event.m_modifiers = message_modifiers();
+
+	// the only mouse message in screen coordinates
+	POINT pos = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+	if (hwnd && ScreenToClient(hwnd, &pos)) {
+		event.m_position = vec2i(static_cast<int>(pos.x), static_cast<int>(pos.y));
+		event.m_has_position = true;
+	}
+	target.push(event);
+}
+
+static void push_key(c_input& target, WPARAM wparam, LPARAM lparam, bool down) {
+	s_input_event event;
+	event.m_type = down ? input_event_type::key_down : input_event_type::key_up;
+	event.m_key = static_cast<uint8_t>(wparam);
+	event.m_repeat = down && (HIWORD(lparam) & KF_REPEAT);
+	event.m_modifiers = message_modifiers();
+	target.push(event);
+}
+
+static uint8_t held_buttons(WPARAM wparam) {
+	const WORD keys = GET_KEYSTATE_WPARAM(wparam);
+	return static_cast<uint8_t>((keys & MK_LBUTTON ? 1 : 0) | (keys & MK_RBUTTON ? 2 : 0) | (keys & MK_MBUTTON ? 4 : 0) |
+		(keys & MK_XBUTTON1 ? 8 : 0) | (keys & MK_XBUTTON2 ? 16 : 0));
+}
+
 bool fgui::win32_input_translate(c_input& target, UINT msg, WPARAM wparam, LPARAM lparam) {
+	return win32_input_message(target, nullptr, msg, wparam, lparam);
+}
+
+bool fgui::win32_input_message(c_input& target, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+	const POINT pos = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+
 	switch (msg) {
 	case WM_MOUSEMOVE:
-		target.set_mouse_position(vec2i(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)));
+		// without the capture a release outside the window never gets here
+		target.check_buttons(held_buttons(wparam));
+		push_mouse(target, input_event_type::mouse_move, 0, wparam, pos);
 		return true;
 	case WM_LBUTTONDOWN:
 	case WM_LBUTTONDBLCLK: // replaces the second down on CS_DBLCLKS classes
 	case WM_LBUTTONUP:
-		target.set_mouse_button(0, msg != WM_LBUTTONUP);
+		push_mouse(target, msg != WM_LBUTTONUP ? input_event_type::mouse_down : input_event_type::mouse_up, 0, wparam, pos);
 		return true;
 	case WM_RBUTTONDOWN:
 	case WM_RBUTTONDBLCLK:
 	case WM_RBUTTONUP:
-		target.set_mouse_button(1, msg != WM_RBUTTONUP);
+		push_mouse(target, msg != WM_RBUTTONUP ? input_event_type::mouse_down : input_event_type::mouse_up, 1, wparam, pos);
 		return true;
 	case WM_MBUTTONDOWN:
 	case WM_MBUTTONDBLCLK:
 	case WM_MBUTTONUP:
-		target.set_mouse_button(2, msg != WM_MBUTTONUP);
+		push_mouse(target, msg != WM_MBUTTONUP ? input_event_type::mouse_down : input_event_type::mouse_up, 2, wparam, pos);
 		return true;
 	case WM_XBUTTONDOWN:
 	case WM_XBUTTONDBLCLK:
 	case WM_XBUTTONUP:
-		if (GET_XBUTTON_WPARAM(wparam) == XBUTTON1)
-			target.set_mouse_button(3, msg != WM_XBUTTONUP);
-		else if (GET_XBUTTON_WPARAM(wparam) == XBUTTON2)
-			target.set_mouse_button(4, msg != WM_XBUTTONUP);
+		if (GET_XBUTTON_WPARAM(wparam) == XBUTTON1 || GET_XBUTTON_WPARAM(wparam) == XBUTTON2)
+			push_mouse(target, msg != WM_XBUTTONUP ? input_event_type::mouse_down : input_event_type::mouse_up,
+				GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? 3 : 4, wparam, pos);
 		return true;
 	case WM_MOUSEWHEEL:
-		target.add_scroll(GET_WHEEL_DELTA_WPARAM(wparam) / static_cast<float>(WHEEL_DELTA));
+		push_wheel(target, hwnd, wparam, lparam, false);
 		return true;
+	case WM_MOUSEHWHEEL:
+		if (GET_WHEEL_DELTA_WPARAM(wparam))
+			push_wheel(target, hwnd, wparam, lparam, true);
+		return false;
 	case WM_KEYDOWN:
 	case WM_SYSKEYDOWN:
-		target.set_key(static_cast<uint8_t>(wparam), true); // autorepeat downs are no new press
+		push_key(target, wparam, lparam, true); // autorepeat downs are no new press
 		return true;
 	case WM_KEYUP:
 	case WM_SYSKEYUP:
-		target.set_key(static_cast<uint8_t>(wparam), false);
+		push_key(target, wparam, lparam, false);
 		return true;
 	case WM_CHAR:
 		if (wparam >= 32) // printable
 			target.add_text(static_cast<wchar_t>(wparam));
 		return true;
+	case WM_SETFOCUS:
+		target.check_buttons(0xff); // knows nothing, but the next loss is a new one
+		return false;
 	case WM_KILLFOCUS:
-		target.clear();
+		target.clear_for(input_cancel::focus_loss);
 		return true;
 	case WM_ACTIVATE:
-		if (LOWORD(wparam) != WA_INACTIVE)
+		if (LOWORD(wparam) != WA_INACTIVE) {
+			target.check_buttons(0xff);
 			return false;
-		target.clear();
+		}
+		target.clear_for(input_cancel::focus_loss);
 		return true;
+	case WM_CAPTURECHANGED:
+		// SetCapture on the window that has it already sends this too
+		if (hwnd && reinterpret_cast<HWND>(lparam) != hwnd)
+			target.cancel(input_cancel::capture_loss);
+		return false;
+	case WM_DESTROY: // a window that is destroyed with the capture gets no WM_CAPTURECHANGED
+		target.cancel(input_cancel::source_change);
+		return false;
 	default:
 		return false;
 	}
@@ -162,18 +249,25 @@ c_win32_input::~c_win32_input() {
 bool c_win32_input::capture_input(bool enable) {
 	if (!enable) {
 		bool chained = false;
+		bool removed = false;
 
 		if (m_hwnd && IsWindow(m_hwnd)) {
 			s_subclass_guard guard;
 
-			if (GetPropA(m_hwnd, input_prop) == this)
+			removed = GetPropA(m_hwnd, input_prop) == this;
+			if (removed)
 				remove_subclass(m_hwnd, false);
 
 			// something subclassed the window after us, its procedure still forwards through ours
 			chained = GetPropA(m_hwnd, original_proc_prop) != nullptr;
 		}
 
-		return wait_for_subclass_calls() && !chained;
+		// the releases go past us from here
+		const bool drained = wait_for_subclass_calls();
+		if (removed)
+			m_input.cancel(input_cancel::source_change);
+
+		return drained && !chained;
 	}
 
 	if (!m_hwnd || !IsWindow(m_hwnd))
@@ -264,7 +358,7 @@ void c_win32_input::add_ansi_char(WPARAM wparam) {
 LRESULT c_win32_input::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 	if (msg == WM_CHAR && !IsWindowUnicode(hwnd))
 		add_ansi_char(wparam);
-	else if (win32_input_translate(m_input, msg, wparam, lparam) && (msg == WM_KILLFOCUS || msg == WM_ACTIVATE))
+	else if (win32_input_message(m_input, hwnd, msg, wparam, lparam) && (msg == WM_KILLFOCUS || msg == WM_ACTIVATE))
 		m_lead_byte = 0; // its trail never comes, it would eat the next character
 
 	// ups always reach the host so nothing stays held there

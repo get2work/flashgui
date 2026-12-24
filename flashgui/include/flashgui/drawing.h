@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 
 #include "handles.h"
 
@@ -87,6 +88,32 @@ namespace fgui {
 		s_outline_desc() noexcept {}
 	};
 
+	/*
+	* @brief Logical units, corners as seen before rotation. Radii that do not fit are all reduced by the same factor.
+	*/
+	struct s_corner_radii {
+		float m_top_left = 0.f, m_top_right = 0.f, m_bottom_right = 0.f, m_bottom_left = 0.f;
+
+		constexpr s_corner_radii() noexcept = default;
+		constexpr s_corner_radii(float all) noexcept : s_corner_radii(all, all, all, all) {}
+		constexpr s_corner_radii(float top_left, float top_right, float bottom_right, float bottom_left) noexcept
+			: m_top_left(top_left), m_top_right(top_right), m_bottom_right(bottom_right), m_bottom_left(bottom_left) {}
+	};
+
+	struct s_rounded_quad_desc {
+		s_rectf m_bounds{};
+		s_corner_radii m_radii{};
+		s_color m_color{};
+		std::optional<s_color> m_bottom_color{}; // the fill fades from m_color at the top edge to this at the bottom edge
+		float m_border_width = 0.f; // inside the bounds, 0 for no border
+		s_color m_border_color{}; // replaces the fill, which does not show through
+		float m_rotation_radians = 0.f;
+		pixel_snap m_snap = pixel_snap::none; // nearest also rounds the border width, to at least one pixel
+
+		// too many fields to tell apart by position
+		s_rounded_quad_desc() noexcept {}
+	};
+
 	struct s_line_desc {
 		s_pointf m_start{}, m_end{};
 		s_color m_color{};
@@ -105,6 +132,16 @@ namespace fgui {
 		float m_size = 16.f;
 		s_pointf m_pos{};
 		s_color m_color{};
+		uint16_t m_weight = 400; // 1 through 999, 600 is semibold. the family's nearest face
+	};
+
+	/*
+	* @brief Logical units. The baseline is m_ascent below the top of a line, capitals reach m_cap_height above it.
+	*/
+	struct s_text_metrics {
+		float m_ascent = 0.f;
+		float m_cap_height = 0.f;
+		float m_line_height = 0.f;
 	};
 
 	struct s_image_desc {

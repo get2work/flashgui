@@ -17,7 +17,7 @@ namespace fgui {
 		uint64_t m_present_ns;
 
 		uint64_t m_instances; // recorded, after clip rejection
-		uint64_t m_commands;
+		uint64_t m_commands; // that draw something, in an abandoned frame before layers are merged
 		uint64_t m_draw_calls; // backend draw commands issued
 		uint64_t m_drawn_instances;
 		uint64_t m_texture_binds;

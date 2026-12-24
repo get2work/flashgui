@@ -13,9 +13,9 @@ struct VS_INPUT
     float inst_rot : TEXCOORD3; // radians about the box centre, 0 for shapes that do not rotate
     float inst_stroke : TEXCOORD4; // stroke width for outlines and lines
     float4 inst_clr : TEXCOORD5; // straight alpha RGBA color for the instance (fill/tint)
-    uint inst_type : TEXCOORD6; // shape type (0=box, 1=box outline, 2=circle, 3=circle outline, 4=line, 5=glyph, 6=triangle, 7=image)
-    float4 inst_uv : TEXCOORD7; // texture UV rectangle (u0,v0,u1,v1), triangle p1/p2
-    float4 inst_params : TEXCOORD8; // line endpoints, triangle p3
+    uint inst_type : TEXCOORD6; // shape type (0=box, 1=box outline, 2=circle, 3=circle outline, 4=line, 5=glyph, 6=triangle, 7=image, 8=rounded quad)
+    float4 inst_uv : TEXCOORD7; // texture UV rectangle (u0,v0,u1,v1), triangle p1/p2, rounded quad packed colors
+    float4 inst_params : TEXCOORD8; // line endpoints, triangle p3, rounded quad radii
 };
 
 // Output sent to the rasterizer and pixel shader, pixel.hlsl declares the same struct
@@ -28,8 +28,8 @@ struct VS_OUTPUT
     float inst_stroke : TEXCOORD3; // stroke width, for outlines / lines
     float4 inst_clr : TEXCOORD4; // straight alpha RGBA tint
     nointerpolation uint inst_type : TEXCOORD5; // shape type, used in pixel shader branches
-    float4 inst_uv : TEXCOORD6; // UV rectangle for text / texture sampling, triangle p1/p2
-    float4 inst_params : TEXCOORD7; // line endpoints, triangle p3
+    nointerpolation float4 inst_uv : TEXCOORD6; // UV rectangle for text / texture sampling, triangle p1/p2, packed colors
+    nointerpolation float4 inst_params : TEXCOORD7; // line endpoints, triangle p3, corner radii
 };
 
 VS_OUTPUT main(VS_INPUT input)
@@ -37,7 +37,7 @@ VS_OUTPUT main(VS_INPUT input)
     VS_OUTPUT output;
 
     // sdf shapes get a 1px margin so a rotated edge has pixels to fade out on, axis aligned ones leave it at zero coverage
-    float margin = input.inst_type <= 3 ? 1.0f : 0.0f;
+    float margin = input.inst_type <= 3 || input.inst_type == 8 ? 1.0f : 0.0f;
     float2 local = lerp(-margin, input.inst_size + margin, input.quad_pos);
 
     float2 world_pos = input.inst_pos + local;

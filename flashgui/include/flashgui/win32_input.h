@@ -9,9 +9,17 @@ namespace fgui {
 	* @brief The win32 provider: pushes one window message into `target` (mouse move, buttons, wheel, keys, WM_CHAR text,
 	* a focus loss clears it). Call it from a window procedure of your own, c_win32_input does it for a host's window.
 	* WM_CHAR is read as utf-16, so the window has to be a unicode one (c_win32_input converts an ansi window's itself).
-	* @return true if the message was input (or a focus loss) and went into target.
+	* @return true if the message was input (or a focus loss) and went into target. false for those that only reach
+	* c_input::events(): the horizontal wheel, WM_DESTROY, and a lost mouse capture.
 	*/
 	bool win32_input_translate(c_input& target, UINT msg, WPARAM wparam, LPARAM lparam);
+
+	/*
+	* @param hwnd - the window that got the message.
+	* @brief win32_input_translate for users of c_input::events(). Only with the window is the position of a wheel event its own
+	* and a lost mouse capture reported.
+	*/
+	bool win32_input_message(c_input& target, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
 	// subclasses a window the caller does not own (a host's), so its messages reach a c_input. The library's own window
 	// is already fed by c_window
