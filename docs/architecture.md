@@ -8,8 +8,8 @@ explains how to call the library. [Decisions](decisions.md) records why the
 
 Today FlashGUI is a Windows static library with **one active renderer, one window
 wrapper and one global input stream**. Both backends consume the same ordered list
-of instanced quads. There is no widget runtime required to draw, and no widget
-framework implemented in the library yet.
+of instanced quads. No widget runtime is required to draw. The
+[optional UI](#optional-ui) sits above the renderer and is in development.
 
 ## Repository map
 
@@ -19,10 +19,12 @@ framework implemented in the library yet.
 | Frame recording | [renderer.cpp](../flashgui/renderer.cpp), [draw_list.h](../flashgui/include/flashgui/draw_list.h) | Immediate drawing, box/line/triangle construction, clips, CPU instances and adjacent runs. No retained scene. |
 | Assets | [fonts.h](../flashgui/fonts.h), [fonts.cpp](../flashgui/fonts.cpp), [image_decoder.h](../flashgui/image_decoder.h), [image_decoder.cpp](../flashgui/image_decoder.cpp), `renderer.cpp`, [resources.h](../flashgui/resources.h), `flashgui/images/stb_image.h` | DirectWrite collection, metrics, rasterization and atlas cache. The private decoder TU alone defines the stb implementation and owns decoded straight RGBA8 storage until `renderer.cpp` uploads it once on the caller thread; it has no backend, thread, cache or extra copy. UTF-8 layout, premultiplication and pending texture frees remain in the renderer translation unit. |
 | Platform | [window.cpp](../flashgui/window.cpp), [input.cpp](../flashgui/input.cpp), [win32_input.cpp](../flashgui/win32_input.cpp) | Window creation/attachment, pushed input snapshots, message translation and optional host input provider. The standalone window procedures are in `window.cpp`. |
+| Optional UI | [ui.h](../flashgui/include/flashgui/ui.h), [ui_style.h](../flashgui/include/flashgui/ui_style.h), `flashgui/ui*.cpp`, [ui_state.h](../flashgui/ui_state.h) | Windows, controls, layout, event routing, style and the default painter. In development, see [below](#optional-ui). |
 | Graphics | [backend.h](../flashgui/backend.h), [DX11](../flashgui/dx11_backend.cpp), [DX12](../flashgui/dx12_backend.cpp), [DX11 hosted](../flashgui/dx11_hosted_backend.cpp), [DX12 hosted](../flashgui/dx12_hosted_backend.cpp) | Private `c_backend` interface and four implementations. The two hosted ones derive from `c_hosted_backend` (`hosted_backend.h`); each shares its API's pipeline (`dx11_pipeline.*`, `dx12_pipeline.*`) with the other backend of that API, and `hosted.cpp` implements the calls of `hosted.h`. DX12 hosted adds `hosted_frames.h` (ticket state machine), `hosted_uploads.h` (use masks and upload readiness) and `dx12_hosted_inventory.h` (what a context holds). `dx12_custody.*` accounts for standalone and hosted DX12 contexts and retains their unproven work. `dx12_pipeline.*`, `dx12_frame_resource.h`, `dx12_root_sig_builder.h`, `dx12_pso_builder.h` and `dx12_shader_loader.h` are backend helpers, not consumer headers. |
 | Shader assets | [shaders/](../flashgui/shaders/) | Shared `vertex.hlsl` and `pixel.hlsl`. DXC and bin2c produce SM6 objects and embedded C arrays; FXC produces the SM5 `dx11_shaders.h`. DX12 copies the arrays into blobs at setup. No runtime HLSL compilation. Rebuilding C++ alone does not regenerate these assets. |
-| Build and packaging | [solution](../flashgui.sln), [library project](../flashgui/flashgui.vcxproj), [CMake](../CMakeLists.txt), [cmake/](../cmake/), [ports/flashgui/](../ports/flashgui/) | MSBuild x64 is the reference path. `vcpkg.json` requests `directx-headers` for internal use and `vcpkg-configuration.json` pins the registry. CMake describes the same 18 sources (16 `.cpp` including `pch.cpp`, and 2 `.c`), a static `flashgui::flashgui` export, the 13 installed public headers and optional executable examples (off by default); it was repaired in P02-003 and verified locally with Ninja ([tests/package](../tests/package/README.md)), accepted for local evidence only, and older than the current source and header lists. The overlay port has placeholder revision and hash and its restore was not run. Optional examples never gate the core, and no UI, effects or 3D target exists; later ones must depend on the core, not the reverse. See [build status and shader workflow](build.md), not just the package declarations. |
+| Build and packaging | [solution](../flashgui.sln), [library project](../flashgui/flashgui.vcxproj), [CMake](../CMakeLists.txt), [cmake/](../cmake/), [ports/flashgui/](../ports/flashgui/) | MSBuild x64 is the reference path. `vcpkg.json` requests `directx-headers` for internal use and `vcpkg-configuration.json` pins the registry. CMake describes the same sources, a static `flashgui::flashgui` export, the installed public headers and optional executable examples (off by default); it was repaired in P02-003 and verified locally with Ninja ([tests/package](../tests/package/README.md)), accepted for local evidence only, and older than the current source and header lists. The overlay port has placeholder revision and hash and its restore was not run. Optional examples never gate the core, the optional UI is part of the core library, and no effects or 3D target exists; later ones must depend on the core, not the reverse. See [build status and shader workflow](build.md), not just the package declarations. |
 | Standalone example | [exe_demo/winmain.cpp](../exe_demo/winmain.cpp) | Backend selection, message pump, alternate input source, shapes, text, clips and image test card. [image_to_bytes.py](../image_to_bytes.py) is a separate file-to-header utility, not a runtime decoder or build step. It emits `<stem>_png_data`; the checked-in demo uses `logo_png`, so it is not a drop-in regenerator for that header. |
+| UI example | [ui_demo/](../ui_demo/winmain.cpp) | The optional UI in a library window: [gallery.h](../ui_demo/gallery.h) has the values of all pages, [gallery.cpp](../ui_demo/gallery.cpp) the frame around them, one `page_*.cpp` each page, [pace.h](../ui_demo/pace.h) decides when a frame is drawn. Uses the public headers only. |
 | Host examples | [hosted_demo/winmain.cpp](../hosted_demo/winmain.cpp), [user_swapchain.cpp](../hosted_demo/user_swapchain.cpp) | DX12 with an application HWND, or with an application device, queue and composition swapchain. The example's clear, resize, present and per-present GPU wait belong to the host, not to the external renderer contract. |
 | Other solution projects | `dll_demo/`, `injector_demo/` | Separate integration demonstration and supporting executable. Their lifecycle and demo-only dependencies are not part of `flashgui.lib`, its installed headers or the core architecture. No runtime validation of this integration here. |
 
@@ -157,7 +159,8 @@ independent `input` object survives both resets.
   `win32_input_translate` or an optional `c_win32_input` can feed a host stream.
   `c_input` merges pushes under a mutex, publishes `s_input_state` for the render
   thread and clears transients on end. Both edges can survive one interval;
-  repeated edges are flags, not an ordered event log. Snapshot access does not
+  repeated edges are flags. The ordered log is `c_input::events()`, published
+  and cleared with the snapshot ([input events](public_api.md#input-events)). Snapshot access does not
   synchronize renderer, window or resource operations.
 - Images are decoded or copied, premultiplied on the CPU and uploaded. Fonts use
   `IDWriteFactory2`, one system family/weight/style/em-size key per cached atlas,
@@ -171,6 +174,37 @@ independent `input` object survives both resets.
   map, not necessarily their texture slot. Unload during recording defers texture
   destruction but removes a font's lookup immediately. See [resource lifetime](resource_lifetime.md)
   for the distinction between command references and GPU completion.
+
+### Optional UI
+
+Slices S1 to S6 of P10 to P13, 2026-12-23, tested with a recording backend, on a graphics device only in part. The dependency has one direction:
+
+```text
+application ──> ui.h ──> renderer.h, input.h, drawing.h      never the other way
+                 └─> ui_style.h
+```
+
+It lives in the same static library in object files of its own. No core file names it, `flashgui.h` does not include it and it has no global with a
+constructor, so a program without the UI links nothing of it (`tests/header_checks.py` checks the link map). It uses the public headers of the core only,
+no backend, font or resource header, and owns no GPU object.
+
+| File | Content |
+| --- | --- |
+| [ui.cpp](../flashgui/ui.cpp) | Context, frame, scopes, the table of entries kept between frames, reported problems |
+| [ui_route.cpp](../flashgui/ui_route.cpp) | Events to controls, focus, keys, wheel, cancel |
+| [ui_color.cpp](../flashgui/ui_color.cpp), [ui_keybind.cpp](../flashgui/ui_keybind.cpp) | Color field with its picker; shortcut field and names of keys |
+| [ui_text.cpp](../flashgui/ui_text.cpp) | Label; measuring with a cache, cutting, breaking lines (tooltips and notifications use it too), drawing text |
+| [ui_window.cpp](../flashgui/ui_window.cpp), [ui_layout.cpp](../flashgui/ui_layout.cpp) | Window, group, scroll area; row, check row, columns |
+| [ui_basic.cpp](../flashgui/ui_basic.cpp), [ui_choice.cpp](../flashgui/ui_choice.cpp), [ui_nav.cpp](../flashgui/ui_nav.cpp) | Button, check box, own controls; toggle, radio, list, combo; tabs, navigation, tree |
+| [ui_popup.cpp](../flashgui/ui_popup.cpp) | Popup, dialog, menu |
+| [ui_slider.cpp](../flashgui/ui_slider.cpp), [ui_values.cpp](../flashgui/ui_values.cpp) | Slider, range slider; stepper and typing into value boxes |
+| [ui_edit.cpp](../flashgui/ui_edit.cpp), [ui_text_field.cpp](../flashgui/ui_text_field.cpp) | One line of text with caret and selection; keys, mouse, clipboard, text field |
+| [ui_style.cpp](../flashgui/ui_style.cpp), [ui_paint.cpp](../flashgui/ui_paint.cpp) | Presets and metrics; the default look of every part |
+| [ui_notice.cpp](../flashgui/ui_notice.cpp) | Tooltip, notification, progress, badge, section |
+| [ui_state.h](../flashgui/ui_state.h) | Everything a context holds, shared by the files above. It includes `ui_layout_state.h`, `ui_popup_state.h`, `ui_edit.h`, `ui_capture_state.h` and `ui_notice_state.h`, one struct each for the slices |
+
+`ui.begin_frame` routes all events of the frame to the controls of the last completed one, then the application calls its controls, and each takes
+its own events ([ADR-012](decisions.md)). Windows are [layers](public_api.md#layers) of the renderer ([ADR-011](decisions.md)). Calls and limits: [public API](public_api.md#ui).
 
 ## Audit findings and constraints
 

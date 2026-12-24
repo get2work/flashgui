@@ -238,7 +238,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 **Dependencies:** P05-002, P04. **Affected modules:** Geometry/path builders, image resources, renderer descriptors, shaders, both backends. **Responsible:** Geometry Engineer, Shader Engineer, DirectX Engineer.
 
-- [ ] P06-001 Implement normalized per-corner radii, independent border styling and linear/radial gradient stops; define duplicate stops, interpolation and AA coverage.
+- [ ] P06-001 Implement normalized per-corner radii, independent border styling and linear/radial gradient stops; define duplicate stops, interpolation and AA coverage. *Rounded quads with per-corner radii, one inside border and a two-color fade are implemented (`draw_rounded_quad_desc`, `rounded_*` cases, WARP only) and reviewed. Open: gradient stops, other directions, radial, per-side and dashed borders.*
 - [ ] P06-002 Generate bounded path geometry.
   - [ ] P06-002.a Flatten curves and arcs at device-space tolerance with bounded recursion.
   - [ ] P06-002.b Tessellate contours with explicit fill rules, joins, caps and miter limits. Reject unsupported topology before emitting partial ranges.
@@ -318,20 +318,20 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P10 — Immediate UI state and routing
 
-**Status:** Planned. **Objective:** Offer reusable behavior independent of widget appearance.
+**Status:** In progress. Slices S1 to S6 (P10 to P13 in part) are built and reviewed, none is accepted yet. Of the cases with a window or device [only some have run](testing.md#ui-cases). [What works today](public_api.md#ui). **Objective:** Offer reusable behavior independent of widget appearance.
 
-**Exists today:** Pushed input, frame snapshots and Win32 translation; no widget context. **Required changes:** Add optional per-context scoped state and event routing.
+**Exists today:** Pushed input, ordered events, Win32 translation and `c_ui_context` with everything `ui.h` declares. **Required changes:** Add optional per-context scoped state and event routing.
 
-**Owner inspiration for P10 to P14:** his kit rt_ui, with studies in ignored `_scratch/rt-ui-study`. Input needs a cancel signal separate from release, because [`c_input::clear()`](../flashgui/include/flashgui/input.h) reports held buttons as released on focus loss.
+**P10 to P14** follow the look and behaviour of a model kit, studied in ignored `_scratch/`. Input needs a cancel signal separate from release, because [`c_input::clear()`](../flashgui/include/flashgui/input.h) reports held buttons as released on focus loss.
 
-**Dependencies:** P03-005, P04, P05-001; no effects requirement. **Affected modules:** Proposed UI context, input adapter and hit testing. **Responsible:** UI Framework Engineer, Public API Designer, QA and Regression Engineer.
+**Dependencies:** P03-005, P04; no effects requirement. P05-001 turned out not to be needed, the UI has no transforms. **Affected modules:** UI context, input adapter and hit testing. **Responsible:** UI Framework Engineer, Public API Designer, QA and Regression Engineer.
 
-- [ ] P10-001 Define frame boundaries, scoped stable IDs, collision diagnostics and bounded state cleanup. Keep application values outside transient interaction state.
+- [ ] P10-001 Define frame boundaries, scoped stable IDs, collision diagnostics and bounded state cleanup. Keep application values outside transient interaction state. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): ids, problems, table of entries with a limit.*
 - [ ] P10-002 Route ordered events rather than reconstructing interactions from frame snapshots.
-  - [ ] P10-002.a Reproduce lost pointer edges with down → move → up between snapshots. Preserve ordered delivered edges and their coordinates with key, wheel, text and cancellation events. Keep legacy snapshots; document that polling cannot recover unsampled edges.
-  - [ ] P10-002.b Dispatch events once to eligible topmost targets with capture, active/hover/disabled states, focus traversal and popup/modal precedence.
-  - [ ] P10-002.c Cancel without activation on focus/capture loss, disappearance, overflow, source change or frame interruption. Replay missing releases and multiple clicks in one frame; assert no stuck state or duplicate action.
-- [ ] P10-003 Expose behavior separately from drawing; demonstrate a manually placed custom control with keyboard activation and host consumption reporting.
+  - [ ] P10-002.a Reproduce lost pointer edges with down → move → up between snapshots. Preserve ordered delivered edges and their coordinates with key, wheel, text and cancellation events. Keep legacy snapshots; document that polling cannot recover unsampled edges. *Implemented with tests (`input_event_*`) and reviewed: [input events](public_api.md#input-events).*
+  - [ ] P10-002.b Dispatch events once to eligible topmost targets with capture, active/hover/disabled states, focus traversal and popup/modal precedence. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): popups, menus and dialogs included.*
+  - [ ] P10-002.c Cancel without activation on focus/capture loss, disappearance, overflow, source change or frame interruption. Replay missing releases and multiple clicks in one frame; assert no stuck state or duplicate action. *The input side reports every cancel but disappearance and frame interruption, which only the UI layer knows. The UI side is partly done in slice S1 (2026-12-23, `ui_*` cases, reviewed): every cancel reason, a control that is no longer called, frames that were missed or never ended, and open popups.*
+- [ ] P10-003 Expose behavior separately from drawing; demonstrate a manually placed custom control with keyboard activation and host consumption reporting. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): `item`, `button_behavior`, `slider_behavior`, `event_used`. [ui_demo](../ui_demo/page_values.cpp) has one such control. Placing one by hand is open.*
 
 **Acceptance:** One intended recipient per action; no stuck capture, cross-context focus or unbounded stale state. **Required tests:** Script same-frame press/release, repeated labels, reorder, overlap, disabled controls, popup dismissal, focus loss, clipped transformed hits and alternating contexts.
 
@@ -339,16 +339,16 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P11 — Layout, scrolling and virtualization
 
-**Status:** Planned. **Objective:** Compose nested controls without hand-positioning every item.
+**Status:** In progress, see P10. **Objective:** Compose nested controls without hand-positioning every item.
 
-**Exists today:** Manual positions and nested scissors, no layout solver. **Required changes:** Share measured and arranged rectangles with routing.
+**Exists today:** Manual positions, nested scissors, and rows, columns, groups and scroll areas in windows. **Required changes:** Share measured and arranged rectangles with routing.
 
-**Dependencies:** P10, P04; P08-004 for shaped text sizing. **Affected modules:** Optional UI layout, clipping, scroll state. **Responsible:** UI Framework Engineer, Geometry Engineer.
+**Dependencies:** P10, P04; P08-004 for shaped text sizing only. **Affected modules:** Optional UI layout, clipping, scroll state. **Responsible:** UI Framework Engineer, Geometry Engineer.
 
-- [ ] P11-001 Implement nested rows, columns, inline groups, fixed/content/flex constraints, min/max and manual overrides. Specify overflow and rounding distribution.
+- [ ] P11-001 Implement nested rows, columns, inline groups, fixed/content/flex constraints, min/max and manual overrides. Specify overflow and rounding distribution. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): rows with fixed, content and flex tracks, columns, nested groups; what is too wide is cut and reported. Largest sizes are open.*
 - [ ] P11-002 Coordinate scrolling and input.
-  - [ ] P11-002.a Apply scroll offsets to drawing and hit testing; intersect clips.
-  - [ ] P11-002.b Route residual wheel movement and reveal focused descendants.
+  - [ ] P11-002.a Apply scroll offsets to drawing and hit testing; intersect clips. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): windows, `scroll_area` and popups, also in each other.*
+  - [ ] P11-002.b Route residual wheel movement and reveal focused descendants. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): both, and the scroll keys.*
 - [ ] P11-003 Virtualize keyed rows with visible ranges, overscan and stable anchors; define invalidation for changed heights, insertions and offscreen focus.
 
 **Acceptance:** Arranged bounds match interactive regions after resize, scale or scroll; fixed-height list submission scales with visible rows. **Required tests:** Conflicting constraints, empty groups, fractional DPI, nested wheel limits, keyboard reveal, insertion above viewport and large-list comparison to nonvirtual reference.
@@ -357,16 +357,16 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P12 — Styles, themes and motion
 
-**Status:** Planned. **Objective:** Provide replaceable visual defaults without encoding appearance in behavior.
+**Status:** In progress, see P10. **Objective:** Provide replaceable visual defaults without encoding appearance in behavior.
 
-**Exists today:** Demo-local colors and dimensions. **Required changes:** Implement the [design system](design_system.md) as optional defaults and scoped customization.
+**Exists today:** Demo-local colors and dimensions, and the presets, metrics and painter of `ui_style.h`. **Required changes:** Implement the [design system](design_system.md) as optional defaults and scoped customization.
 
 **Dependencies:** P10, P06-001; coordinate metrics with P11-001, not the entire layout phase. **Affected modules:** UI style resolution, drawing helpers, animation state. **Responsible:** UI Designer, UI Framework Engineer.
 
 - [ ] P12-001 Support scoped styling.
-  - [ ] P12-001.a Define semantic colors, typography, spacing, radii, density and state precedence.
-  - [ ] P12-001.b Implement context themes, scoped overrides and custom painters with deterministic restoration.
-- [ ] P12-002 Add time-based transitions with interruption, reversal and global disable. Expire inactive tracks and invalidate layout only for metric changes.
+  - [ ] P12-001.a Define semantic colors, typography, spacing, radii, density and state precedence. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): seven presets, two densities.*
+  - [ ] P12-001.b Implement context themes, scoped overrides and custom painters with deterministic restoration. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): `set_style`, both overrides, one replaceable painter.*
+- [ ] P12-002 Add time-based transitions with interruption, reversal and global disable. Expire inactive tracks and invalidate layout only for metric changes. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): hover and press of what is built.*
 
 **Acceptance:** Switching themes changes appearance without resetting focus or values; disabled motion settles immediately. **Required tests:** Inspect actual default and alternate themes, nested overrides, interrupted scopes, rapid hover reversal and equal elapsed times at different frame rates.
 
@@ -374,20 +374,20 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P13 — Core widgets and standard controls
 
-**Status:** Planned. **Objective:** Deliver consistent accessible-by-keyboard controls with compact composition.
+**Status:** In progress, see P10. The first text field may come before P08-004 ([ADR-013](decisions.md)). **Objective:** Deliver consistent accessible-by-keyboard controls with compact composition.
 
-**Exists today:** Drawing and input building blocks only. **Required changes:** Compose P10 behavior, P11 layout and P12 painters instead of duplicating interaction logic.
+**Exists today:** The controls of slices S1 to S6. **Required changes:** Compose P10 behavior, P11 layout and P12 painters instead of duplicating interaction logic.
 
 **Dependencies:** P10–P12, P06-001; P08-004 for editing. **Affected modules:** Optional controls, text editing, demo gallery. **Responsible:** UI Framework Engineer, UI Designer, Typography Engineer.
 
 - [ ] P13-001 Standardize simple controls.
-  - [ ] P13-001.a Add labels and buttons with focus marks and disabled behavior; assert activation once per action.
-  - [ ] P13-001.b Add checkboxes, toggles and radio groups; verify changed results and exclusive selection.
+  - [ ] P13-001.a Add labels and buttons with focus marks and disabled behavior; assert activation once per action. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): label, section, badge, progress and button. A look at a real window is open.*
+  - [ ] P13-001.b Add checkboxes, toggles and radio groups; verify changed results and exclusive selection. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): check box with two and three states, toggle, radio group.*
 - [ ] P13-002 Support compact value editing.
-  - [ ] P13-002.a Implement sliders and numeric fields; test range bounds and captured drags.
-  - [ ] P13-002.b Add selection lists and combo boxes; verify popup dismissal restores focus.
-  - [ ] P13-002.c Combine color picker and keybind capture inline with a checkbox; ensure distinct IDs and shortcut cancellation.
-- [ ] P13-003 Add editable text fields after P08-004.
+  - [ ] P13-002.a Implement sliders and numeric fields; test range bounds and captured drags. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): slider and stepper for `float` and `int`, range slider, with mouse, keys and typing.*
+  - [ ] P13-002.b Add selection lists and combo boxes; verify popup dismissal restores focus. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): list and combo, also tabs, navigation and tree rows. Search in long lists is open.*
+  - [ ] P13-002.c Combine color picker and keybind capture inline with a checkbox; ensure distinct IDs and shortcut cancellation. *Built (slice S5, 2026-12-23, `ui_color_*` and `ui_key_*` cases, recording backend): both also as children of a check row. A look at a real window is open.*
+- [ ] P13-003 Add editable text fields after P08-004. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): one line, U+0020 to U+00FF, moves by code points, clipboard. Clusters, undo and an IME window are open ([ADR-013](decisions.md)).*
   - [ ] P13-003.a Implement cluster-safe caret and selection; test mixed-direction navigation.
   - [ ] P13-003.b Handle clipboard and undo within application limits; reject oversized edits without partial mutation.
   - [ ] P13-003.c Separate composition, commit and cancel; test interruption on focus loss.
@@ -398,9 +398,9 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P14 — Advanced UI and visualization
 
-**Status:** Planned. **Objective:** Support complete tools with predictable navigation and bounded data work.
+**Status:** In progress: windows, tabs, tree rows, menus, dialogs, tooltips and notifications are built (see P10); tables and plots are planned. **Objective:** Support complete tools with predictable navigation and bounded data work.
 
-**Exists today:** No built-in window manager, tables or charts. **Required changes:** Build composable containers and data views over existing UI primitives once accepted.
+**Exists today:** Windows with z-order, popups and notices in `c_ui_context`; no tables or charts. **Required changes:** Build composable containers and data views over existing UI primitives once accepted.
 
 **Dependencies:** P11-003, P13, P12; P06-002 for path-based charts. **Affected modules:** UI containers, navigation, tables, notifications and plots. **Responsible:** UI Framework Engineer, UI Designer, Geometry Engineer.
 

@@ -11,6 +11,7 @@ Read only the guides relevant to the task, including the applicable [roadmap](ro
 | Trace a frame, split a subsystem or understand a trade-off | [Architecture](architecture.md) for current and target boundaries; [decisions](decisions.md) for rationale and alternatives |
 | Change drawing, clipping, blending or HLSL | [Rendering contracts](rendering_contracts.md), [build](build.md) and [testing](testing.md) |
 | Investigate stale handles, synchronization or GPU retirement | [Resource lifetime](resource_lifetime.md) and [testing](testing.md) |
+| Write a settings window or another UI with `flashgui/ui.h` | [UI guide](ui.md), then [public API](public_api.md#ui) |
 | Design a control, layout, theme or animation | [Design system](design_system.md); check [roadmap](roadmap.md) before assuming an API exists |
 | Evaluate an optimization | [Performance](performance.md) for baselines, counters and comparable workloads; [benchmarks](../benchmarks/README.md) to run and read the P01 workloads |
 | Prepare a change or check a regression | [Coding standards](coding_standards.md) and [testing](testing.md) |

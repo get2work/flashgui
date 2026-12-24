@@ -175,6 +175,39 @@ that exist today.
   Keep both modules optional. No public render-target or viewport API exists at
   this baseline.
 
+## ADR-011 — Layers sort draw commands
+
+**2026-12-23 · Implemented, tested on WARP**
+
+- **Context and options.** The content of a popup is called in the middle of its window, and windows are called in program order. Paint order is another
+  one. A draw list per layer copies all instances at the end. Stored popup content needs a second way to draw. Asking the user to call popups last
+  breaks the short calls. A depth value does not work with blending.
+- **Decision and rationale.** Record into one instance stream as before and sort the draw **commands** before submission. A command already names its
+  range of instances, so no backend, shader or upload changes. The calls belong to the renderer and work without the UI.
+- **Tradeoff and compatibility.** A window or popup that interrupts another run can cost draw calls. After sorting, `first_instance` need not
+  increase from command to command. A frame without layers stays as it was. See [layers](public_api.md#layers).
+
+## ADR-012 — Events go to the controls of the last completed frame
+
+**2026-12-23 · Implemented in slice S1, reviewed**
+
+- **Context and options.** A control could look for events inside its own rectangle while it is being called. Then a press, a release and a key within one
+  frame reach controls in call order, not in the order of the events, and what lies on top is only known at the end.
+- **Decision and rationale.** `ui.begin_frame` routes all events, in their order, by the records of the last completed frame, before anything new is drawn.
+  A click lands on what the user saw, nothing below a popup flashes, and each event has one recipient.
+- **Tradeoff and compatibility.** A control takes its first press one frame after it appeared. The UI has to run in every open renderer frame. See
+  [frame order](public_api.md#ui).
+
+## ADR-013 — The first text field comes before shaped text
+
+**2026-12-23 · Accepted and built (`text_field`, value boxes)**
+
+- **Context and options.** P13-003 waits for shaped text (P08-004). Until then no value could be typed and no name entered.
+- **Decision and rationale.** The first text field and the value boxes ship earlier, for U+0020 to U+00FF, moving by code point. The dependency on
+  P08-004 is waived for them alone. Edits never split a code point, and other characters stay in the value although they show as `?`.
+- **Tradeoff and compatibility.** No clusters, no composition window, no undo, one line. P08-004 later replaces the step functions, the public
+  signature stays. [ADR-007](#adr-007--keep-directwrite-shape-before-caching-glyphs) still holds for everything else.
+
 ## Gate decisions
 
 ### 2026-12-21 — Phase 1 conditionally accepted for behavior-preserving P02

@@ -107,6 +107,31 @@ RTX 4070 Ti (driver 621.47) and WARP, Release x64, standalone DX12, hidden windo
 
 With this, Core accepted slice 1b on 2026-12-23 ([accept rule](dx12_completion_design.md#1b-deadlines-recovery-and-public-diagnostics)). The evidence is mainly from WARP, with short runs on one card. This is no performance budget and closes no P01-005, P01-006 or other performance item.
 
+<a id="ui-port"></a>
+
+## UI port and desktop tests (2026-12-23)
+
+**State (evening).** Three steps, all installed. The UI layer and the full `ui_demo` gallery are in the tree since 22:03.
+
+| Step | Content | Evidence |
+| --- | --- | --- |
+| 1, installed | [Input events](public_api.md#input-events), rounded quads, [layers](public_api.md#layers), text weight and metrics, `target_size`, `input`, `set_cursor` | Reviewed. Debug and Release: 0 warnings; `flashgui_tests` 245 and 241 passed of the selected cases, the rest skipped; `native_standalone --step 5` 268 passed, 27 guarded, 0 red; 66 DX12 and 83 DX11 traces differ from `80248ba` in shader bytecode only. The harnesses ran on WARP; in `flashgui_tests` about 40 cases with a device of the library ran on the graphics card. [Shader cost on one card](performance.md#rounded-quad-shader-cost) |
+| 2, S1, installed | First part of the [optional UI](public_api.md#ui) and `ui_demo` | Reviewed. Debug and Release: 0 warnings, 69 of 75 `ui_*` cases passed without window or device. [What has not run](testing.md#ui-cases) |
+| 3, installed 22:03 | S2 popups and choices, S3 text and values, S4 rows, columns and resizing, S5 color and shortcuts, S6 tooltips and notices, `ui_demo` with all controls, the default look of all parts, a [test runner with one desktop](../tests/README.md#desktop) | Debug and Release: 0 warnings, all 221 `ui_*` cases without window or device passed in one tree. Of the 17 with a device, `ui_pixels_dx11` and `ui_look_dx11` have passed since; the others are compiled only |
+
+**The installed tree, 2026-12-23:**
+
+- Debug and Release build with 0 warnings and 0 errors. The 283 cases without window or device, 221 of them `ui_*`: Debug 283 passed, Release 282 passed and 1 skipped.
+- The first run of the new [test runner](testing.md#tests-that-touch-the-desktop) with windows and devices: 70 of 70 cases passed on WARP, Debug, windows only on private
+  desktops. The desktop compositor was not disturbed.
+- The maintainer tried `ui_demo` in a real window on a graphics card. Saving, maximizing, minimizing, restoring, the dialogs, the clipboard with Notepad and releasing a
+  slider outside the window worked. Resizing, dead keys and AltGr were not reported.
+
+Next: the other cases with a window or device, when whoever uses the PC agrees.
+
+**Desktop tests** ([rule](testing.md#desktop-tests)): tests that create many windows or devices can disturb the desktop compositor, so they run in one
+[batch](testing.md#tests-that-touch-the-desktop), watched, and only when whoever uses the PC agrees.
+
 ## Next steps
 
 **State at 2026-12-22.** Committed together: Phase 3 slice 1a, both steps (standalone DX12), and hosted rendering slices A, B and C (ticket state machine, DX11 seam, DX11 hosted). Core accepted all of them on 2026-12-22 for local evidence, WARP only. Slice D (DX12 seams, `render_mode`, `get_render_mode`, and the fix that neither records nor executes an upload which could no longer be signaled) was installed and accepted the same day, same limits. Also merged: 10 unused pipeline builder setters removed, and `cmd_queue` is required by the DX12 external initializer ([migration](public_api.md#proposals-and-migration)).
@@ -137,7 +162,7 @@ The independent review of those tests then returned FAIL for them as the accepta
 
 **Hosted slice E acceptance condition, met on 2026-12-23** ([first graphics card run](#first-graphics-card-run)): run `flashgui_tests` case `hosted_hardware_null_descriptor_dx12` on a hardware adapter, with `FGUI_HARDWARE=1` (owner).
 
-**Not tested:** hardware adapters beyond the [graphics card runs](#first-graphics-card-run), real removal of a D3D11 device, the demos at run time (built only), visible windows, performance beyond the [slice 1b CPU cost](#slice-1b-cpu-cost).
+**Not tested:** hardware adapters beyond the [graphics card runs](#first-graphics-card-run), real removal of a D3D11 device, the demos at run time (built only), visible windows (`ui_demo` has since been [tried by hand](#ui-port)), performance beyond the [slice 1b CPU cost](#slice-1b-cpu-cost).
 
 1. Hosted: the rest of G and slices H to K ([hosted design §12](hosted_rendering_design.md#12-slices)).
 2. The benchmarks/controls pin is renewed ([slice 1b overlay](../benchmarks/controls/README.md#slice-1b-overlay-build-only)): staged and built, not started.

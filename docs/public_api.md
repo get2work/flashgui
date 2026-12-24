@@ -18,12 +18,13 @@ language mode. See [build](build.md) and [architecture](architecture.md).
 | [flashgui_dx11.h](../flashgui/include/flashgui_dx11.h) | Includes the umbrella and `flashgui/hosted.h`; adds the three DX11 entry points and the DX11 hosted calls `initialize_hosted` and `begin_frame_hosted`. |
 | [flashgui/renderer.h](../flashgui/include/flashgui/renderer.h), [flashgui/window.h](../flashgui/include/flashgui/window.h) | `c_renderer`, `c_window`. |
 | [flashgui/vec2.h](../flashgui/include/flashgui/vec2.h), [flashgui/handles.h](../flashgui/include/flashgui/handles.h), [flashgui/draw_list.h](../flashgui/include/flashgui/draw_list.h) | Vectors, handles, `s_context_config`, context status and retention statistics, rectangle and exposed command data. |
-| [flashgui/drawing.h](../flashgui/include/flashgui/drawing.h) | Float `s_pointf`, `s_rectf`, `s_color`, `pixel_snap` and the `s_*_desc` records; see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented). |
-| [flashgui/input.h](../flashgui/include/flashgui/input.h), [flashgui/win32_input.h](../flashgui/include/flashgui/win32_input.h) | `c_input`, `s_input_state`, `input`, message translation and `c_win32_input`. |
+| [flashgui/drawing.h](../flashgui/include/flashgui/drawing.h) | Float `s_pointf`, `s_rectf`, `s_color`, `pixel_snap`, the `s_*_desc` records and `s_text_metrics`; see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented). |
+| [flashgui/input.h](../flashgui/include/flashgui/input.h), [flashgui/win32_input.h](../flashgui/include/flashgui/win32_input.h) | `c_input`, `s_input_state`, `s_input_events`, `input`, message translation and `c_win32_input`. |
 | [flashgui/frame_stats.h](../flashgui/include/flashgui/frame_stats.h) | Experimental opt-in `s_frame_stats`; see [Frame statistics](#frame-statistics-flashguiframe_statsh-experimental). |
+| [flashgui/ui.h](../flashgui/include/flashgui/ui.h), [flashgui/ui_style.h](../flashgui/include/flashgui/ui_style.h) | Optional UI, in development: `c_ui_context`, controls, style. Not in the umbrella; see [Optional UI](#ui). |
 | [flashgui/hosted.h](../flashgui/include/flashgui/hosted.h) | Hosted rendering calls, results and tickets for DX11 and DX12; see [Hosted rendering](#hosted-rendering). |
 
-These are all 13 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, the private `frame_stats.h`) is private and not installed.
+These are all 15 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, the private `frame_stats.h`) is private and not installed.
 
 `fgui::render` and `fgui::window` are owning `std::unique_ptr<c_renderer>` and
 `std::unique_ptr<c_window>`. Check initialization before dereferencing. Do not
@@ -366,7 +367,7 @@ their first device. Hosts with external swapchains manage their own devices as b
 | `fgui::render_mode fgui::get_render_mode() noexcept` | How the globals were initialized (overload takes `const c_context&`); values [below](#render-mode). |
 | `void fgui::set_vsync(bool enabled)` | Owned chains: interval 1 by default, 0 when disabled. Tearing only when supported and eligible, never with composition. No backend means no change. |
 | `void c_renderer::begin_frame()` | Publishes input, starts backend recording if possible, refreshes the target and resets clips. No readiness result. A skipped frame still needs an end or abandon. |
-| `void c_renderer::end_frame()` | Normally submits in call order and presents only owned chains. Clears the CPU list, processes queued unloads and ends input. Not a GPU completion marker. |
+| `void c_renderer::end_frame()` | Normally submits in call order, or in the order of the [layers](#layers), and presents only owned chains. Clears the CPU list, processes queued unloads and ends input. Not a GPU completion marker. |
 | `void c_renderer::abandon_frame()` | Cancels an open frame, clears the list and transients and drains queued unloads; no-op if closed. May wait for older GPU use. A new begin also drops a forgotten frame. |
 | `void c_renderer::post_present()` | External only: after your `Present`. Updates DX12 index or checks DX11 device/client status. Inspect your own HRESULT; the call cannot report host presentation failure. |
 | `void c_renderer::wait_for_gpu()` | Attempts a blocking drain, with no returned success status. Not required per frame or a substitute for host synchronization. |
@@ -386,12 +387,12 @@ their first device. Hosts with external swapchains manage their own devices as b
 | `m_submit_ns` | Backend submit |
 | `m_end_ns` | Remaining end or abandon work, including deferred releases |
 | `m_gpu_wait_ns`, `m_present_ns` | Blocking waits and `Present`; `m_presented` is true only when a renderer-owned `Present` returned `S_OK` |
-| `m_instances`, `m_commands` | Recorded, after clip rejection |
+| `m_instances`, `m_commands` | Recorded, after clip rejection. `m_commands` counts commands that draw something, after [layers](#layers) were merged. In an abandoned frame they are not merged yet |
 | `m_draw_calls`, `m_drawn_instances`, `m_dropped_instances` | Backend draws issued; instances drawn; instances offered to submit but not drawn |
 | `m_texture_binds`, `m_scissor_sets`, `m_pipeline_binds` | Backend state changes, counting the initial bind or set. `m_scissor_sets` includes `begin_frame`'s: the 313-instance test card gives 5 on DX12 and 4 on DX11 |
 | `m_upload_bytes` | Instance stream only; excludes textures and constants |
 | `m_buffer_growths` | Not comparable across backends: DX11 counts the first lazy allocation, DX12 preallocates 1 MiB per frame slot and counts each slot's growth |
-| `m_draw_list_capacity_bytes` | Reserved CPU instance and command storage, excluding allocator overhead |
+| `m_draw_list_capacity_bytes` | Reserved CPU instance and command storage, excluding allocator overhead and the second command list that `merge_layers` uses |
 | `m_gpu_valid`, `m_gpu_frame_id`, `m_gpu_ns` | Delayed GPU timestamp for an **older** frame; meaningful only when `m_gpu_valid` |
 | `m_gpu_missing` | Cumulative across toggles; not a pending count |
 | `m_submitted`, `m_abandoned`, `m_skipped` | Frame outcome |
@@ -491,8 +492,10 @@ void draw_quad_outline_desc(const s_outline_desc&); void draw_circle_outline_des
 void draw_line_desc(const s_line_desc&);            void draw_triangle_desc(const s_triangle_desc&);
 void draw_image_desc(const s_image_desc&);          void draw_text_desc(std::string_view, const s_text_desc&);
 s_pointf measure_text_desc(std::string_view, const s_text_desc&) const;
+bool get_text_metrics(const s_text_desc&, s_text_metrics& out) const;
 void push_clip_rect_f(s_rectf bounds);
 bool set_dpi_scale(float scale);  void use_window_dpi();  float dpi_scale() const;
+s_pointf target_size() const;
 s_pointf client_to_logical(s_pointf client) const;  s_pointf logical_mouse_position() const;
 ```
 
@@ -512,6 +515,28 @@ const auto extent = fgui::render->measure_text_desc("Label", label); // logical 
 fgui::render->draw_text_desc("Label", label);
 const bool hot = box.contains(fgui::render->logical_mouse_position());
 ```
+
+**Rounded quads (first part of P06-001, WARP evidence only).** `void draw_rounded_quad_desc(const s_rounded_quad_desc&)`
+draws fill, optional top-to-bottom fade and optional inside border as one instance:
+
+```cpp
+fgui::s_rounded_quad_desc button;
+button.m_bounds = box;
+button.m_radii = 4.f; // or { top_left, top_right, bottom_right, bottom_left }
+button.m_color = { 0.20f, 0.23f, 0.29f, 1.f };
+button.m_bottom_color = fgui::s_color{ 0.15f, 0.17f, 0.22f, 1.f };
+button.m_border_width = 1.f;
+button.m_border_color = { 0.30f, 0.34f, 0.42f, 1.f };
+button.m_snap = fgui::pixel_snap::nearest;
+fgui::render->draw_rounded_quad_desc(button);
+```
+
+- Radii that do not fit are all reduced by one factor (CSS rule), so a huge finite radius gives a capsule or circle.
+- The border replaces the fill: under a translucent border the background shows, not the fill. For a border only, make
+  `m_color` transparent.
+- The fade spans the whole height, turns with `m_rotation_radians` and interpolates premultiplied.
+- `nearest` also rounds the border width to whole pixels, at least one. `draw_quad_outline_desc` does not.
+- Negative or nonfinite radii or border widths ignore the draw, besides the reasons under *Rejection* below.
 
 - **Units and conventions.** Descriptor coordinates, sizes, widths and text sizes are logical units; the
   frozen scale converts them to target pixels. +x right, +y down, rotation in radians, clockwise on screen
@@ -540,14 +565,22 @@ const bool hot = box.contains(fgui::render->logical_mouse_position());
   published at `begin_frame`, without changing input state, so hit tests use the same frozen scale as drawing.
   `s_rectf::contains` is half-open on the right and bottom.
 - **Text.** The em size becomes `pixels = floor(size * scale + 0.5)`, which must lie in [1, 512]. The origin
-  always snaps to whole target pixels. Family, normal weight and normal style only. The size is rounded in
+  always snaps to whole target pixels. Family, weight and normal style only. The size is rounded in
   double arithmetic on the binary32 scale: `15.f` at `1.3f` gives 19, not 20. `measure_text_desc` returns the
   logical line box (physical extent divided by the scale), or zero for an invalid descriptor or unavailable
   font. Drawing and measurement share the frozen scale and atlas.
+- **Weight (new, tested on WARP only).** `s_text_desc::m_weight` is 400 by default and takes 1 through 999; 600 is
+  semibold. DirectWrite picks the family's nearest face. Any other value draws nothing and measures zero.
+- **Metrics (new, tested on WARP only).** `get_text_metrics` gives ascent, cap height and line height in logical units.
+  The baseline is `m_ascent` below the top of a line, capitals reach `m_cap_height` above it. To centre a label by its
+  capitals, put its top at `centre - m_ascent + m_cap_height / 2`. It returns false for an invalid descriptor or an
+  unavailable font and leaves `out` as it was. Like measuring, it can create an atlas.
+- **Target size (new, tested on WARP only).** `target_size()` is the logical size of the render target as of the last
+  `begin_frame`, also in hosted mode, and zero while there is no target.
 - **Font cache ownership.** Both text descriptor calls, including the const `measure_text_desc`, can create
-  and cache the atlas for the rounded pixel size. Scale changes do not evict it. Each distinct pixel size holds a
-  font slot and a texture until unloaded. To release one, take its handle with
-  `get_font(family, pixels)` using the same rounded pixel count and call `unload_font`; coordinate that with
+  and cache the atlas for the rounded pixel size. Scale changes do not evict it. Each distinct pixel size and weight holds
+  a font slot and a texture until unloaded. To release one, take its handle with
+  `get_font(family, pixels, weight)` using the same rounded pixel count and call `unload_font`; coordinate that with
   other callers sharing the atlas, as for any family lookup.
 - **Not claimed.** No real-monitor DPI change, mixed-DPI or per-monitor-aware window behavior has been
   exercised, and host-window or swapchain resize beyond the ratio above is not tracked. Per-context DPI
@@ -555,6 +588,39 @@ const bool hot = box.contains(fgui::render->logical_mouse_position());
   `dpi_requests`, `dpi_input`, `dpi_geometry`, `dpi_text`, `dpi_text_invalid`, `descriptor_values` and
   `descriptor_rejection` in [renderer_tests.cpp](../tests/renderer_tests.cpp) check recorded instances through a
   recording backend, not both GPU backends.
+
+<a id="layers"></a>
+
+### Layers
+
+**New, tested on WARP only.** Draws normally appear in call order. A layer puts what it contains above lower orders, so a
+popup can be drawn in the middle of its window and still cover the windows that follow:
+
+```text
+void begin_layer(uint32_t order); // equal orders keep their call order
+void end_layer();                 // back to the enclosing layer, or to order 0
+void merge_layers();              // optional, end_frame does it
+```
+
+```cpp
+// illustrative
+renderer.begin_layer(1);
+draw_window(renderer);
+renderer.begin_layer(100);
+draw_popup(renderer); // above every window, not cut by this one
+renderer.end_layer();
+draw_rest_of_window(renderer); // order 1 again
+renderer.end_layer();
+```
+
+- Draws before the first layer stay below everything. Draws after the last `end_layer` have order 0.
+- The order of the enclosing layer does not limit the inner one.
+- A layer starts with the whole target as clip. `end_layer` restores the clips from before, also if pops are missing.
+  `pop_clip_rect` does not reach the clips outside of the layer.
+- After `merge_layers` later draws lie above all earlier ones. An open layer goes on.
+- The calls are ignored where draws are. A layer that is still open ends with the frame.
+- `std::bad_alloc` leaves everything as it was. After one from `end_frame` the frame is still open: call it again or
+  `abandon_frame`.
 
 ## Images, fonts and numeric handles
 
@@ -666,6 +732,10 @@ uint64_t get_frame() const;
 `c_input::begin_frame` publishes and `end_frame` clears transients and increments
 `get_frame()` (ended frames). A separate `c_input` needs its own lifecycle.
 
+`c_input& c_renderer::input() const noexcept` (new, tested on WARP only) is the input that this renderer publishes:
+`fgui::input` for the global one, `get_input()` of its context otherwise. Code that only gets a renderer needs no second
+parameter for it.
+
 | `s_input_state` fields | Interpretation |
 | --- | --- |
 | `has_mouse`, `has_keyboard` | False until the respective source pushes data; not connection or focus indicators. |
@@ -680,6 +750,51 @@ uint64_t get_frame() const;
 clicks. It does not reset position, device presence, pending text, accumulated
 scroll or the frame counter. Use it on focus loss, not as a complete stream reset.
 
+<a id="input-events"></a>
+
+### Input events
+
+**Implemented for the planned UI layer (P10-002.a), reviewed, tested with sent messages only.** `events()` has the same input as `state()`, but in order: every edge with
+its position, modifiers and time. Use it where a press and its release, or keys and text, must not be mixed up. The snapshot above is unchanged.
+
+```text
+const s_input_events& events() const;      // render thread, between begin_frame and end_frame
+void push(const s_input_event& event);     // for a source that gets messages. also reaches state()
+void check_buttons(uint8_t held);          // the source knows which buttons are down
+void clear_for(input_cancel reason);       // clear() with another reason
+void cancel(input_cancel reason);          // for events() only
+void add_scroll_horizontal(float notches); // for events() only
+```
+
+```cpp
+// illustrative. m_pressed and m_next_order belong to the application
+const auto& events = fgui::input.events();
+if (events.m_first_order != m_next_order)
+	m_pressed = false; // frames were missed
+for (const auto& event : events) {
+	if (event.m_type == fgui::input_event_type::cancel)
+		m_pressed = false; // no release: nothing happens
+	else if (event.m_type == fgui::input_event_type::mouse_down && event.m_button == 0)
+		m_pressed = hit(event.m_position);
+	else if (event.m_type == fgui::input_event_type::mouse_up && event.m_button == 0 && std::exchange(m_pressed, false) && hit(event.m_position))
+		activate();
+}
+m_next_order = events.m_first_order + events.m_count;
+```
+
+- **Every down ends with one up or with a cancel**, and there is never an up without its down. `m_cancel` has the reason: focus loss, capture loss,
+  `clear()`, overflow, change of source, or a release that got lost. A capture loss and a lost release end the buttons only, all others the keys too.
+  What is still held stays silent until it was released. Focus loss gives a cancel even if nothing was held.
+- **Merged:** moves that follow each other, and wheel steps at one position. Nothing else, and never across another event.
+- **Limit:** `input_event_capacity` (256) events without a frame. Beyond that the unread ones are dropped, and the list starts with one cancel.
+- **Frames:** events of a skipped, abandoned or forgotten frame are gone after it, so read them in skipped frames too. They stay pending when a hosted begin
+  is refused or skipped, and when `begin_frame` throws. Pending ones survive `shutdown()`.
+- **Polled sources** give the same events, one per change. They cannot give taps between two polls, the order inside one poll, repeats or text. Push
+  the position before the buttons. The first whole key snapshot, and the first after a cancel, only tells what is held already.
+- **Message handlers of your own** should call `win32_input_message` or `push`. `set_mouse_button` and `set_key` only state what is held, so after a
+  focus loss they need an up before the next down counts. That up went to the other window: with `set_key` the next press of Alt is lost after
+  every alt + tab.
+
 ### Win32 provider
 
 - `bool fgui::win32_input_translate(c_input& target, UINT msg, WPARAM wparam, LPARAM lparam)`
@@ -687,6 +802,11 @@ scroll or the frame counter. Use it on focus loss, not as a complete stream rese
   means recognized, not an instruction to swallow the message. Use a Unicode
   window and `W` message pump for UTF-16 `WM_CHAR`. Standalone does this forwarding
   by default; `window->set_window_input(false)` disables it for another source.
+- `bool fgui::win32_input_message(c_input& target, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)` is the same with the window. Prefer it if you read
+  [events](#input-events): only then a wheel event has its own position and a lost mouse capture is reported. Both return
+  false for what only reaches the events: horizontal wheel, `WM_CAPTURECHANGED`, `WM_SETFOCUS` and `WM_DESTROY`.
+- FlashGUI's own window captures the mouse while a button is held, `c_win32_input` does not do that for a host. Without `SetCapture` on the
+  down and `ReleaseCapture` on the last up a drag ends when the mouse comes back without the button.
 - For a host window, forward messages yourself **or** use
   `explicit c_win32_input(HWND hwnd, c_input& target = input)`. Keep the target
   alive. `bool capture_input(bool enable)` installs/removes the provider; check
@@ -711,6 +831,11 @@ These declarations are visible, but are not a second initialization or submissio
   query it or the window. Last nonzero dimensions can remain while minimized.
   `void set_size(UINT, UINT)` only changes the cache. `bool needs_resize() const`
   and `void resize_complete()` serve renderer coordination, not host resize requests.
+  `void set_cursor(LPCWSTR id) noexcept` (new, tested with a hidden window) picks a system cursor such as `IDC_IBEAM` for
+  the client area of a standalone window; null gives the arrow back. It can be called from any thread and shows with the
+  next mouse movement. While a button is held, the window captures the mouse and shows this cursor outside of it too, so
+  it can be changed during a drag. A window that never calls it behaves as before. A window of yours ignores it: answer
+  `WM_SETCURSOR` yourself.
   `void set_window_input(bool enabled)` controls standalone forwarding. The standalone
   `fgui::hk::window_procedure` serves FlashGUI's standalone windows, including messages
   forwarded by a host that subclasses one, and routes per `HWND` to the owning `c_window`,
@@ -731,6 +856,197 @@ These declarations are visible, but are not a second initialization or submissio
   `void push(const s_shape_instance&, texture_handle, const s_rect&)` and
   `void clear()`. The renderer owns its own private list; constructing another
   does not render it. No public custom submission or persistent list API exists.
+
+<a id="ui"></a>
+
+## Optional UI (`flashgui/ui.h`)
+
+**In development (P10 to P13, slices S1 to S6), tested with a recording backend, on a graphics device only in part ([what has not run](testing.md#ui-cases)).** Windows,
+layout, controls, popups and notices above the renderer. [ui_demo](../ui_demo/gallery.h) shows all of them, one `page_*.cpp` per page. `flashgui.h` does not include it, and a program that never uses it links none of it. The
+[default look](design_system.md) can be restyled or replaced. How to use it, with examples: [UI guide](ui.md).
+
+### What works today
+
+Everything that `ui.h` declares is built.
+
+| | Built | |
+| --- | --- | --- |
+| Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `stats`, `problem` | |
+| Containers | `window`, `group`, `row`, `check_row`, `columns`, `scroll_area`, `popup`, `open_popup`, `close_popup`, `push_id`, `disabled` | |
+| Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper` (`float`, `int`), `range_slider`, `text_field`, `color_field`, `keybind`, `space` | |
+| Notices | `tooltip`, `notify`, `shortcut_text` | |
+| Look | `set_style`, `override_color`, `override_metric`, seven presets in two densities (`ui_style.h`) | |
+| Your own controls | `item`, `button_behavior`, `slider_behavior`, `draw_text`, `measure`, `paint`, `paint_default` | |
+
+### Rows, columns and areas
+
+- `row("name", { s_ui_track::content(), s_ui_track::flex() })` puts one child into each cell, further children start the next line. **At most 8 tracks**, more
+  are ignored. A row that is too wide is cut at the edge of its container and reported.
+- `columns(2)` takes groups by `s_ui_group_desc::m_column`. In a narrow window the columns go below each other.
+- **The right edge of an area does not line up with what is beside or below it:** the content keeps 18 units free for its scroll bar, also when there is none.
+- A window can be resized at its lower right corner, not below `m_min_size`. Its size goes to `m_placement`. `m_resizable = false` turns it off.
+- `m_fill_target` makes a window as large as the render target, for a program whose whole window is UI. It has no rim and square corners, does not move, and stays below all others.
+- `space(height)` adds that much empty height to the gap that is there anyway. In a row it takes one cell. A height that is not above 0 adds nothing.
+- `s_ui_label_desc::m_wrap` breaks a label into as many lines as it needs. Otherwise it is one line, cut with `..`, and its tooltip has all of it.
+
+### Popups
+
+Call `open_popup("menu")` when it should open and `popup("menu")` in **every** frame, in the same scope. A press outside closes it and does nothing else, Escape
+closes the innermost. `m_modal` makes a dialog: centered, everything else is dimmed, a press outside does not close it, and while it is open every key press belongs to the UI, also `Ctrl + S`. Up to 8 in each other. A popup lies
+over all windows, whatever is called later. After it closes the focus goes back to the control that opened it.
+
+### Values and text
+
+- A slider, range slider or stepper is **one** Tab stop. A digit or Enter opens its value box, Enter takes the number, Escape drops it. The number goes to the
+  nearest step inside of the range. A comma is a decimal point, so `1,000` is 1.
+- `text_field` edits a copy: Enter, Tab or a press elsewhere commits, Escape drops. Only Enter also gives `m_activated`, also with an unchanged text, so it can confirm a dialog. With `m_live` it writes at every key. A value longer than `m_max_bytes` is
+  shown but cannot be edited.
+- Copy and paste use the Windows clipboard, or your functions in `s_ui_config`. While something is typed, `output().m_wants_text` is true.
+
+### Color and shortcuts
+
+- `color_field` opens a picker: hue, saturation, value, channels from 0 to 255 and a hex box, with alpha if you allow it. One drag or one typed number is one commit, a press outside keeps the
+  color, Escape gives the old one back. A channel that already shows the wanted byte keeps its exact `float`.
+- While the square or a bar is held the picker writes the color. What the application writes meanwhile is overwritten, and Escape gives back the color from before the drag.
+- `keybind` records the next key or mouse button after a click or Enter, with Ctrl, Shift and Alt. Escape or a second click cancels, Backspace or Delete alone clears it. If `m_accept` refuses a
+  shortcut the box says so for a moment and goes on recording. FlashGUI only stores it: your program asks whether it is down. `shortcut_text` gives its name, in English.
+- AltGr is recorded as Ctrl + Alt. Print and what Windows keeps for itself (Win + L) cannot be recorded.
+
+**Known limits when several inputs around a recording arrive in the same frame:**
+
+- `event_used` is right from the call of `keybind` on. Asked between `ui.begin_frame` and that call it still says no for the keys that start or belong to the recording.
+- What Tab did after the start stays done: scrolling, or another window in front with Ctrl. If it opened a text field or a value box, the recording is cancelled.
+- Escape also closes the popup that the box is in.
+- After the recorded shortcut, Page Up, Page Down, Home, End and Ctrl + Tab do nothing, and neither do Space, Enter or arrows after a Tab. A text field called before the box gets the focus, but not
+  the text of that frame.
+- If the click that starts also ends typing in a text field, the recording starts one frame later, and a key after that click goes to your program.
+
+### Tooltips and notifications
+
+`tooltip(text)` belongs to the control before it and appears after 350 ms, also for the keyboard focus. The reason of `disabled` and cut texts appear by themselves.
+
+`notify(level, text, seconds, heading)` can be called at any time, for 1 to 10 seconds, at most four at once. The heading is the level in **English** (Info, Success,
+Warning, Error) unless you pass your own: `ui.notify(ui_level::error, text, 5.f, "Fehler")`. Blanks and line breaks alone count as nothing: a heading like that is the
+level, and a text like that is only shown if there is a heading. In a target less than about 100 units wide or 75 high nothing is drawn, but the time runs.
+
+### Example
+
+For a window of the library, whose input arrives by itself:
+
+```cpp
+#include <flashgui.h>
+#include <flashgui/ui.h>
+
+struct s_settings {
+	bool m_animate = true;
+	float m_opacity = 75.f;
+	fgui::s_rectf m_window = fgui::s_rectf::from_extent({ 40.f, 40.f }, { 420.f, 300.f });
+};
+
+void save(const s_settings& settings);
+
+static void draw_settings(fgui::c_ui_context& ui, s_settings& settings) {
+	fgui::s_ui_window_desc desc;
+	desc.m_placement = &settings.m_window;
+	if (auto window = ui.window("settings", "Settings", desc)) {
+		if (auto group = ui.group("interface", "Interface")) {
+			ui.checkbox("animate", "Animate state changes", settings.m_animate);
+			const auto opacity = ui.slider("opacity", "Panel opacity", settings.m_opacity, { 0.f, 100.f, 1.f, " %" });
+			if (opacity.m_committed)
+				save(settings); // once per drag
+			if (ui.button("reset", "Reset").m_activated)
+				settings.m_opacity = 75.f;
+		}
+	}
+}
+
+void draw_frame(fgui::c_ui_context& ui, s_settings& settings, float elapsed_seconds) {
+	fgui::render->begin_frame();
+	ui.begin_frame(*fgui::render, elapsed_seconds);
+	draw_settings(ui, settings);
+	ui.end_frame();
+	fgui::render->end_frame();
+}
+```
+
+Keep one `c_ui_context` per window for as long as the window lives. It owns no GPU object and no value of yours.
+
+### Frame order
+
+`renderer.begin_frame`, `ui.begin_frame`, windows and controls, `ui.end_frame`, `renderer.end_frame`. What you draw before
+`ui.begin_frame` lies below the UI, what you draw after `ui.end_frame` above it.
+
+- Run the UI in **every open renderer frame, also in a skipped one**, or it misses a release. If a hosted
+  `begin_frame_hosted` returns `skipped` or `busy`, no frame is open: do not run it then.
+- `ui.begin_frame` hands the events of this frame to the controls of the **last** one. A click lands on what the user saw, and
+  a new control takes its first press one frame after it appeared.
+- After an exception call `renderer.abandon_frame()`. The next `ui.begin_frame` cancels what was going on.
+- Scopes (`window`, `group`, `scroll_area`, `push_id`, `disabled`, overrides) need a name, as in `if (auto window = ...)`, and end with their C++ block.
+- Names (the first parameter) identify a control inside its scope and must be unique there. The visible text can change.
+
+### Results
+
+| `s_ui_result` | Meaning |
+| --- | --- |
+| `m_changed` | The value is another one than before the call, also while a drag goes on |
+| `m_committed` | The edit ended and its value stands: button or key released, or a check box clicked. Once per edit. Save here: your variable has that value in this call, and nothing takes it back later |
+| `m_cancelled` | The edit ended with the value from before it: Escape, or focus lost or control disabled during a drag or a recording. A text edit stays open when the window loses the focus |
+| `m_activated` | A click, Space or Enter. Of a text field: it was Enter |
+| `m_context` | Right click, or the menu key. In a list the right click chooses its row first, so a menu is about `index` |
+
+A frame without input never writes a value. A drag or edit whose control is no longer called ends with the last written value, and `output().m_lost_id` is not 0 in that
+frame. The number is an internal id, for a color picker that of the part that was held, so only compare it with 0.
+If two are lost at once, the second is told in the next frame.
+
+One call reports one edit. If a control gets more in one frame, as after a long one, the next edit follows in the next frame and nothing is lost: three quick clicks on
+a stepper are three calls with `m_committed`. A range that turns invalid during an edit cancels it. `close_popup` commits what is typed in the popup, as a press outside
+does; the field reports it in its next call, so go on calling `popup` in every frame.
+
+### Output for the host
+
+Valid from `ui.end_frame` to the next `ui.begin_frame`: `m_wants_mouse`, `m_wants_keyboard`, `m_wants_text`, `m_redraw_after` (seconds until the UI
+looks different without input, negative for never) and `m_lost_id`. With `c_win32_input` pass the first two on:
+`host.block_input(output.m_wants_mouse, output.m_wants_keyboard)`. A host that reads `c_input::events()` itself asks `event_used(index)` for each event.
+
+### Draw only when something changes
+
+`m_redraw_after` tells how long the picture stays as it is without input:
+
+| Value | Do |
+| --- | --- |
+| 0 | Draw the next frame, something moves |
+| positive | Wait for input, but at most that many seconds |
+| negative | Wait for input |
+
+- After input draw at least two more frames, whatever the value says: a control can change what was already drawn above it, and a resize skips a frame.
+  [pace.h](../ui_demo/pace.h) does this.
+- The elapsed time must advance while `m_redraw_after` is 0: with 0 every time a fade never ends and the host never sleeps.
+- Pass the real time since the last frame, also after a long sleep. A fade that begins or turns around starts at zero in that frame.
+
+### Controls of your own
+
+`item` places the control, takes the focus and the events, `button_behavior` or `slider_behavior` gives the result, and you draw. `s_ui_item::m_hover` and
+`m_press` go from 0 to 1 and back with the times of `s_ui_motion`, ready for `s_ui_paint` or your own colors. `m_hovered` and `m_active` switch at once. At most
+16 controls fade at the same time, others jump. Fades ask for frames also if you do not show them.
+
+`stats().m_problem_count` and `problem(index)` report mistakes, such as the same name twice in one scope. Debug builds also write them to the debug output.
+
+### Keyboard
+
+Tab and Shift + Tab move the focus, Ctrl + Tab changes the window, Space and Enter activate. Arrows move a slider by one step, Page Up and Page Down by
+ten, Home and End to its limits. Lists, tabs, menus and radio groups are one stop too, arrows move inside.
+
+If the focused control has no use for Page Up, Page Down, Home and End, they scroll. **Without a focus they stay the host's until the last mouse press was on
+the UI.** Tab belongs to the UI from the start; a left click outside of the UI takes the focus away and gives Tab to the host until the next press on the UI.
+
+### Limits
+
+- Text is U+0020 to U+00FF in one font family. A text field has no undo, no IME window and moves by code points.
+- An `int` slider calculates in `float`: beyond 2^24 it does not reach every number.
+- Tooltips keep 512 bytes, notifications 512 of the text and 128 of the heading. Lists and combos look at their first 256 entries for their natural width.
+- At most 32 windows, 64 open scopes and `s_ui_config::m_max_entries` (4096) controls. What does not fit is reported and does not react.
+- The UI follows the renderer's DPI scale and has none of its own. Each scale needs up to four font atlases, which stay until the renderer dies.
+- Serialize all calls with the renderer. No accessibility interface, no performance numbers yet.
 
 ## Proposals and migration
 
@@ -755,6 +1071,12 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
   while earlier contexts hold 1 GiB. **Migration:** call `try_recover` after `end_frame` and leave the loop on
   `context_state::terminal`; `is_device_lost()` alone does not cover every stop. Programs that need more than a limit use a
   `c_context` with their own `s_context_config`. No value waits forever, `m_wait_timeout_ms = 600000` comes closest.
+- **Input events (P10-002.a, implemented and reviewed):** additive ([Input events](#input-events)). `c_input` and `c_context` are about 25 KB larger.
+  **Migration:** rebuild every consumer, the linker does not notice an old object file.
+- **Optional UI (in development):** additive, see [Optional UI](#ui). No core header or function changed for it. `notify` has a fourth, optional parameter since slice S6.
+- **Layers, text weight and metrics, `target_size`, `input`, `set_cursor` (new, tested on WARP; `set_cursor` in hidden library windows on the graphics card):** additive.
+  Weight 400 is what descriptors drew before. **Migration:** rebuild every consumer, `s_text_desc` and `c_renderer` grow and
+  the linker does not notice an old object file. A structured binding of `s_text_desc` stops compiling.
 - **Context (P03, implemented):** see Explicit contexts above and
   [resource lifetime](resource_lifetime.md#p03-lifetime-freeze). The default path
   and `render.reset()` then `window.reset()` are preserved.
@@ -774,7 +1096,7 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
   the DPI scale are callable (see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented)).
   Legacy calls are unchanged and `vec2f` overloads were not added to the existing `{x, y}` calls; the two
   legacy outlines still order width and rotation differently. Remaining P04 work is in the roadmap.
-- **Later modules:** shaped text, reusable `c_draw_list` recording, optional
-  `c_ui_context`, effects and embedded 3D are not methods on today's renderer.
+- **Later modules:** shaped text, reusable `c_draw_list` recording, effects and embedded 3D
+  are not methods on today's renderer. The optional UI is a class of its own beside it.
   Keep rendering independently usable. See [design system](design_system.md),
   [coding standards](coding_standards.md) and [testing](testing.md).

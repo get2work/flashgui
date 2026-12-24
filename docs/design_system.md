@@ -1,6 +1,12 @@
 # Design system for the optional UI
 
-**Design target, not a shipped theme or widget API.** FlashGUI currently provides drawing, text measurement, clipping and input snapshots. The [standalone test card](../exe_demo/winmain.cpp) deliberately shows bright colors, red measurement boxes and clipping boundaries. It is a rendering diagnostic, not the default desktop interface. The optional immediate-mode UI, layout, style and controls are planned in [P10–P14](roadmap.md).
+**Design target.** Built since 2026-12-23 and in development, with seven presets in two densities ([what works today](public_api.md#ui)):
+
+- **Containers:** window, group, row, check row, columns, scroll area, popup, dialog and menu.
+- **Controls:** button, check box, toggle, radio, list, combo, tabs, navigation list, tree row, menu item, slider, range slider, stepper, text field, color field, shortcut field.
+- **Display:** label, section, badge, progress, empty space, tooltip, notification.
+
+This page describes how they should look and behave, not what has been verified ([what has run](testing.md#ui-cases)). The [standalone test card](../exe_demo/winmain.cpp) deliberately shows bright colors, red measurement boxes and clipping boundaries. It is a rendering diagnostic, not the default desktop interface. What is still open is in [P10–P14](roadmap.md).
 
 Offer a restrained modern desktop default, **not a required look**. A caller must be able to use the renderer without any widget, theme, effect or animation code. Preserve the identity of existing applications; do not redesign unrelated screens while improving a control.
 
@@ -19,7 +25,7 @@ Keep interaction and animation state bounded. Detect ID collisions, remove expir
 
 ## Theme and visual hierarchy
 
-Resolve visual properties from the context theme, then enclosing scoped overrides, then the item's overrides. Restore the previous style when a scope ends, including on interruption. Make **all** visual choices customizable: color and opacity, type, spacing, density, control metrics, borders, radii, focus marks, state cues, icons, effects and motion. Use semantic roles such as `surface_panel`, `text_primary` and `focus_ring` rather than literal colors in behavior code. These names and the measurements below are illustrative, not exported constants.
+Resolve visual properties from the context theme, then enclosing scoped overrides; one item gets its own by a scope around it. Restore the previous style when a scope ends, including on interruption. Make **all** visual choices customizable: color and opacity, type, spacing, density, control metrics, borders, radii, focus marks, state cues, icons, effects and motion. Use semantic roles such as `surface_panel`, `text_primary` and `focus_ring` rather than literal colors in behavior code. These three are roles of `ui_color` in [ui_style.h](../flashgui/include/flashgui/ui_style.h). The measurements below are starting points; `s_ui_metrics` there has the ones in use.
 
 - **Surfaces:** dark canvas, slightly lighter group or panel, inset fields, distinct popup surface. Separate planes with small luminance steps and thin edges rather than stacked shadows. Use one consistent family of rounded corners. Reserve a subtle accent for the primary action, selection, progress and focus; make warning and error meanings distinct from selection.
 - **Typography:** establish hierarchy with size, weight, contrast and whitespace. A window title leads, group headings organize, labels and values carry the task, and secondary text explains. Keep units next to values and align numeric columns on a common edge. Use legible type rather than icons for ordinary instructions.
@@ -44,11 +50,13 @@ For a compact settings panel, arrange the following as rows, not as one combined
 
 ```text
 Appearance
-[checked] Tint       [color swatch]  [color value]
-[checked] Opacity    [slider      ]  [75 %]
-[checked] Mode       [Balanced           v]
-[checked] Shortcut   [Ctrl + K]      [Clear]
+Tint       [color swatch]  [color value]   [checked]
+Opacity    [slider      ]  [75 %]          [checked]
+Mode       [Balanced           v]          [checked]
+Shortcut   [Ctrl + K]      [Clear]         [checked]
 ```
+
+**The check box stands at the right end of its row** (owner, 2026-12-23), the label at the left. A row without other controls reacts over its whole width.
 
 The checkbox and its label share one action. The picker, slider, combo, keybind and clear button have their own IDs, focus stops and hit areas. Clicking one must not also toggle the checkbox. If a setting governs its secondary controls, preserve their values while disabled and make that dependency visible. On narrow layouts, wrap secondary controls below their label or stack the row before shrinking the hit areas or hiding the value. Keep the associated label and logical navigation order intact.
 
@@ -63,13 +71,13 @@ Selection and validation describe the value. Hover, press and focus describe int
 | Rest / selected | Stable surface and border. Indicate a persistent value with a check, filled track, selected marker or text, not hue alone. |
 | Hovered | Immediate, modest increase in contrast for the topmost eligible target. No layout shift or stolen keyboard focus. |
 | Active / captured | Stronger pressed surface or thumb. Keep routing a drag to its owner outside the bounds; release or cancel exactly once. Press feedback takes precedence over hover. |
-| Focused | A distinct outline remains visible during hover, selection and editing. Do not draw it outside a parent clip or let a border change move the control. |
+| Focused | A distinct outline, shown once the focus was moved or used with the keyboard (2026-12-23). A press sets the focus without it, the next Tab or arrow key shows it. It then remains visible during hover, selection and editing. Do not draw it outside a parent clip or let a border change move the control. |
 | Disabled | Suppress interaction, capture and hover/press feedback, skip normal traversal and retain readable labels and values. Move stranded focus to a valid neighbor. |
 | Error / pending / success | State the condition in text near its subject with a distinct secondary cue. Preserve focus and explain recovery; don't replace an error with a transient color flash. |
 
 - **Windows and group boxes:** give the active window a clear title and stacking order. Group related rows under a quiet heading with consistent insets and a thin border or subtle surface change. Avoid repeated boxes within boxes. A collapsible heading needs a visible state and keyboard operation.
 - **Buttons:** use a short verb label, a restrained accent for the main action and quieter secondary surfaces. Activate once on a valid release or keyboard action (Space/Enter), not on both press and release. Dragging off and releasing cancels a normal button.
-- **Checkboxes, toggles and radios:** use an unmistakable mark, distinct mixed state when supported and a clickable label. Space toggles a focused checkbox. Use arrows within a mutually exclusive group. Distinguish a persistent choice from a momentary command.
+- **Checkboxes, toggles and radios:** put the box at the right end of the row, use an unmistakable mark, distinct mixed state when supported and a clickable label. Space toggles a focused checkbox. Use arrows within a mutually exclusive group. Distinguish a persistent choice from a momentary command.
 - **Sliders and fields:** pair a slim track and visible thumb with a readable value and units. Support arrows for steps and Home/End for limits. Clamp to the range; don't require precise pointer dragging for a precise value. For text editing, distinguish selection, caret, composition, commit and cancel. Keep hints separate from persistent labels.
 - **Combos and popups:** show the current choice and an opening affordance. Size and place the list within available space; scroll long lists. Distinguish the highlighted candidate from the committed selection. Arrows navigate, Enter commits, Escape cancels and restores focus. Dismiss outside clicks without also activating an obscured control.
 - **Color and keybind controls:** pair a swatch with an editable value, not color alone. Make shortcut capture explicit and visible, distinguish a conflict from an accepted binding and let Escape cancel without firing an application shortcut.

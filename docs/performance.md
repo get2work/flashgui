@@ -141,6 +141,27 @@ Diagnosis and planning only; the P01-006.b gate above is unchanged and no result
 - **Limits.** A `0110` order cancels linear drift in block position, not necessarily in elapsed time; toggle carryover, queue depth and scheduler shifts can remain. A 24-run cell using historical A/A noise gives illustrative detectable shifts of roughly 0.9 µs (DX11) and 2.1 µs (DX12) per cell, before dependence penalties, and joint power across required cells is much lower. These are not budgets.
 - **Presentation-free diagnostics** (CPU-only negative control, then native offscreen) bound only a changed execution model; they cannot clear the owned-window failure. GPU overhead needs a separate matched timing method and stays unknown. No retrospective threshold or waiver.
 
+<a id="rounded-quad-shader-cost"></a>
+
+## Rounded quads: cost for the other shapes (2026-12-23)
+
+GPU time of existing drawing with the shaders that know rounded quads, against `80248ba`. RTX 4070 Ti, driver 621.47, hosted mode, 1920 × 1080 offscreen, RGBA8, no multisampling. Same picture, instances and pixel shader invocations in both versions.
+
+| Drawing | DX12 | DX11 |
+| --- | ---: | ---: |
+| Ordinary UI | +1.3 %, about 0.65 µs per screen | no difference |
+| Filled quads | no difference | no difference |
+| Outlines | +8.5 % | within about 1 % |
+| Ellipses | +7.4 % | within about 1 % |
+| Triangles | +9.0 % | -1.4 % |
+| Images | +9.1 % | +2.2 % |
+| Text | +1.0 % | no difference |
+| Lines | -16.4 % | within about 1 % |
+
+- **Limits:** one card and one driver, shared with other programs, clocks not fixed. The timer counts in steps of 1.024 µs, 0.4 to 1.3 % of a scene. Standalone mode was not timed. WARP showed the opposite, every existing shape got cheaper there, so WARP times say nothing about a card.
+- **Decision (Core):** accepted, one pixel shader stays for all shapes. A separate one for rounded quads would add a pipeline change and a draw call at each switch between boxes and text. That price was not measured.
+- **Keep `nointerpolation`** on `inst_uv` and `inst_params`. Without it, outlines and ellipses cost up to 68 % more on DX12 as long as the shader has the rounded quad. Measure every later change of the shared pixel shader on a card, with DX12.
+
 ## Proposed benchmark matrix
 
 The runner implements a subset of this matrix; rows without a workload (resize, minimize, abandoned frames, composition, external swapchains, overdraw and rotation sweeps) are proposals. Construct UI-like scenes with draw calls; no widget framework is assumed.

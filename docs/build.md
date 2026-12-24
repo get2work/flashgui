@@ -1,6 +1,6 @@
 # Building FlashGUI on Windows
 
-Use **Visual Studio / MSBuild, x64**, from the repository root. The normal renderer build targets the static library and the two application demos. The solution now has nine x64 projects (five at the original baseline); a whole-solution build has wider scope. A 2026-12-21 locked build of `/t:flashgui_tests,ansi_jp,exe_demo,hosted_demo,flashgui_benchmarks,owned_pixels` (with `flashgui`: 7 projects), Debug and Release x64, with the existing properties below, reported 0 warnings and 0 errors; it is neither a clean nor a whole-solution build, and `dll_demo`, `injector_demo` and CMake were not part of it. Build success alone does not establish [runtime or rendering correctness](testing.md).
+Use **Visual Studio / MSBuild, x64**, from the repository root. The normal renderer build targets the static library and the application demos. The solution now has ten x64 projects (five at the original baseline); a whole-solution build has wider scope. A 2026-12-21 locked build of `/t:flashgui_tests,ansi_jp,exe_demo,hosted_demo,flashgui_benchmarks,owned_pixels` (with `flashgui`: 7 projects), Debug and Release x64, with the existing properties below, reported 0 warnings and 0 errors; it is neither a clean nor a whole-solution build, and `dll_demo`, `injector_demo` and CMake were not part of it. Build success alone does not establish [runtime or rendering correctness](testing.md).
 
 **Every MSBuild invocation by an agent requires the tool-level `lock: "msbuild"`**, including configuration validation, single projects, incremental builds, rebuilds and both configurations below. This is a tool parameter, **not** an MSBuild argument. If the tool cannot lock, coordinate through Core and run only one build at a time. Don't overlap IDE builds, shader generation or other writers to the same outputs. See [agent coordination](agents.md).
 
@@ -16,6 +16,7 @@ Use **Visual Studio / MSBuild, x64**, from the repository root. The normal rende
 | `flashgui` | `flashgui.lib` | Static renderer |
 | `exe_demo` | `exe_demo.exe` | Standalone DX12 / DX11 test card |
 | `hosted_demo` | `hosted_demo.exe` | DX12 application-owned window / swapchain examples |
+| `ui_demo` | `ui_demo.exe` | The optional UI in a library window, DX12 / DX11. x64 only, C++17, `/W4`, no precompiled header, public headers only |
 | `flashgui_tests`, `ansi_jp` | `flashgui_tests.exe`, `ansi_jp.exe` | Regression runner and its ANSI-window variant; commands in [tests/README.md](../tests/README.md). Not part of the Phase 0 evidence below. |
 | `owned_pixels` | `owned_pixels.exe` | Test-only pixel readback of library-owned swapchains; compiles private copies of both backends with a test macro. See [tests/owned_pixels/README.md](../tests/owned_pixels/README.md). |
 | `flashgui_benchmarks` | `flashgui_benchmarks.exe` | Seeded workload runner, x64 only; time Release. See [benchmarks/README.md](../benchmarks/README.md). |
@@ -28,8 +29,8 @@ The root [manifest](../vcpkg.json) has one dependency, `directx-headers`; [vcpkg
 The x64 renderer projects select `x64-windows-static` under `$(SolutionDir)vcpkg_installed`. With integration configured, select the targets in Visual Studio or use these `cmd.exe` commands, separately:
 
 ```bat
-MSBuild.exe flashgui.sln /t:flashgui,exe_demo,hosted_demo /p:Configuration=Debug /p:Platform=x64
-MSBuild.exe flashgui.sln /t:flashgui,exe_demo,hosted_demo /p:Configuration=Release /p:Platform=x64
+MSBuild.exe flashgui.sln /t:flashgui,exe_demo,hosted_demo,ui_demo /p:Configuration=Debug /p:Platform=x64
+MSBuild.exe flashgui.sln /t:flashgui,exe_demo,hosted_demo,ui_demo /p:Configuration=Release /p:Platform=x64
 ```
 
 Do not assume a fresh checkout has the dependencies, shim or logs. Do not disable manifest install until the triplet is populated. The include shim below does **not** restore packages or add linker inputs. If `IID_ID3D12Device` is unresolved, check vcpkg's `DirectX-Guids.lib` auto-link and the configuration's library paths, not just the headers. The demos include `flashgui/include` and request `flashgui.lib` from their `pch.h`; the projects also rely on Windows SDK libraries, including D3D11/12, DXGI, DirectComposition, D3DCompiler and DirectWrite.
@@ -69,6 +70,8 @@ Core used `5886689` with seven pre-existing working-tree changes (README and int
 Both exited **0**. The tails of `_scratch/core-phase0/debug.log` and `release.log` each report `Build succeeded.`, `0 Warning(s)`, `0 Error(s)`. Library compilation and archiving were already up to date. This was neither a clean rebuild nor a whole-solution build. The DLL and support projects were neither built nor run; `hosted_demo` was built only. For future runs use your own `_scratch/<agent-name>/` log directory and check the actual targets, diagnostics and artifact freshness.
 
 ## Source-copy build check
+
+Since 2026-12-23 the check covers eight projects, `ui_demo` included. The numbers below are from earlier runs.
 
 [tools/verify_clean](../tools/verify_clean/README.md) copies the 99 declared build inputs byte-for-byte into a new `_scratch/<name>/source` tree and builds the seven P01 projects (`flashgui_tests`, `ansi_jp`, `exe_demo`, `hosted_demo`, `flashgui_benchmarks`, `owned_pixels` plus `flashgui`) in Debug and Release x64. 2026-12-21 run `core-p01-clean` (locked `msbuild`): 39 fresh objects per configuration, 0 errors, 0 warnings, the library and six executables produced. It checks **files on disk**, including untracked sources, with preinstalled `vcpkg_installed` dependencies; it is **not a Git checkout**, not hermetic, runs no executable itself (tests were run separately from its outputs, see [handoff](handoff.md)), does not verify shader bytes and covers neither the whole solution, CMake nor the compilation database. A later candidate copy of 101 inputs (adding the private image decoder) built 40 fresh objects per configuration with the same seven projects and 0 warnings/errors; both snapshots stand, and the same limits apply.
 

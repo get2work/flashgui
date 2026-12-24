@@ -62,6 +62,18 @@ For an authorized hosted test, launch `x64\Release\hosted_demo.exe a` or `x64\Re
 
 For external resize, follow [Resize, loss and shutdown](resource_lifetime.md#resize-loss-and-shutdown). Verify that no FlashGUI references block a valid resize and no draws reach released targets during the skipped interval or after a failed resize. After recovery, check every back buffer: the outline must meet the new edges, the crosshair must be centered and untouched host pixels must remain intact.
 
+## Tests that touch the desktop
+
+Tests that create many windows or devices can disturb the desktop compositor. So **everything that creates a window, a desktop, a swapchain or a device, WARP included,
+runs in one [batch](../tests/README.md#desktop), watched, and only when whoever uses the PC agrees.** The batch stops by itself when the compositor restarts, Windows
+reports an error of the desktop or the card, a `Present` fails or a device is lost; then report the case and do not start again. **Tests run on WARP.** The [graphics card](../tests/README.md#graphics-card) needs `FGUI_HARDWARE=1`, a marked case and the permission of whoever uses the PC; benchmarks need `--hardware`.
+
+- **Only what the change needs.** Name the cases in a file for `--batch`. No loops over `--case`, no mutants through real windows.
+- **Do not record "before" again.** Keep the traces of an accepted state with their `summary.json`. `native_dx12` and `native_hosted` compare a new run with them: `run BUILD --against KEPT --out NEW` checks the kept ones before it starts anything. Only a changed harness file needs one new recording.
+- **`native_hosted` in Debug only.** Its traces are byte for byte the same in both configurations. Run Release once before a release: only the optimizer can make a difference.
+- `fault_init_*` of `native_dx12` only after a change to setup code: they create 60 of its 162 windows.
+- Private desktops never show anything. Visible output needs `exe_demo` and eyes.
+
 ## Regression cases and acceptance gates
 
 Keep deterministic regressions in [`tests/`](../tests/README.md) as coverage is added. For each bug show the failure without the fix and success with it, preserving the triggering inputs. Do not weaken valid assertions or delete cases to turn a run green. Unit tests can isolate math or state transitions; also run the public entry point with real messages, resources, submission and cleanup. Label mocks and the paths they bypass. [Roadmap P01](roadmap.md) calls for individually runnable cases with nonzero failure exits, explicit skips and negative controls. For example, under one scissor the texture sequence `0, A, 0, B, A` must give three runs of lengths `3, 1, 1` in that order. A regression test must fail if the last two runs merge or swap.
@@ -71,14 +83,14 @@ Keep deterministic regressions in [`tests/`](../tests/README.md) as coverage is 
 - **Images, fonts and handles:** exercise null/empty and corrupt data, raw RGBA, file and memory uploads, alpha/tint filtering, mid-frame unload, destruction on abandonment, replacement, shared-slot exhaustion and retry after a real free. Test invalid, dead, foreign and recycled handles separately; stale handles must be rejected ([P03 selectors](#p03-selectors)). Check queued work retains its original resource through final GPU use.
 - **Typography:** compare measurement with drawing for empty/multiline text, tabs, accents, descenders, missing glyphs, malformed UTF-8 and changing sizes/DPI. Verify cache hits, unavailable families, oversized atlases, transient texture exhaustion versus permanent failure, and unload/reload. As dynamic atlas updates and shaping arrive, test growth during in-flight draws, fallback faces, combining sequences, ligatures, international scripts and wrapping. Today's fixed atlas is not proof of those features.
 - **Input:** cover edges between frames, held and released states, one long press versus a click, raw deltas, fractional wheel accumulation, surrogate pairs split across frames, focus loss with a pending character, source switching, input blocking expiry and capture teardown. Distinguish Unicode and ANSI windows and message pumps. Check published state on the render thread.
-- **Optional widgets, when implemented:** replay pointer and keyboard sequences across stable IDs, overlapping controls, disappearing/disabled captured widgets, Tab and reverse traversal, popups, outside clicks, Escape, focus loss and nested clipping. Check visible focus, scale changes, reduced motion and return to a usable state against the [design system](design_system.md).
+- **Optional widgets** (what exists: [UI cases](#ui-cases)): replay pointer and keyboard sequences across stable IDs, overlapping controls, disappearing/disabled captured widgets, Tab and reverse traversal, popups, outside clicks, Escape, focus loss and nested clipping. Check visible focus, scale changes, reduced motion and return to a usable state against the [design system](design_system.md).
 - **Stress:** cross instance-buffer growth boundaries, alternate textures and scissors, vary buffer count, repeat uploads, resize/minimize cycles and shutdown with work pending. Check first and last draws, ordering, diagnostics, bounded resource use and recovery, not just survival.
 
 ## P03 selectors
 
 Identity and context binding.
 
-Run from the repository root after a locked build of `flashgui_tests` ([tests README](../tests/README.md)), one selector per call: `x64\Debug\flashgui_tests.exe --case <name>` (Release likewise). `--list` shows what is registered. Accepted results for this slice are in [resource lifetime](resource_lifetime.md#p03-lifetime-freeze). Owner identities are covered separately by `python -B tests/resource_owners.py` from x64 Native Tools (CPU only, no renderer or GPU). DX12 upload `Close`/`Reset` recording failures (P03-003.a) have private WARP controls: [tests/native_upload/README.md](../tests/native_upload/README.md).
+Run from the repository root after a locked build of `flashgui_tests` ([tests README](../tests/README.md)), one selector per call: `x64\Debug\flashgui_tests.exe --case <name>` (Release likewise), or several with `--batch FILE` ([rules](#tests-that-touch-the-desktop)). `--list` shows what is registered. Accepted results for this slice are in [resource lifetime](resource_lifetime.md#p03-lifetime-freeze). Owner identities are covered separately by `python -B tests/resource_owners.py` from x64 Native Tools (CPU only, no renderer or GPU). DX12 upload `Close`/`Reset` recording failures (P03-003.a) have private WARP controls: [tests/native_upload/README.md](../tests/native_upload/README.md).
 
 | Selector | Scope |
 | --- | --- |
@@ -91,6 +103,32 @@ Run from the repository root after a locked build of `flashgui_tests` ([tests RE
 | `frame_outcomes` (`frame_outcome_tests.cpp`) | **Model only (P03-001.a):** a synthetic state-table oracle for ready, skipped, abandoned, submitted, completion unknown, reclaimable and lost transitions, with rejected edges. It exercises no backend or runtime code, so it supports no claim about native failure handling. |
 
 Existing evidence stays valid: the `core-p08-guard` anchor and `font_initialization.py` (7 cases) are P08-001 regressions and must still pass with the P03 `c_fonts` signatures. No overhead or performance conclusion follows from these selectors.
+
+<a id="ui-cases"></a>
+
+## UI cases
+
+238 cases, `ui_*`, all in [tests/README.md](../tests/README.md#ui-selectors). Most push real `c_input` events into a real `c_renderer` and `c_ui_context` on a recording
+CPU backend and check results and recorded draws. 17 (`ui_pixels_*`, `ui_look_*`) draw through hosted contexts on WARP and read pixels. They open no visible window and need no
+graphics card. For a change in `flashgui/ui*` run all of them, and `tests/header_checks.py`, which also proves that a program without the UI links none of it, compiles the examples of the [UI guide](ui.md) and fails if its text differs from them.
+
+**They do not replace a look at a real window** with a real mouse at 100 and 150 %. One trial by hand is [recorded](handoff.md#ui-port), without the display scale.
+
+<a id="desktop-tests"></a>**Only when whoever uses the PC agrees:** everything that creates a window, a private desktop, a swapchain or a graphics device, WARP included, because tests that
+create many windows or devices can disturb the desktop compositor. Each run needs that agreement and is watched. Then: one process at a time, only the needed
+cases, no loops, stop at the first `Present` or device error.
+
+On the tree with the UI (2026-12-23) the cases without window or device pass (Release skips one), and 70 with a window or device ran once through the
+[batch](#tests-that-touch-the-desktop), on WARP and in Debug only: 47 with hidden windows and no device (`input_*`, `descriptor_*`, `dpi_*`, `lifecycle_*` and others) and
+23 with a device (some of `gpu_*`, `context_*`, `hosted_*`, `rounded_*`, `shape_*` and `frame_stats_*`, and `ui_pixels_dx11`, `ui_look_dx11`). `ui_demo` was
+[tried by hand](handoff.md#ui-port). **These have not run:**
+
+| Not run | Known |
+| --- | --- |
+| The other `ui_pixels_*` and `ui_look_*` | Compiled only. The pixel comparison of the UI between both backends is open |
+| The other cases of `flashgui_tests` with a window or device: `gpu_*`, `context_*`, `hosted_*`, `combined_*`, `rounded_*`, `shape_*` and others | No core source changed when the UI was added. The cases for input, window, context, renderer, text and hosted passed on the same core without the UI on that day. **Those runs were not WARP only:** they were normal builds, and where the library makes its own device (`context_*`, `frame_stats_owned_*`, `input_event_close_dx12`, `window_cursor_dx12` and others, about 40 cases) it took the graphics card |
+| `native_standalone`, `native_dx12`, `native_hosted` | As above |
+| `exe_demo`, `hosted_demo` with this library | Built only |
 
 ## Pixel parity and GPU diagnostics
 
