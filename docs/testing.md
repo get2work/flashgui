@@ -108,7 +108,7 @@ Existing evidence stays valid: the `core-p08-guard` anchor and `font_initializat
 
 ## UI cases
 
-238 cases, `ui_*`, all in [tests/README.md](../tests/README.md#ui-selectors). Most push real `c_input` events into a real `c_renderer` and `c_ui_context` on a recording
+273 cases, `ui_*`, all in [tests/README.md](../tests/README.md#ui-selectors). Most push real `c_input` events into a real `c_renderer` and `c_ui_context` on a recording
 CPU backend and check results and recorded draws. 17 (`ui_pixels_*`, `ui_look_*`) draw through hosted contexts on WARP and read pixels. They open no visible window and need no
 graphics card. For a change in `flashgui/ui*` run all of them, and `tests/header_checks.py`, which also proves that a program without the UI links none of it, compiles the examples of the [UI guide](ui.md) and fails if its text differs from them.
 
@@ -125,7 +125,7 @@ On the tree with the UI (2026-12-23) the cases without window or device pass (Re
 
 | Not run | Known |
 | --- | --- |
-| The other `ui_pixels_*` and `ui_look_*` | Compiled only. The pixel comparison of the UI between both backends is open |
+| `ui_pixels_*` and `ui_look_*` since the colors changed on 2026-12-24, and `win32_mouse_capture` | Compiled only. Before that `ui_pixels_dx11` and `ui_look_dx11` passed. The pixel comparison of the UI between both backends is open |
 | The other cases of `flashgui_tests` with a window or device: `gpu_*`, `context_*`, `hosted_*`, `combined_*`, `rounded_*`, `shape_*` and others | No core source changed when the UI was added. The cases for input, window, context, renderer, text and hosted passed on the same core without the UI on that day. **Those runs were not WARP only:** they were normal builds, and where the library makes its own device (`context_*`, `frame_stats_owned_*`, `input_event_close_dx12`, `window_cursor_dx12` and others, about 40 cases) it took the graphics card |
 | `native_standalone`, `native_dx12`, `native_hosted` | As above |
 | `exe_demo`, `hosted_demo` with this library | Built only |

@@ -364,7 +364,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 **Dependencies:** P10, P06-001; coordinate metrics with P11-001, not the entire layout phase. **Affected modules:** UI style resolution, drawing helpers, animation state. **Responsible:** UI Designer, UI Framework Engineer.
 
 - [ ] P12-001 Support scoped styling.
-  - [ ] P12-001.a Define semantic colors, typography, spacing, radii, density and state precedence. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): seven presets, two densities.*
+  - [ ] P12-001.a Define semantic colors, typography, spacing, radii, density and state precedence. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): eight presets, two densities.*
   - [ ] P12-001.b Implement context themes, scoped overrides and custom painters with deterministic restoration. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): `set_style`, both overrides, one replaceable painter.*
 - [ ] P12-002 Add time-based transitions with interruption, reversal and global disable. Expire inactive tracks and invalidate layout only for metric changes. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): hover and press of what is built.*
 

@@ -1,10 +1,11 @@
 # Design system for the optional UI
 
-**Design target.** Built since 2026-12-23 and in development, with seven presets in two densities ([what works today](public_api.md#ui)):
+**Design target.** Built since 2026-12-23 and in development, with eight presets in two densities ([what works today](public_api.md#ui)):
 
 - **Containers:** window, group, row, check row, columns, scroll area, popup, dialog and menu.
 - **Controls:** button, check box, toggle, radio, list, combo, tabs, navigation list, tree row, menu item, slider, range slider, stepper, text field, color field, shortcut field.
 - **Display:** label, section, badge, progress, empty space, tooltip, notification.
+- **Colors:** the default preset, `azure`, has lighter surfaces and headers than the other seven. `s_ui_palette::m_lifted` tells the two kinds apart.
 
 This page describes how they should look and behave, not what has been verified ([what has run](testing.md#ui-cases)). The [standalone test card](../exe_demo/winmain.cpp) deliberately shows bright colors, red measurement boxes and clipping boundaries. It is a rendering diagnostic, not the default desktop interface. What is still open is in [P10–P14](roadmap.md).
 
@@ -90,7 +91,8 @@ Keep transitions short and smooth. For example, start with 100 ms for a hover ti
 
 For the proposed default theme, use these **review targets**, not claims of accessibility certification:
 
-1. Measure final composited contrast on each surface and state. Aim for at least 4.5:1 for normal text and 3:1 for essential control boundaries, indicators and focus against adjacent colors. Inspect a grayscale view and an alternate high-contrast theme; color must not be the only cue.
+1. Measure final composited contrast on each surface and state. Aim for at least 4.5:1 for normal text and 3:1 for marks and focus against adjacent colors. **Borders of fields and lists are exempt**: they are about 1.2 to 1.4:1, and
+   the pointer and the keyboard focus make them stand out. Empty check boxes and radio buttons are easier to find: they have about 1.9:1, and more than 3:1 under the pointer. A program that needs more overrides `border_control`, `border_check` and `border_check_hot`. Text of disabled controls has 2.9 to 3.5:1. Inspect a grayscale view and an alternate high-contrast theme; color must not be the only cue.
 2. Complete the same task by keyboard alone and by pointer. Verify visible, unobscured focus, no keyboard trap, single activation, cancellation and recovery after focus loss. Check that a custom painter produces the same interaction trace. Verify labels, roles, values and state with any accessibility integration separately; pixels do not prove assistive-technology support.
 3. Inspect narrow and wide panels at 100%, 125%, 150% and 200% scaling, increased text size and long labels. Check for clipped focus, cut-off text, drifting baselines, gaps, overlap and hits outside the visible clip. Try disabled and disappearing controls during drag and popup interaction.
 4. Compare normal, reversed and disabled motion, including equal elapsed times at different frame rates. Switch themes and unwind nested overrides while a control is focused. Check idle allocations and active transition cost per [performance](performance.md).

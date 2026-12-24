@@ -347,23 +347,22 @@ void draw_colors(fgui::c_ui_context& ui, s_colors& colors) {
 	//@end
 }
 
-//@pressed
-// inside the frame. leaves out what the ui took for itself, as while something is typed or behind a dialog
-static bool pressed(fgui::c_ui_context& ui, fgui::s_ui_shortcut shortcut) {
-	const auto& events = ui.renderer().input().events();
-	for (size_t i = 0; i < events.m_count; ++i) {
-		const auto& event = events.m_data[i];
-		if (event.m_type == fgui::input_event_type::key_down && !event.m_repeat && event.m_key && event.m_key == shortcut.m_key &&
-			event.m_modifiers == shortcut.m_modifiers && !ui.event_used(i))
-			return true;
-	}
-	return false;
-}
-//@end
-
 void draw_shortcut_use(fgui::c_ui_context& ui, const s_colors& colors, const s_settings& settings) {
-	if (pressed(ui, colors.m_save))
+	//@pressed
+	if (ui.shortcut_pressed(colors.m_save)) // once per press, with exactly these modifiers
 		save(settings);
+	//@end
+}
+
+void draw_or_hide(fgui::c_ui_context& ui, fgui::c_renderer& renderer, float seconds, fgui::s_ui_shortcut menu_key, bool& shown, s_settings& settings) {
+	//@menu_key
+	ui.begin_frame(renderer, seconds); // also while the ui is hidden: only such a frame sees a press
+	if (shown)
+		draw_settings(ui, settings);
+	if (ui.shortcut_pressed(menu_key))
+		shown = !shown;
+	ui.end_frame();
+	//@end
 }
 
 struct s_page {

@@ -24,7 +24,7 @@ language mode. See [build](build.md) and [architecture](architecture.md).
 | [flashgui/ui.h](../flashgui/include/flashgui/ui.h), [flashgui/ui_style.h](../flashgui/include/flashgui/ui_style.h) | Optional UI, in development: `c_ui_context`, controls, style. Not in the umbrella; see [Optional UI](#ui). |
 | [flashgui/hosted.h](../flashgui/include/flashgui/hosted.h) | Hosted rendering calls, results and tickets for DX11 and DX12; see [Hosted rendering](#hosted-rendering). |
 
-These are all 15 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, the private `frame_stats.h`) is private and not installed.
+These are all 15 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, `mouse_capture.h`, the private `frame_stats.h`) is private and not installed.
 
 `fgui::render` and `fgui::window` are owning `std::unique_ptr<c_renderer>` and
 `std::unique_ptr<c_window>`. Check initialization before dereferencing. Do not
@@ -805,8 +805,11 @@ m_next_order = events.m_first_order + events.m_count;
 - `bool fgui::win32_input_message(c_input& target, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)` is the same with the window. Prefer it if you read
   [events](#input-events): only then a wheel event has its own position and a lost mouse capture is reported. Both return
   false for what only reaches the events: horizontal wheel, `WM_CAPTURECHANGED`, `WM_SETFOCUS` and `WM_DESTROY`.
-- FlashGUI's own window captures the mouse while a button is held, `c_win32_input` does not do that for a host. Without `SetCapture` on the
-  down and `ReleaseCapture` on the last up a drag ends when the mouse comes back without the button.
+- FlashGUI's own window captures the mouse while a button is held. For a host's window `void c_win32_input::set_mouse_capture(bool enabled)`
+  does that, off by default. The mouse is given back with the last button, on a lost focus and by `capture_input(false)`. A window that takes
+  it itself is neither disturbed nor released. Called on another thread than the window's during a drag, `capture_input(false)` and the
+  destructor post `WM_CANCELMODE` to the window, whose `DefWindowProc` gives the mouse back. The message comes
+  later: it also ends a capture that the host took in the meantime. Without capture a drag ends when the mouse comes back without the button.
 - For a host window, forward messages yourself **or** use
   `explicit c_win32_input(HWND hwnd, c_input& target = input)`. Keep the target
   alive. `bool capture_input(bool enable)` installs/removes the provider; check
@@ -871,11 +874,11 @@ Everything that `ui.h` declares is built.
 
 | | Built | |
 | --- | --- | --- |
-| Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `stats`, `problem` | |
+| Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `shortcut_pressed`, `stats`, `problem` | |
 | Containers | `window`, `group`, `row`, `check_row`, `columns`, `scroll_area`, `popup`, `open_popup`, `close_popup`, `push_id`, `disabled` | |
 | Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper` (`float`, `int`), `range_slider`, `text_field`, `color_field`, `keybind`, `space` | |
 | Notices | `tooltip`, `notify`, `shortcut_text` | |
-| Look | `set_style`, `override_color`, `override_metric`, seven presets in two densities (`ui_style.h`) | |
+| Look | `set_style`, `override_color`, `override_metric`, eight presets in two densities (`ui_style.h`) | |
 | Your own controls | `item`, `button_behavior`, `slider_behavior`, `draw_text`, `measure`, `paint`, `paint_default` | |
 
 ### Rows, columns and areas
@@ -883,7 +886,12 @@ Everything that `ui.h` declares is built.
 - `row("name", { s_ui_track::content(), s_ui_track::flex() })` puts one child into each cell, further children start the next line. **At most 8 tracks**, more
   are ignored. A row that is too wide is cut at the edge of its container and reported.
 - `columns(2)` takes groups by `s_ui_group_desc::m_column`. In a narrow window the columns go below each other.
-- **The right edge of an area does not line up with what is beside or below it:** the content keeps 18 units free for its scroll bar, also when there is none.
+- **A scroll bar takes no width from the content.** It lies in the middle of the free space beside it: the padding of the window, group or popup, the gap to the next cell, or
+  the inset of a list. So the content of an area ends where its neighbors above and below end, with and without a bar. All of that space takes the mouse: drag the bar, or
+  press above or below it to go on by a page. In a list with a bar that is the end of every entry as well, a press there does not choose; the text of an entry never reaches below it.
+- An area that is lower than about 24 units shows its bar, but only the wheel and the keys move it.
+- Nothing scrolls just to show a padding, or a `space` at the end that is no higher than a gap.
+- Only an area at the edge of another one that scrolls itself, without a group between them, has no such space. Its content gives way by 8 units while it has a bar.
 - A window can be resized at its lower right corner, not below `m_min_size`. Its size goes to `m_placement`. `m_resizable = false` turns it off.
 - `m_fill_target` makes a window as large as the render target, for a program whose whole window is UI. It has no rim and square corners, does not move, and stays below all others.
 - `space(height)` adds that much empty height to the gap that is there anyway. In a row it takes one cell. A height that is not above 0 adds nothing.
@@ -899,6 +907,8 @@ over all windows, whatever is called later. After it closes the focus goes back 
 
 - A slider, range slider or stepper is **one** Tab stop. A digit or Enter opens its value box, Enter takes the number, Escape drops it. The number goes to the
   nearest step inside of the range. A comma is a decimal point, so `1,000` is 1.
+- **A click waits one frame** if something typed in a control that you call later has to be saved first. The value is written in the frame of the click, what was clicked reports in the next one
+  ([order](#ui-order)).
 - `text_field` edits a copy: Enter, Tab or a press elsewhere commits, Escape drops. Only Enter also gives `m_activated`, also with an unchanged text, so it can confirm a dialog. With `m_live` it writes at every key. A value longer than `m_max_bytes` is
   shown but cannot be edited.
 - Copy and paste use the Windows clipboard, or your functions in `s_ui_config`. While something is typed, `output().m_wants_text` is true.
@@ -909,23 +919,29 @@ over all windows, whatever is called later. After it closes the focus goes back 
   color, Escape gives the old one back. A channel that already shows the wanted byte keeps its exact `float`.
 - While the square or a bar is held the picker writes the color. What the application writes meanwhile is overwritten, and Escape gives back the color from before the drag.
 - `keybind` records the next key or mouse button after a click or Enter, with Ctrl, Shift and Alt. Escape or a second click cancels, Backspace or Delete alone clears it. If `m_accept` refuses a
-  shortcut the box says so for a moment and goes on recording. FlashGUI only stores it: your program asks whether it is down. `shortcut_text` gives its name, in English.
-- AltGr is recorded as Ctrl + Alt. Print and what Windows keeps for itself (Win + L) cannot be recorded.
+  shortcut the box says so for a moment and goes on recording. FlashGUI only stores it. `shortcut_text` gives its name, in English.
+- `bool shortcut_pressed(s_ui_shortcut shortcut)` is true once per press of the key or mouse button, not for repeats, with exactly these modifiers. The press counts as used then: a second call
+  gets false. It is false for what the UI has: typed, recorded, or what would be typed into the control with the focus, everything behind a dialog, and a mouse button over the UI.
+  A modifier alone counts at its release, if no other key, button or wheel was used since its press, and does not count as used. Left and right are the same one.
+- Only frames with `ui.begin_frame` see a press. For a key that hides the UI see the [guide](ui.md#colors-and-shortcuts).
+- AltGr is recorded as Ctrl + Alt, and a shortcut with Ctrl + Alt also fires where AltGr writes a sign. A text field with the focus gets the sign as well. Print and what Windows keeps for itself (Win + L) cannot be recorded.
 
 **Known limits when several inputs around a recording arrive in the same frame:**
 
-- `event_used` is right from the call of `keybind` on. Asked between `ui.begin_frame` and that call it still says no for the keys that start or belong to the recording.
+- `event_used` and `shortcut_pressed` are right from the call of `keybind` on. Asked between `ui.begin_frame` and that call they still take the keys that start or belong to the recording for free ones.
+- One call tells of one recording. A second one within the frame is told of by the next call, and a letter typed after it in that frame is dropped.
 - What Tab did after the start stays done: scrolling, or another window in front with Ctrl. If it opened a text field or a value box, the recording is cancelled.
 - Escape also closes the popup that the box is in.
 - After the recorded shortcut, Page Up, Page Down, Home, End and Ctrl + Tab do nothing, and neither do Space, Enter or arrows after a Tab. A text field called before the box gets the focus, but not
   the text of that frame.
-- If the click that starts also ends typing in a text field, the recording starts one frame later, and a key after that click goes to your program.
+- If the click that starts also ends typing or another recording in a control that is called after the box, this one starts one frame later, and a key after that click goes to
+  your program.
 
 ### Tooltips and notifications
 
 `tooltip(text)` belongs to the control before it and appears after 350 ms, also for the keyboard focus. The reason of `disabled` and cut texts appear by themselves.
 
-`notify(level, text, seconds, heading)` can be called at any time, for 1 to 10 seconds, at most four at once. The heading is the level in **English** (Info, Success,
+`notify(level, text, seconds, heading)` can be called at any time, for 1 to 10 seconds, at most four at once. They stand at the bottom right; `s_ui_metrics::m_notice_bottom` keeps room below them, for example for a status line. The heading is the level in **English** (Info, Success,
 Warning, Error) unless you pass your own: `ui.notify(ui_level::error, text, 5.f, "Fehler")`. Blanks and line breaks alone count as nothing: a heading like that is the
 level, and a text like that is only shown if there is a heading. In a target less than about 100 units wide or 75 high nothing is drawn, but the time runs.
 
@@ -1002,6 +1018,12 @@ One call reports one edit. If a control gets more in one frame, as after a long 
 a stepper are three calls with `m_committed`. A range that turns invalid during an edit cancels it. `close_popup` commits what is typed in the popup, as a press outside
 does; the field reports it in its next call, so go on calling `popup` in every frame.
 
+<a id="ui-order"></a>When an edit ends, the order of the inputs is kept also from one control to another: what comes in the same frame for a control that you call **before** the edited one waits for
+the next frame, and everything after it as well. So a number that is typed below a list is written before a click in that list chooses another row, also if the press that
+ends the typing is the only input of its frame. An edit in which nothing was typed ends without that; an item of your own with `ui_role::text_field` always counts as typed in. Frames in which no edit ends never wait. What waits asks for the next
+frame by `m_redraw_after`, and every frame takes at least one of it. It is dropped if the UI misses input in frames without it, if a frame is abandoned, and if more than
+`input_event_capacity` (256) inputs wait because the program sends more in every frame than controls can report. The last two cancel what is being edited, as missed input does.
+
 ### Output for the host
 
 Valid from `ui.end_frame` to the next `ui.begin_frame`: `m_wants_mouse`, `m_wants_keyboard`, `m_wants_text`, `m_redraw_after` (seconds until the UI
@@ -1073,7 +1095,22 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
   `c_context` with their own `s_context_config`. No value waits forever, `m_wait_timeout_ms = 600000` comes closest.
 - **Input events (P10-002.a, implemented and reviewed):** additive ([Input events](#input-events)). `c_input` and `c_context` are about 25 KB larger.
   **Migration:** rebuild every consumer, the linker does not notice an old object file.
-- **Optional UI (in development):** additive, see [Optional UI](#ui). No core header or function changed for it. `notify` has a fourth, optional parameter since slice S6.
+- **Optional UI (in development):** see [Optional UI](#ui). No core header or function changed for it, a program that does not use it notices nothing. `notify` has a fourth, optional parameter since slice S6.
+- **Look of the optional UI (2026-12-24): not additive.** Rebuild every consumer, `s_ui_theme`, `s_ui_palette` and `s_ui_metrics` grow and the linker does not notice an old object file.
+  - **Another default look.** `default_ui_preset` is the new preset `ui_preset::azure`, before it was `slate`. The seven older presets have new colors too: darker, with quieter borders.
+    **Migration:** for the old choice use `make_theme(make_palette(ui_preset::slate))`; the old colors themselves are gone.
+  - **New roles in `ui_color`:** `surface_header_hot_top`, `surface_header_hot_bottom`, `surface_header_glint`, `surface_edit`, `border_button`, `border_check`, `border_check_hot` and `text_header`.
+    They and `azure` stand at the end, so stored numbers keep their meaning; only `count` is another.
+  - **A theme that a program fills role by role** stays as it is: `set_style` takes for a new role that is left out the older one that was used there, for example `border_check` from `border_control`
+    and `text_header` from `text_primary`. That needs an `s_ui_theme` that starts empty, which has a constructor now and cannot be written as a list of colors any more.
+    Do not clear it with `memset`: transparent black counts as chosen, so titles and rims of check boxes stay invisible. Write `s_ui_theme theme;`.
+    **Migration:** a program that starts from `make_theme` or `s_ui_style` and replaces roles has to set the new ones as well, they have the colors of the preset.
+    `override_color` for titles of groups, buttons or check boxes needs the new roles too.
+  - **A palette of a program's own** gives darker panels and navy headers. `s_ui_palette::m_lifted = true` takes the first four colors as they are.
+    A light palette with a soft ink should set it, or titles of groups can fall below 4.5:1.
+  - **`s_ui_metrics::m_scrollbar` is 4 instead of 10 and means something else:** the thickness of the bar, which lies in free space that is there anyway. Before it was the width of a strip that
+    areas kept free of content. **Migration:** remove a value that was chosen for the strip. At most 32; above 8 the content of a window gives way while there is a bar.
+  - `s_ui_metrics::m_notice_bottom` is new: free room below the notifications, 0 by default.
 - **Layers, text weight and metrics, `target_size`, `input`, `set_cursor` (new, tested on WARP; `set_cursor` in hidden library windows on the graphics card):** additive.
   Weight 400 is what descriptors drew before. **Migration:** rebuild every consumer, `s_text_desc` and `c_renderer` grow and
   the linker does not notice an old object file. A structured binding of `s_text_desc` stops compiling.

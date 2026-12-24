@@ -221,8 +221,10 @@ bool stop_overlay(s_overlay& overlay) {
   the next frame.
 - **Input.** `output().m_wants_mouse` and `m_wants_keyboard` say what the UI takes. Pass them to `block_input` as above, or,
   if you read `c_input::events()` yourself, ask `ui.event_used(index)` for each event.
-- **Mouse capture and cursor** are yours: `c_win32_input` does not call `SetCapture`, so without it a drag ends when the
-  mouse comes back without the button. Answer `WM_SETCURSOR` from `output().m_cursor`.
+- **Mouse capture:** `set_mouse_capture(true)` on your `c_win32_input` keeps the mouse while a button is held. It is off by
+  default, and then a drag ends when the mouse comes back without the button. A window that calls `SetCapture` itself keeps
+  its own way.
+- **Cursor:** answer `WM_SETCURSOR` from `output().m_cursor`.
 - **D3D12** uses the same UI calls; the frame has a ticket that you report, see the
   [hosted example](../README.md#hosted-rendering).
 
@@ -459,23 +461,42 @@ Escape gives the old color back. While the user drags, the picker overwrites wha
 
 `keybind` records the next key or mouse button after a click or Enter, with Ctrl, Shift and Alt. Escape or a second click
 cancels, Backspace or Delete alone clears. `s_ui_keybind_desc` can refuse shortcuts. FlashGUI **only stores** them: ask
-yourself whether one was pressed, after your `keybind` calls.
+whether one was pressed, after your `keybind` calls.
 
 <!--code:pressed-->
 ```cpp
-// inside the frame. leaves out what the ui took for itself, as while something is typed or behind a dialog
-static bool pressed(fgui::c_ui_context& ui, fgui::s_ui_shortcut shortcut) {
-	const auto& events = ui.renderer().input().events();
-	for (size_t i = 0; i < events.m_count; ++i) {
-		const auto& event = events.m_data[i];
-		if (event.m_type == fgui::input_event_type::key_down && !event.m_repeat && event.m_key && event.m_key == shortcut.m_key &&
-			event.m_modifiers == shortcut.m_modifiers && !ui.event_used(i))
-			return true;
-	}
-	return false;
-}
+if (ui.shortcut_pressed(colors.m_save)) // once per press, with exactly these modifiers
+	save(settings);
 ```
 <!--/code-->
+
+It is false for what the UI has: a key while something is typed or recorded, or that would be typed into what has the focus,
+everything behind a dialog, and a mouse button over the UI. A press that it told of counts as used: asked again it is false.
+
+A modifier alone, such as Ctrl, counts when it is **released**, and only if no other key, button or wheel was used since its
+press. So it never fires with Ctrl + C. It does not count as used.
+
+**A key that hides and shows the UI:** a hidden UI still begins and ends its frame, or nobody sees the press.
+
+<!--code:menu_key-->
+```cpp
+ui.begin_frame(renderer, seconds); // also while the ui is hidden: only such a frame sees a press
+if (shown)
+	draw_settings(ui, settings);
+if (ui.shortcut_pressed(menu_key))
+	shown = !shown;
+ui.end_frame();
+```
+<!--/code-->
+
+- Take a key that types nothing and that the UI does not use itself, such as F1 or Insert. A letter goes to the text field
+  that has the focus. Home, End, Page Up and Page Down show the UI but may not hide it again: an area that scrolls takes them.
+  Tab, Space, Enter and the arrow keys belong to the control with the focus.
+- The key does nothing while something is typed or a dialog is open. If it has to work then too, or if you leave out the UI
+  frames, read it from the input: `renderer.input().state().key_pressed[VK_INSERT]`.
+
+**AltGr is Ctrl + Alt** for Windows. A shortcut with Ctrl + Alt also fires where AltGr writes a sign (AltGr + Q is @ on a
+German keyboard), and a text field that has the focus opens with that sign. Avoid Ctrl + Alt with letters and digits.
 
 ## Layout
 
@@ -514,8 +535,8 @@ if (auto group = ui.group("layers", "Layers", second)) {
   asked for in the last frame) and `flex(weight, min)`. A row that is too wide is cut and reported.
 - **`columns(n)`**: up to 4, fewer in a narrow window. `group`s choose theirs with `m_column`.
 - **`group`**: a titled box that the user can close. A closed one is false; `m_collapsible = false` keeps it open.
-- **`scroll_area(key, height)`**: height 0 takes the rest of the window. Its right edge does not line up with what is beside
-  it, because room for the scroll bar is always kept.
+- **`scroll_area(key, height)`**: height 0 takes the rest of the window. Its scroll bar lies in the free space
+  beside the content, which is as wide with a bar as without one.
 - **`space(height)`**: added to the normal gap. In a row it takes one cell.
 - **Windows**: `m_placement` is your variable for position and size; store it to restore the layout. Without it the context
   keeps the place. `m_open` adds a close button. `m_fill_target` makes one window the size of the render target.
@@ -616,8 +637,8 @@ host's until the last mouse press was on the UI.
 
 ## Themes, scale and density
 
-A style is a theme (color roles), metrics (sizes), motion and an optional painter. There are seven presets (`slate`,
-`vermilion`, `basalt`, `cinder`, `tundra`, `nebula`, `mint`) and two densities. A new style changes neither focus nor values.
+A style is a theme (color roles), metrics (sizes), motion and an optional painter. There are eight presets (`azure`, the
+default, `slate`, `vermilion`, `basalt`, `cinder`, `tundra`, `nebula`, `mint`) and two densities. A new style changes neither focus nor values.
 
 The **painter** draws the parts of controls; text is always drawn by the control. Handle the parts you want and pass the rest
 to `paint_default`. It must not change values, focus or input. [ui_style.h](../flashgui/include/flashgui/ui_style.h)
@@ -740,7 +761,7 @@ if (item.m_show_focus) {
 
 **Around recording a shortcut**, when several inputs arrive in one frame:
 
-- `event_used` is right only from the `keybind` call on.
+- `event_used` and `shortcut_pressed` are right only from the `keybind` call on.
 - What Tab did after the start stays done; if it opened a text field, the recording is cancelled.
 - Escape also closes the popup that the box is in.
 - After the recorded shortcut some keys in the same frame do nothing
@@ -798,6 +819,6 @@ beyond 2^24 it skips numbers. Lists size themselves by their first 256 entries.
 | A fade never ends, the program never sleeps | elapsed time 0 every frame | pass the real time |
 | The UI is tiny or blurry on a scaled monitor | no DPI awareness or no scale set | `SetProcessDpiAwarenessContext`, then `use_window_dpi` or `set_dpi_scale` |
 | The game reacts to typing in the UI | the output is not used | `block_input` or `event_used` |
-| A shortcut fires while typing | read from `c_input::state()` | read events and skip those with `event_used` |
+| A shortcut fires while typing | read from `c_input::state()` | `shortcut_pressed`, or read events and skip those with `event_used` |
 | `?` instead of letters | outside U+0020 to U+00FF | see [known limits](#known-limits) |
 | Text of `c_ui_items items{ "a", "b" };` is garbage | it only borrows a braced list | pass the list in the call, or keep an array |
