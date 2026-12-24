@@ -4,7 +4,6 @@
 #include <flashgui/ui.h>
 
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -53,7 +52,6 @@ static LPCWSTR cursor_id(fgui::ui_cursor cursor) {
 static void run(s_settings& settings) {
 	fgui::c_ui_context ui; // one per window, kept across frames
 	auto last = std::chrono::steady_clock::now();
-	int frames_left = 3; // drawn after input before the loop may sleep
 
 	for (;;) {
 		MSG msg{};
@@ -62,12 +60,9 @@ static void run(s_settings& settings) {
 				return;
 			TranslateMessage(&msg);
 			DispatchMessageW(&msg); // the library's window feeds fgui::input itself
-			frames_left = 3;
 		}
 		if (!fgui::is_window_alive() || fgui::is_device_lost())
 			return;
-		if (fgui::window->needs_resize())
-			frames_left = 3;
 
 		const auto now = std::chrono::steady_clock::now();
 		fgui::render->begin_frame();
@@ -75,29 +70,19 @@ static void run(s_settings& settings) {
 		last = now;
 		draw_settings(ui, settings);
 		ui.end_frame();
-		fgui::render->end_frame();
 
 		const auto& output = ui.output(); // valid until the next ui.begin_frame
 		if (output.m_lost_id)
 			save(settings); // an edit ended without m_committed
 		fgui::window->set_cursor(cursor_id(output.m_cursor));
 
-		// after a long wait for the gpu, standalone dx12 draws again only through this call
-		if (!fgui::try_recover()) {
-			if (fgui::get_context_status().m_state == fgui::context_state::terminal)
-				return;
-			Sleep(10);
-			continue;
-		}
+		// end_frame then waits until the picture changes or a message comes
+		fgui::render->redraw_after(output.m_redraw_after);
+		fgui::render->end_frame();
 
-		if (frames_left > 0)
-			--frames_left;
-		const float after = fgui::window->minimized() ? -1.f : output.m_redraw_after;
-		if (!frames_left && after != 0.f) {
-			const DWORD timeout = after < 0.f ? INFINITE : static_cast<DWORD>(std::ceil(after * 1000.f));
-			if (MsgWaitForMultipleObjectsEx(0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_TIMEOUT)
-				frames_left = 3;
-		}
+		// after a long wait for the gpu, standalone dx12 draws again only through this call
+		if (!fgui::try_recover() && fgui::get_context_status().m_state == fgui::context_state::terminal)
+			return;
 	}
 }
 

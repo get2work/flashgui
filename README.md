@@ -23,7 +23,7 @@ Build with Visual Studio / MSBuild
    - outputs land in `x64\Debug` (`flashgui.lib`, `exe_demo.exe`, `hosted_demo.exe`, `ui_demo.exe`, `dll_demo.dll`, `injector_demo.exe`)
 3. Run:
    - Standalone demo: run `exe_demo` for D3D12, or `exe_demo --dx11` for D3D11. F2 switches its input between the window's messages and a polled `GetAsyncKeyState` source pushed through `set_keys_from_bits`.
-   - UI demo: run `ui_demo` for D3D12, or `ui_demo --dx11` for D3D11. It shows every control of the [optional UI](docs/ui.md), draws only when something changes and at most 120 frames per second.
+   - UI demo: run `ui_demo` for D3D12, or `ui_demo --dx11` for D3D11. It shows every control of the [optional UI](docs/ui.md), draws only when something changes and at most 120 frames per second. Both can be changed on its settings page.
    - Injector demo: `dll_demo` is a DLL for manual injection into a D3D11 or D3D12 process, `injector_demo` injects it (use with caution).
 
 Build with CMake
@@ -68,6 +68,18 @@ Using flashgui through vcpkg
 Usage
 - The library only renders and never looks for a swapchain to hook. `fgui::initialize` selects D3D12:
   - `fgui::initialize(UINT buffer_count = 4)` (`<flashgui.h>`, no D3D types) - standalone: creates the window, device and swapchain itself.
+  - `fgui::initialize(const s_window_desc& desc, UINT buffer_count = 4)` (`<flashgui.h>`) - standalone with a window of your choice:
+    ```cpp
+    fgui::s_window_desc desc;
+    desc.m_title = "Notes";
+    desc.m_size = { 960.f, 640.f };
+    desc.m_min_size = { 330.f, 240.f };
+    if (!fgui::initialize(desc)) // or initialize_dx11(desc)
+        return 1;
+    fgui::set_max_fps(60.f);
+    ```
+    Frame, buttons, icon, colors, fullscreen, transparency, close request and more: see [windows of the library](docs/public_api.md#windows-of-the-library). `window->set_title(...)` and the like change it later.
+  - A window of the library makes only 10 frames per second while it is minimized or covered, a limit is off by default: see [frame rate and slowdown](docs/public_api.md#frame-rate-and-slowdown). Windows of yours are never slowed down unless you ask for it.
   - `fgui::initialize(HWND hwnd, UINT buffer_count = 4, bool per_pixel_alpha = false)` (`<flashgui.h>`) - your window: creates the device and swapchain for a window you own, see below.
   - `fgui::initialize(buffer_count, swapchain, cmd_queue, hwnd = nullptr)` (`<flashgui_dx12.h>`) - external: renders into an `IDXGISwapChain3` the caller owns. No window is created; the hwnd is taken from the swapchain when it is not passed in. The command queue the swapchain was created with is required: `nullptr` returns `false`. It used to be optional; calls that left it out no longer compile. The caller keeps ownership of both objects: the queue is referenced, the swapchain and its back buffers are not held between frames. The real buffer count, size and format come from the swapchain description.
 - To opt into D3D11, include `<flashgui_dx11.h>` and pick one of these calls:

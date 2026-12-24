@@ -93,6 +93,12 @@ with finite deadlines. The re-review must settle a bounded method; until then,
 composition windows stay out of the first slice. **Blocks:** standalone shutdown;
 composition modes.
 
+**Amendment, accepted by the maintainer on 2026-12-24:** for windows of the library, transparent or
+not, composition clearance means: content and root detached and committed, GPU work proven or
+retained. The compositor's own confirmation is not awaited. Ordinary windows have always closed
+this way; the sentence covers both on purpose. Caller-owned windows with a composition swapchain
+stay as described above. Details: [design 8.2](dx12_completion_design.md#82-composition-slice-4).
+
 ## 3. Several EXEs or DLLs in one process
 
 **Question:** Must separate copies of FlashGUI know about each other?
@@ -256,7 +262,7 @@ Answered by the owner on 2026-12-21.
 | --- | --- | --- | --- | --- |
 | 1 | Checked API | A: add opt-in API; old external calls stay, without the guarantee | C: refuse unchecked external hosts | A accepted |
 | 2a | Host promises | A: exclusive lease, one owner thread | C: documentation only | A accepted |
-| 2b | Window close | A: hide now, destroy after clearance | B: keep visible until finished | A accepted |
+| 2b | Window close | A: hide now, destroy after clearance | B: keep visible until finished | A accepted, with [amendment](#2b-window-and-composition-close) of 2026-12-24 |
 | 3 | Several copies | A: one copy per target; pin a DLL with unresolved work | B: shared process-wide authority | A accepted |
 | 4 | Unresolved work | A: keep and count until exit | C: terminate the process | A accepted |
 | 5 | Budgets (proposed) | B: N=8, B=512 MiB adjustable, H=33 | A: same values, all fixed | B accepted, with [refinement](#5-budgets) |

@@ -100,7 +100,7 @@ An entry becomes free only when **nothing** remains. An empty inventory alone is
 1. **Reserve.** `initialize_renderer` creates a move-only guard before `c_window`. If window construction or backend allocation throws, no backend destructor exists; the guard then returns the reservation and module reference, unless a window still exists.
 2. **Create the window.** The enrolled `c_window` passes the entry's window record as creation parameter, and `WM_NCCREATE` stores its address as user data. If that fails, creation fails, as today. It is the **only** `SetWindowLongPtrW` call; no later step needs one. A constructor that throws disconnects the record first.
 3. **Attach.** The guard moves into the constructed `c_window`, which outlives the backend in every existing path: `c_context::shutdown`, `render.reset()` then `window.reset()`, implicit destruction and unwinding in `initialize_renderer`.
-4. **Backend half.** On whichever thread calls it, `c_dx12_backend::shutdown()` either disposes of the inventory or moves it, together with any unsettled event handles, then sets `detached`. While an event is unsettled on a live device, including unknown delivery, the **whole** inventory is moved and retained. Event-only disposal, releasing the D3D objects and keeping only the handles, is for confirmed loss only ([§5.3](#53-event-delivery)). A second call does nothing. If `m_last_issue` is 0, nothing was submitted and the inventory is released directly.
+4. **Backend half.** On whichever thread calls it, `c_dx12_backend::shutdown()` either disposes of the inventory or moves it, together with any unsettled event handles, then sets `detached`. While an event is unsettled on a live device, including unknown delivery, the **whole** inventory is moved and retained. Event-only disposal, releasing the D3D objects and keeping only the handles, is for confirmed loss only ([§5.3](#53-event-delivery)). A second call does nothing. If `m_last_issue` is 0, nothing was submitted and the inventory is released directly. A transparent window (`s_window_desc::m_transparent`, 2026-12-23) presents through a DirectComposition visual: the root is detached and committed and the three composition objects are released right before the inventory moves, so a retained swapchain is no longer shown by any window. *Not run yet, needs its own review:* [8.2](#82-composition-slice-4).
 5. **Window half.** `~c_window`, in this order: disconnect the record; on the owner thread only, hide the window if GPU objects remain, otherwise destroy it (on another thread it stays as it is, [§2.2](#22-entries)); set `free` if nothing remains and this is the owner thread, otherwise `retained`. This happens **exactly once**, and no other context can collect the entry before it ends.
 
 An unpublished failure unwinds through steps 4 and 5 before `initialize` returns `false`, so no visible orphan window remains. The gap between `render.reset()` and `window.reset()` shows the window, as today.
@@ -124,6 +124,8 @@ From the first issue, `WM_CLOSE` no longer destroys the window. It:
 4. runs the existing `detach()`, which posts `WM_QUIT` only for the sole legacy window on that thread.
 
 The record stays connected, because `c_window` is still alive. The closed flag is separate from the latch: **recovery never clears it**, shows the window or resumes frames.
+
+Since 2026-12-23 closing also hides the windows that it owns (`s_window_desc::m_owner`), and a window that is destroyed by its owner, the message hook or the program sets the same flag at `WM_NCDESTROY`. Before that the next frame was still executed and presented to it.
 
 The window is destroyed by step 5 of the handover. A host that saved its own `HWND` sees `IsWindow` stay true until then. DX11 windows keep immediate destruction.
 
@@ -608,6 +610,20 @@ Only leased setup is enrolled, following decision 2a ("for checked hosts only").
 ### 8.2 Composition (slice 4)
 
 [`WaitForCommitCompletion`](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-waitforcommitcompletion) has no timeout, no bounded alternative was found, and a GPU fence does not prove that the compositor has detached. A helper thread only moves the unbounded wait. **If no reviewed bounded method exists when slice 4 is reached, work stops there and returns to the owner.** Later slices do not go around it.
+
+**Amendment of 2026-12-24, accepted by the maintainer as part of [decision 2b](dx12_completion_decisions.md#2b-window-and-composition-close), reviewed (PASS WITH NOTES), not run yet:** a transparent window *of the library* (`s_window_desc::m_transparent`) is enrolled now, with the guarantee of the ordinary standalone window and no more. Caller windows with a composition swapchain stay as they are. The stop is the same code, so the closed flag, the latch, the drain, the transfer and the hidden window need no second version:
+
+| | Ordinary window | Transparent window |
+| --- | --- | --- |
+| Before anything is released | A flush fence behind the last `Present` and settled events | The same |
+| Without that proof | Device, queue, swapchain, buffers, frame slots and the hidden window stay in the entry | The same. The three DirectComposition objects are released all the same, so no window shows the retained swapchain |
+| Order at the end | release the swapchain, destroy the window | content and root detached, `Commit`, composition objects released, then the same |
+| What stays open | The compositor shares the buffers. That it no longer reads them is not proven, hiding the window is not waited for | The same. `Commit` only queues: the compositor takes the change at its next frame. Nobody waits for it |
+| New failure | - | `SetContent`, `SetRoot` or `Commit` fails: one line in the log, unless the window was destroyed before. The teardown goes on as before this check existed. What the window shows then is not documented |
+
+**What the open point means.** The gap lasts until the compositor's next frame, normally one screen refresh. Our release ends only our use of the memory, the operating system keeps an allocation that another process has open; a wrong last picture for about one frame is possible. That a faulty driver cannot do worse is not proven, and Microsoft promises nothing about these buffers. Every resize of an ordinary window replaces shared buffers under the same conditions.
+
+If more is ever wanted, the best documented bounded check is [`DCompositionGetFrameId`](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-dcompositiongetframeid) (Windows 11): note the newest created frame after the `Commit` and poll for at most 100 ms until a later one is completed, then go on in any case. Not built: it would cover neither ordinary windows nor resizes, and its behavior for a hidden window is unknown.
 
 ### 8.3 External swapchains (slice 5)
 

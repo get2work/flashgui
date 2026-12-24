@@ -68,7 +68,6 @@ static LPCWSTR cursor_id(fgui::ui_cursor cursor) {
 static void run(s_settings& settings) {
 	fgui::c_ui_context ui; // one per window, kept across frames
 	auto last = std::chrono::steady_clock::now();
-	int frames_left = 3; // drawn after input before the loop may sleep
 
 	for (;;) {
 		MSG msg{};
@@ -77,12 +76,9 @@ static void run(s_settings& settings) {
 				return;
 			TranslateMessage(&msg);
 			DispatchMessageW(&msg); // the library's window feeds fgui::input itself
-			frames_left = 3;
 		}
 		if (!fgui::is_window_alive() || fgui::is_device_lost())
 			return;
-		if (fgui::window->needs_resize())
-			frames_left = 3;
 
 		const auto now = std::chrono::steady_clock::now();
 		fgui::render->begin_frame();
@@ -90,29 +86,19 @@ static void run(s_settings& settings) {
 		last = now;
 		draw_settings(ui, settings);
 		ui.end_frame();
-		fgui::render->end_frame();
 
 		const auto& output = ui.output(); // valid until the next ui.begin_frame
 		if (output.m_lost_id)
 			save(settings); // an edit ended without m_committed
 		fgui::window->set_cursor(cursor_id(output.m_cursor));
 
-		// after a long wait for the gpu, standalone dx12 draws again only through this call
-		if (!fgui::try_recover()) {
-			if (fgui::get_context_status().m_state == fgui::context_state::terminal)
-				return;
-			Sleep(10);
-			continue;
-		}
+		// end_frame then waits until the picture changes or a message comes
+		fgui::render->redraw_after(output.m_redraw_after);
+		fgui::render->end_frame();
 
-		if (frames_left > 0)
-			--frames_left;
-		const float after = fgui::window->minimized() ? -1.f : output.m_redraw_after;
-		if (!frames_left && after != 0.f) {
-			const DWORD timeout = after < 0.f ? INFINITE : static_cast<DWORD>(std::ceil(after * 1000.f));
-			if (MsgWaitForMultipleObjectsEx(0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_TIMEOUT)
-				frames_left = 3;
-		}
+		// after a long wait for the gpu, standalone dx12 draws again only through this call
+		if (!fgui::try_recover() && fgui::get_context_status().m_state == fgui::context_state::terminal)
+			return;
 	}
 }
 
@@ -146,9 +132,10 @@ int main() {
 - **Elapsed time** is the real time since the last `ui.begin_frame`, also after a long sleep. It drives fades, tooltips,
   notices and the caret.
 - **`m_redraw_after`** says how long the picture stays as it is without input: `0` draw again, positive wait for a message
-  but at most that long, negative wait for a message. After input draw at least two more frames, whatever it says.
-  [pace.h](../ui_demo/pace.h) also limits the frame rate and handles a covered window.
-- **Draw every frame instead** if you prefer: leave out the last block of the loop.
+  but at most that long, negative wait for a message. In a window of the library `redraw_after` does that, and draws three
+  frames after each message, because a control can change what lies above it. For a window or loop of your own see
+  [frame rate and slowdown](public_api.md#frame-rate-and-slowdown).
+- **Draw every frame instead** if you prefer: leave out `redraw_after`. `fgui::set_max_fps` sets a limit.
 - What you draw before `ui.begin_frame` lies below the UI, what you draw after `ui.end_frame` above it.
 
 ## Inside your own renderer

@@ -208,6 +208,21 @@ that exist today.
 - **Tradeoff and compatibility.** No clusters, no composition window, no undo, one line. P08-004 later replaces the step functions, the public
   signature stays. [ADR-007](#adr-007--keep-directwrite-shape-before-caching-glyphs) still holds for everything else.
 
+## ADR-014 — Windows of the library slow down when nobody sees them
+
+**2026-12-23 · Accepted, implemented, not yet seen in a real window**
+
+- **Context and options.** A minimized window looped about 64 to 100 times per second, a covered or hidden one at full rate, and every program had to
+  write its own frame limit. Off by default would have changed nothing for existing programs, and helped none of them.
+- **Decision and rationale.** Windows that the library creates start with 10 frames per second while minimized or hidden and 10 while covered. An unfocused one
+  keeps its rate, because it is often watched. Windows and swapchains of the host and hosted contexts start with everything off: their loop is not
+  ours. Covered is found by looking at the windows above, because flip swapchains do not report it. The wait lies in `end_frame`, after `Present`.
+- **Tradeoff and compatibility.** A deliberate change for existing programs: other work in the same loop slows down too, and recordings of covered windows
+  show it. One line, `set_frame_pacing(s_frame_pacing::off())`, brings the old behavior back. Tests and measurements in a window of the library
+  need it, because on a private desktop every window counts as covered. See [public API](public_api.md#frame-rate-and-slowdown).
+- **Limits of the wait.** It never dispatches a message, so no code of the program runs inside `end_frame` because of it. Nothing waits longer than 0.1 s without looking at messages, `wake`
+  and closing, so a program that reads its messages between two frames is never taken for a hanging one.
+
 ## Gate decisions
 
 ### 2026-12-21 — Phase 1 conditionally accepted for behavior-preserving P02

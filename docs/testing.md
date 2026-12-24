@@ -129,6 +129,12 @@ On the tree with the UI (2026-12-23) the cases without window or device pass (Re
 | The other cases of `flashgui_tests` with a window or device: `gpu_*`, `context_*`, `hosted_*`, `combined_*`, `rounded_*`, `shape_*` and others | No core source changed when the UI was added. The cases for input, window, context, renderer, text and hosted passed on the same core without the UI on that day. **Those runs were not WARP only:** they were normal builds, and where the library makes its own device (`context_*`, `frame_stats_owned_*`, `input_event_close_dx12`, `window_cursor_dx12` and others, about 40 cases) it took the graphics card |
 | `native_standalone`, `native_dx12`, `native_hosted` | As above |
 | `exe_demo`, `hosted_demo` with this library | Built only |
+| `window_live_*` (10 cases: setters, close request, message hook, sent messages, fullscreen, pacing, refusals, child, fixed and borrowed windows) | Written and compiled only. Real windows on the private desktop, but **no device**: their backend only records. The pure rules (`window_*`) and the pacing (`pace_*`) ran without a window |
+| `window_chain_*` (7 cases: frames, a new size and closing on both APIs, plain and transparent; on DX12 also a transparent window destroyed in an open frame, a shutdown without proof, a lost device) | Written and compiled only. Hidden windows with a swapchain on WARP, 8 in all |
+| `window_show_*` (8 cases) | Written and compiled only. **They open on the desktop of the user**, so they need `FGUI_SHOW=1` and one name each, see [tests/README.md](../tests/README.md#shown-cases) |
+
+**A case that creates a window of the library turns the pacing off** ([unpaced.h](../tests/unpaced.h)), unless it is about pacing: on a private desktop every window counts as covered and
+would make 10 frames per second.
 
 ## Pixel parity and GPU diagnostics
 

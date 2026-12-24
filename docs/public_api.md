@@ -17,6 +17,7 @@ language mode. See [build](build.md) and [architecture](architecture.md).
 | [flashgui_dx12.h](../flashgui/include/flashgui_dx12.h) | Includes the umbrella and `flashgui/hosted.h`; adds external DX12 initialization and the DX12 hosted calls `initialize_hosted`, `begin_frame_hosted`, `record_uploads_hosted` and `report_submitted`. |
 | [flashgui_dx11.h](../flashgui/include/flashgui_dx11.h) | Includes the umbrella and `flashgui/hosted.h`; adds the three DX11 entry points and the DX11 hosted calls `initialize_hosted` and `begin_frame_hosted`. |
 | [flashgui/renderer.h](../flashgui/include/flashgui/renderer.h), [flashgui/window.h](../flashgui/include/flashgui/window.h) | `c_renderer`, `c_window`. |
+| [flashgui/window_desc.h](../flashgui/include/flashgui/window_desc.h), [flashgui/frame_pacing.h](../flashgui/include/flashgui/frame_pacing.h) | `s_window_desc`, `s_window_state`, `s_window_region`; `s_frame_pacing`. Included by the two above. See [Windows of the library](#windows-of-the-library) and [Frame rate and slowdown](#frame-rate-and-slowdown). |
 | [flashgui/vec2.h](../flashgui/include/flashgui/vec2.h), [flashgui/handles.h](../flashgui/include/flashgui/handles.h), [flashgui/draw_list.h](../flashgui/include/flashgui/draw_list.h) | Vectors, handles, `s_context_config`, context status and retention statistics, rectangle and exposed command data. |
 | [flashgui/drawing.h](../flashgui/include/flashgui/drawing.h) | Float `s_pointf`, `s_rectf`, `s_color`, `pixel_snap`, the `s_*_desc` records and `s_text_metrics`; see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented). |
 | [flashgui/input.h](../flashgui/include/flashgui/input.h), [flashgui/win32_input.h](../flashgui/include/flashgui/win32_input.h) | `c_input`, `s_input_state`, `s_input_events`, `input`, message translation and `c_win32_input`. |
@@ -24,7 +25,7 @@ language mode. See [build](build.md) and [architecture](architecture.md).
 | [flashgui/ui.h](../flashgui/include/flashgui/ui.h), [flashgui/ui_style.h](../flashgui/include/flashgui/ui_style.h) | Optional UI, in development: `c_ui_context`, controls, style. Not in the umbrella; see [Optional UI](#ui). |
 | [flashgui/hosted.h](../flashgui/include/flashgui/hosted.h) | Hosted rendering calls, results and tickets for DX11 and DX12; see [Hosted rendering](#hosted-rendering). |
 
-These are all 15 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, `mouse_capture.h`, the private `frame_stats.h`) is private and not installed.
+These are all 17 public headers; `tests/header_checks.py` compiles each alone as C++17. Everything else under `flashgui/` (backends, fonts, `image_decoder.h`, `ansi_input.h`, `mouse_capture.h`, the private `frame_stats.h`) is private and not installed.
 
 `fgui::render` and `fgui::window` are owning `std::unique_ptr<c_renderer>` and
 `std::unique_ptr<c_window>`. Check initialization before dereferencing. Do not
@@ -107,17 +108,19 @@ for a larger drawing workload.
 
 ```text
 bool initialize(UINT buffer_count = 4);
+bool initialize(const s_window_desc& desc, UINT buffer_count = 4);
 bool initialize(HWND hwnd, UINT buffer_count = 4, bool per_pixel_alpha = false);
 bool initialize(UINT buffer_count, IDXGISwapChain3* swapchain,
                 ID3D12CommandQueue* cmd_queue, HWND in_hwnd = nullptr);
 
 bool initialize_dx11(UINT buffer_count = 4);
+bool initialize_dx11(const s_window_desc& desc, UINT buffer_count = 4);
 bool initialize_dx11(HWND hwnd, UINT buffer_count = 4, bool per_pixel_alpha = false);
 bool initialize_dx11(UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd = nullptr);
 ```
 
-- **Standalone:** FlashGUI creates the window, device and swapchain. Pump Unicode
-  messages on the window thread. Both backends present. P03-002.b contract: each
+- **Standalone:** FlashGUI creates the window, device and swapchain, with `desc` a window
+  [of your choice](#windows-of-the-library). Pump Unicode messages on the window thread. Both backends present. P03-002.b contract: each
   active frame, even an empty one, starts with a transparent black clear of the
   owned target before any draw (both backends; standalone DX12 was
   previously undefined, fixed by accepted P03-002.b). Draw a full background if you need an
@@ -254,6 +257,9 @@ and no real device removal or visible window was tested. The only performance fi
   ([design section 16](hosted_rendering_design.md#16-open-questions-and-limits), question 4).
 - **Threads.** Run `context.shutdown()`, or `window.reset()` with the globals, on the thread that called `initialize`.
   Only `render.reset()` may run elsewhere. Otherwise the window stays visible until that thread initializes again.
+  **End the render loop first**, on whatever thread it runs: `window->close()` also wakes one that rests. While another
+  thread is still in a call of the renderer, `context.shutdown()` refuses: one line on `std::cerr`, `get_renderer()` stays,
+  nothing is freed, and nothing the context uses may be destroyed yet.
 - **DLLs.** A DLL that contains FlashGUI stays loaded while it has such a context, even after `FreeLibrary`. It stays
   loaded until the process exits once a shutdown or a failed `initialize` left unproven work behind, the device was lost,
   or a context became `terminal` for any reason but `recording_failed`. A context that recovered before its shutdown, or
@@ -366,8 +372,9 @@ their first device. Hosts with external swapchains manage their own devices as b
 | `s_retention_stats fgui::get_retention_stats() noexcept`, `bool fgui::set_retention_limit(uint64_t bytes) noexcept` | What earlier standalone and hosted DX12 contexts of this library copy left, and from how many bytes on new memory is refused. |
 | `fgui::render_mode fgui::get_render_mode() noexcept` | How the globals were initialized (overload takes `const c_context&`); values [below](#render-mode). |
 | `void fgui::set_vsync(bool enabled)` | Owned chains: interval 1 by default, 0 when disabled. Tearing only when supported and eligible, never with composition. No backend means no change. |
+| `bool fgui::set_max_fps(float fps) noexcept` | At most that many frames per second, 0 for no limit. See [Frame rate and slowdown](#frame-rate-and-slowdown). |
 | `void c_renderer::begin_frame()` | Publishes input, starts backend recording if possible, refreshes the target and resets clips. No readiness result. A skipped frame still needs an end or abandon. |
-| `void c_renderer::end_frame()` | Normally submits in call order, or in the order of the [layers](#layers), and presents only owned chains. Clears the CPU list, processes queued unloads and ends input. Not a GPU completion marker. |
+| `void c_renderer::end_frame()` | Normally submits in call order, or in the order of the [layers](#layers), and presents only owned chains. Clears the CPU list, processes queued unloads and ends input. Then it can [wait](#frame-rate-and-slowdown). Not a GPU completion marker. |
 | `void c_renderer::abandon_frame()` | Cancels an open frame, clears the list and transients and drains queued unloads; no-op if closed. May wait for older GPU use. A new begin also drops a forgotten frame. |
 | `void c_renderer::post_present()` | External only: after your `Present`. Updates DX12 index or checks DX11 device/client status. Inspect your own HRESULT; the call cannot report host presentation failure. |
 | `void c_renderer::wait_for_gpu()` | Attempts a blocking drain, with no returned success status. Not required per frame or a substitute for host synchronization. |
@@ -396,6 +403,7 @@ their first device. Hosts with external swapchains manage their own devices as b
 | `m_gpu_valid`, `m_gpu_frame_id`, `m_gpu_ns` | Delayed GPU timestamp for an **older** frame; meaningful only when `m_gpu_valid` |
 | `m_gpu_missing` | Cumulative across toggles; not a pending count |
 | `m_submitted`, `m_abandoned`, `m_skipped` | Frame outcome |
+| `m_pace_wait_ns`, `m_pace` | What the pacing waited before this frame began, and why. Not part of `m_cpu_ns` |
 
 Limits observed in review (`_scratch/p01-005-review/findings.md`):
 
@@ -824,6 +832,103 @@ m_next_order = events.m_first_order + events.m_count;
   returns the target. `LRESULT window_proc(HWND, UINT, WPARAM, LPARAM)` is the
   provider callback; nonzero requests swallowing. The provider is noncopyable.
 
+### Windows of the library
+
+**Implemented 2026-12-23. The rules (styles, sizes, hit test, placement) are checked without a window. Nothing has been seen in a real window yet.**
+
+`initialize(desc)` and `initialize_dx11(desc)` create the window that an `s_window_desc` describes ([window_desc.h](../flashgui/include/flashgui/window_desc.h)),
+`initialize(buffer_count)` keeps its fixed one, 800 x 600 pixels with the title "FlashGUI". Both can be changed later with the setters of `c_window`.
+
+```cpp
+fgui::s_window_desc desc;
+desc.m_title = "Notes";
+desc.m_size = { 960.f, 640.f };                // client area, 1/96 inch
+desc.m_min_size = { 330.f, 240.f };
+desc.m_center = true;
+desc.m_dpi = fgui::window_dpi::per_monitor;    // for a program without a manifest
+desc.m_ask_before_close = true;
+if (!fgui::initialize(desc))
+	return 1;
+```
+
+- **Units.** `s_pointf` is in window units: 1/96 inch, or pixels with `m_scale_with_dpi = false`. `vec2i` is in screen pixels. With `m_scale_with_dpi` the renderer starts with
+  `use_window_dpi`.
+- **Failure.** A description that contradicts itself gives `false`, with the reason on `std::cerr`, before anything is created: a size, limit or opacity out of range, invalid UTF-8,
+  an unknown enum value, opacity below 1 or click-through without `m_transparent`, a child window (`m_parent`) with a frame, an owner, fullscreen, topmost, opacity or click-through,
+  and an owner or parent of another thread. A setup that fails later never shows a window.
+- **Setters** return `bool` and belong on the thread that initialized. `false`: another thread, a window of yours, a closed one, a value out of range, or Windows refused. `desc()`
+  tells what is in force, with the size and place to come back to, so it can be saved.
+- **State.** `state()` is the window as of the last `begin_frame`: mode, focus, place, size, scale, and flags that are true for one frame, `m_close_requested` among them. After
+  that request call `close()`, or do nothing to stay open.
+- **End of the session** (sign out, restart): there is no close request, also with `m_ask_before_close`. Windows gets the answer "go ahead" and ends the program after `WM_ENDSESSION`,
+  so a question would stay unanswered. To save, handle [`WM_ENDSESSION`](https://learn.microsoft.com/en-us/windows/win32/shutdown/wm-endsession) in `m_on_message` when its `wparam`
+  is not 0, without asking. `WM_QUERYENDSESSION` arrives there before it and can be answered with 0 to refuse, which Windows advises against.
+- **DPI awareness** is inherited. `window_dpi::per_monitor` switches the calling thread and leaves it there, unless the setup fails. A render thread of its own has to do the same.
+- **A title bar of your own:** `window_frame::custom`, and in every frame `set_regions` with the strip as `caption`, its controls as `client` and the maximize button as
+  `maximize_button`. In a window with a fixed size the strip drags up to its upper edge, otherwise that edge resizes. Shadow, snapping, resizing and the system menu stay those of Windows, and the mouse reaches your input as anywhere else. `borderless_app` in
+  [window_usage.cpp](../tests/window_usage.cpp) is the complete pattern with the optional UI, next to a tool window, an overlay, a frame limit and two windows.
+- **While the user drags or resizes**, no frame is drawn and the last picture is stretched. With `m_transparent` it keeps its size instead.
+- **Owner.** An owned window (`m_owner`) stays above its owner and is minimized with it. When the owner closes, D3D11 destroys its owned windows. D3D12 hides them like the owner
+  itself once it has drawn, `is_window_alive` stays `true` for them, and they are destroyed when the owner's context shuts down.
+- **Closing.** Use `close()`. If your code, the hook or an owner calls `DestroyWindow` instead, the open frame is discarded and nothing is presented any more. On D3D12 `close()` is still the
+  better way: it hides the window and destroys it only after the queued work is finished.
+- **Message hook.** `m_on_message` sees every message from `WM_CREATE` to `WM_DESTROY` before the library. It may destroy the window or shut the context down. A window that ends without
+  a `WM_DESTROY` of its own, because queued work still needs it, gets that call as well. Leave `WM_SIZE` and `WM_WINDOWPOSCHANGED` to the library.
+- **The hook inside a call of the library:** `Present` and `ResizeBuffers` can deliver messages, so it can run inside `begin_frame` and `end_frame`. There `c_context::shutdown` frees nothing
+  yet: `is_window_alive` turns `false`, and the next `shutdown`, `initialize` or the end of the context does the rest. Do not call `render.reset()` or destroy the context there.
+- A missing `m_icon_resource` is reported to the debug output only, the window keeps the default icon.
+- `m_activate = false` with `window_mode::maximized` takes the focus all the same: Windows has no such command.
+
+**Transparency.** `m_transparent` shows what lies under every pixel that is not drawn, on both APIs, through a composition swapchain. It never tears and cannot be changed later. Child
+windows lie above its picture. In a child window itself it is untested.
+
+**`m_opacity` below 1 and `m_click_through` need `m_transparent`, on both APIs.** Without it `initialize` and the setters return `false`. Both make a layered window: Microsoft documents
+that [with a composition tree](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd), and says nothing about the flip swapchain of an
+ordinary window. There it [fails, one user reports](https://learn.microsoft.com/en-us/answers/questions/2104163/setlayeredwindowattributes-is-no-work), with D3D12 and with a flip swapchain of D3D11, while
+the older kind of D3D11 swapchain, which copies, works. This library never creates that kind, so there is one rule for both. At opacity 0 the mouse goes through as well.
+
+On D3D12 a transparent window closes with the guarantee of an ordinary one ([difference](dx12_completion_design.md#82-composition-slice-4)). The memory limits count its swapchain, not
+what DirectComposition and Windows keep for it.
+
+**Not in Windows 10:** corners, the colors of title bar and border, snap layouts. The setters return `true` and nothing changes.
+
+### Frame rate and slowdown
+
+**Implemented 2026-12-23, the arithmetic and the wait are checked without a window.**
+
+```text
+bool fgui::set_max_fps(float fps) noexcept;                                   // also (c_context&, float). 0: no limit
+bool c_renderer::set_frame_pacing(const s_frame_pacing& pacing) noexcept;     // and frame_pacing()
+void c_renderer::redraw_after(float seconds) noexcept;                        // before end_frame, for that frame
+float c_renderer::time_to_next_frame() const noexcept;                        // never waits
+void c_renderer::wake() noexcept;                                             // any thread
+void fgui::wait_for_frame() noexcept;                                         // also (contexts), with frame_wait::manual
+```
+
+| Mode | Starts with | `end_frame` waits |
+| --- | --- | --- |
+| window of the library | no limit, 10 frames per second while minimized or hidden, 10 while covered | yes |
+| your window | `s_frame_pacing::off()` | only after you set a rate |
+| your swapchain, hosted | `s_frame_pacing::off()` | never. Put `time_to_next_frame` into your own wait |
+
+- The wait comes after `Present`, so the next frame begins with the newest input. The limit is exact on average and catches nothing up after a hitch.
+- **The slowdown ends with any message, the limit does not,** or a moving mouse would lift it. Only below 10 frames per second one brings the next frame early, 0.1 s after the last. `wake`
+  ends the slowdown, never the limit, and closing is noticed within 0.1 s. For a low rate use the slowdown: with a limit of 10 input can show 0.1 s late.
+- **Covered** means that opaque windows hide the whole client area, or that it is on another virtual desktop or outside of all monitors. It is looked up at most every 100 ms.
+  A window above that is see-through without telling Windows makes yours slow although it is visible.
+- Several windows on one thread: the thread waits for the earliest. For exact rates of each use `frame_wait::manual` with `wait_for_frame` (`two_windows` in the same file).
+- A stopped context makes at most 100 loops per second, unless its pacing is off. The same if a frame could not be presented although the window can be seen, a failed resize for example:
+  it does not rest then, so that the next try comes, after 50 ms at first and then at most once a second. `get_context_status` stays `healthy` meanwhile, because device and context are: a frame
+  that could not be drawn counts as `m_skipped` in the frame statistics, and each failed try writes a line to `std::cerr`.
+- While a thread rests, nobody asks whether the device was lost. The next frame notices it.
+- Destroying a window **of yours** on another thread than the one that waits does not end a rest. Call `wake` afterwards.
+- `m_pace_wait_ns` and `m_pace` of the [frame statistics](#frame-statistics-flashguiframe_statsh-experimental) tell how long the pacing waited before the frame, and why.
+- Before Windows 10 1803 there is no exact timer, the real rate can lie below the limit.
+
+**Changed for existing programs, only for windows that the library creates:** a minimized, hidden or covered one now makes 10 frames per second. Work that a program does in the same loop
+slows down too, and a recording of a covered window shows it. The old behavior: `fgui::render->set_frame_pacing(fgui::s_frame_pacing::off());`. A loop that abandons its frames while the window
+is minimized keeps the pause of 10 ms. Rebuild everything: `c_context`, `c_window`, `c_renderer` and `s_frame_stats` have grown.
+
 ### Exposed low-level types
 
 These declarations are visible, but are not a second initialization or submission API.
@@ -1040,8 +1145,10 @@ looks different without input, negative for never) and `m_lost_id`. With `c_win3
 | positive | Wait for input, but at most that many seconds |
 | negative | Wait for input |
 
-- After input draw at least two more frames, whatever the value says: a control can change what was already drawn above it, and a resize skips a frame.
-  [pace.h](../ui_demo/pace.h) does this.
+- In a window of the library pass it on before `end_frame`: `fgui::render->redraw_after(ui.output().m_redraw_after)`. `end_frame` then waits, and
+  input ends that. [winmain.cpp](../ui_demo/winmain.cpp) of `ui_demo` does this.
+- In a loop of your own draw at least two more frames after input, whatever the value says: a control can change what was already drawn above it, and a
+  resize skips a frame. With `redraw_after` and `time_to_next_frame` this is done already.
 - The elapsed time must advance while `m_redraw_after` is 0: with 0 every time a fade never ends and the host never sleeps.
 - Pass the real time since the last frame, also after a long sleep. A fade that begins or turns around starts at zero in that frame.
 
