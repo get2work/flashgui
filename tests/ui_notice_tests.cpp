@@ -800,6 +800,45 @@ FGUI_TEST(ui_notices) {
 	FGUI_CHECK(fixture.part(ui_part::notification).m_value == 1.f && near_to(stage.after(), 1., 1e-4));
 	stage.frame(1.f);
 	FGUI_CHECK(!stage.notices() && stage.after() < 0.f);
+
+	// they leave out what the program keeps free at the bottom, also one that hardly fits
+	const auto show = [&](std::string_view text) {
+		ui.notify(ui_level::info, text, 1.f);
+		stage.frame();
+		stage.frame();
+		const auto place = fixture.part(ui_part::notification).m_bounds;
+		stage.frame(1.f);
+		return place;
+	};
+	const auto low = show("short");
+	stage.change([](s_ui_style& style) { style.m_metrics.m_notice_bottom = 32.f; });
+	stage.frame();
+	const auto high = show("short");
+	FGUI_CHECK(near_to(low.m_bottom, 588.) && near_to(high.m_bottom, 556.) && near_to(high.height(), low.height()));
+	stage.change([](s_ui_style& style) { style.m_metrics.m_notice_bottom = 450.f; });
+	stage.frame();
+	FGUI_CHECK(inside(show(std::string(250, 'x') + ' ' + std::string(250, 'y')), s_rectf::from_edges(0.f, 0.f, 800.f, 150.f)));
+}
+
+// whatever a program sets as the room below them, a short one is seen in full
+FGUI_TEST(ui_notice_room) {
+	for (const auto& target : { vec2i(800, 600), vec2i(300, 200) })
+		for (const float room : { -50.f, 0.f, 60.f, 590.f, 1000.f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+			c_stage stage;
+			auto& fixture = stage.m_fixture;
+			fixture.m_backend->m_width = static_cast<uint32_t>(target.x);
+			fixture.m_backend->m_height = static_cast<uint32_t>(target.y);
+			stage.change([&](s_ui_style& style) { style.m_metrics.m_notice_bottom = room; });
+			stage.settle();
+			stage.ui().notify(ui_level::info, "short", 1.f);
+			stage.frame();
+			stage.frame();
+			FGUI_CHECK(stage.notices() == 1);
+			const auto place = fixture.part(ui_part::notification).m_bounds;
+			FGUI_CHECK(inside(place, s_rectf::from_edges(0.f, 0.f, static_cast<float>(target.x), static_cast<float>(target.y))) && place.height() > 40.);
+			if (!(room > 60.f) || std::isinf(room))
+				FGUI_CHECK(near_to(place.m_bottom, target.y - 12. - (room == 60.f ? 60. : 0.)));
+		}
 }
 
 // the first line can be the program's own, in its language
@@ -1128,7 +1167,7 @@ FGUI_TEST(ui_progress) {
 	off = true;
 	stage.settle();
 	const auto narrow = fixture.part(ui_part::track, 0);
-	FGUI_CHECK(!narrow.m_enabled && near_to(narrow.m_bounds.m_left, 113.) && near_to(narrow.m_bounds.m_right, 287.) && near_to(narrow.m_bounds.m_top, 140.f + 12.f + 28.f + 4.f));
+	FGUI_CHECK(!narrow.m_enabled && near_to(narrow.m_bounds.m_left, 113.) && near_to(narrow.m_bounds.m_right, 287.) && near_to(narrow.m_bounds.m_top, 140.f + 12.f + 22.f + 3.f));
 	FGUI_CHECK(fixture.part(ui_part::track, 1).m_bounds.m_top > narrow.m_bounds.m_bottom + 4.f);
 }
 
@@ -1162,7 +1201,7 @@ FGUI_TEST(ui_badge) {
 	const auto line = fixture.part(ui_part::separator, 0).m_bounds, bare = fixture.part(ui_part::separator, 1).m_bounds;
 	const auto label = glyphs(fixture, s_rectf::from_edges(113.f, line.m_top - 10.f, line.m_left, line.m_bottom + 10.f));
 	FGUI_CHECK(label.size() == 6 && near_to(line.m_right, 487.) && near_to(line.height(), 1.) && line.m_left - (label.back().pos.x + label.back().size.x) > 6.f);
-	FGUI_CHECK(near_to(bare.m_left, 113.) && near_to(bare.m_right, 487.) && near_to(bare.m_top - line.m_top, 24.));
+	FGUI_CHECK(near_to(bare.m_left, 113.) && near_to(bare.m_right, 487.) && near_to(bare.m_top - line.m_top, 32.));
 	FGUI_CHECK(label[0].clr.x == ui.color(ui_color::text_muted).m_r);
 
 	// one that is too long is cut inside of its capsule and can be read
@@ -1188,6 +1227,18 @@ FGUI_TEST(ui_badge) {
 	text.clear();
 	stage.frame();
 	FGUI_CHECK(!fixture.count(ui_part::badge) && near_to(fixture.part(ui_part::separator, 0).m_bounds.m_top, line.m_top));
+
+	// more room above one than below it, but none is added at the start
+	stage.m_content = [&] {
+		ui.section("Status");
+		ui.button("a", "A");
+		ui.section("Status");
+	};
+	stage.settle();
+	const auto between = fixture.part(ui_part::button).m_bounds;
+	const auto above = fixture.part(ui_part::separator, 0).m_bounds, below = fixture.part(ui_part::separator, 1).m_bounds;
+	FGUI_CHECK(near_to(c_ui_fixture::middle(above).m_y, stage.m_bounds.m_top + 40. + 12. + 10.));
+	FGUI_CHECK(near_to(between.m_top - c_ui_fixture::middle(above).m_y, 16.) && near_to(c_ui_fixture::middle(below).m_y - between.m_bottom, 24.));
 
 	// outside of a window nobody knows where
 	fixture.begin();

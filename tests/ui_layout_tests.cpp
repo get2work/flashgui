@@ -113,6 +113,18 @@ namespace {
 		}
 	};
 
+	// the bar itself, its part is as wide as the space that it lies in
+	s_box drawn_bar(const s_stage& stage, size_t index = 0) {
+		const auto lane = stage.pixels(stage.m_fixture.part(ui_part::scroll_thumb, index).m_bounds);
+		for (const auto& shape : stage.m_fixture.m_backend->m_list.instances) {
+			const s_box box{ static_cast<int>(shape.pos.x), static_cast<int>(shape.pos.y), static_cast<int>(shape.pos.x + shape.size.x), static_cast<int>(shape.pos.y + shape.size.y) };
+			if (shape.shape_type != text_quad && box.m_left >= lane.m_left - 1 && box.m_right <= lane.m_right + 1 && std::abs(box.m_top - lane.m_top) <= 1 && std::abs(box.m_bottom - lane.m_bottom) <= 1)
+				return box;
+		}
+		FGUI_CHECK(!"no bar was drawn");
+		return {};
+	}
+
 	int allocations = 0;
 	int count_allocation(int, void*, size_t, int, long, const unsigned char*, int) {
 		++allocations;
@@ -559,7 +571,7 @@ FGUI_TEST(ui_space) {
 			auto& ui = stage.ui();
 			auto& fixture = stage.m_fixture;
 			const auto metrics = make_metrics(density);
-			const float gap = metrics.m_row_gap, group_gap = metrics.m_group_gap, padding = metrics.m_panel_padding;
+			const float gap = metrics.m_row_gap, group_gap = metrics.m_group_gap, padding = static_cast<float>(stage.pixel(metrics.m_panel_padding)) / scale;
 			s_rectf a, b, c, d;
 			float start = 0.f; // of the window's content
 			const auto item = [&](c_ui_key key) { return ui.item(key, ui_role::none, { 0.f, 20.f }).m_bounds; };
@@ -939,12 +951,12 @@ FGUI_TEST(ui_area_edges) {
 			FGUI_CHECK(first.m_left == above.m_left && in.m_top == left.m_top);
 			FGUI_CHECK(near_to(stage.bounds_of(scope_of({ "w", "area", "first" })).m_top - fixture.part(ui_part::group).m_bounds.m_bottom, ui.metrics().m_group_gap));
 
-			// the bar keeps its distance from the boxes, also from the band of their row
+			// the bars lie in the free space beside the boxes, not on them
 			FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 2);
 			for (size_t i = 0; i < 2; ++i) {
 				const auto thumb = fixture.part(ui_part::scroll_thumb, i).m_bounds;
 				const auto box = i ? stage.bounds_of(id_of({ "w", "row", "side", "in", "deep" })) : stage.bounds_of(id_of({ "w", "area", "bare" }));
-				FGUI_CHECK(thumb.m_left - box.m_right >= 7.99f);
+				FGUI_CHECK(thumb.m_left - box.m_right >= -0.01f && drawn_bar(stage, i).m_left - stage.pixel(box.m_right) >= stage.pixel(2.));
 			}
 
 			// rings of the first and the last, and of what stands at the edge
@@ -1008,8 +1020,584 @@ FGUI_TEST(ui_area_rest) {
 				stage.m_fixture.frame(draw);
 			FGUI_CHECK(stage.m_fixture.count(ui_part::scroll_thumb) == 1 && ui.output().m_redraw_after < 0.f);
 			const auto &body = stage.bounds_of(piece_id(scope_of({ "w" }), ui_piece::body)), &left = stage.bounds_of(scope_of({ "w", "row", "left" })), &right = stage.bounds_of(scope_of({ "w", "row", "right" }));
-			FGUI_CHECK(near_to(left.m_bottom, body.m_bottom - 12.) && near_to(right.m_bottom, left.m_bottom));
+			FGUI_CHECK(near_to(left.m_bottom, body.m_bottom - stage.pixel(12.) / static_cast<double>(scale)) && near_to(right.m_bottom, left.m_bottom));
 		}
+}
+
+// the same gap at the right as at the left, with and without a bar, and content that never gets narrower
+FGUI_TEST(ui_bar_insets) {
+	enum place { window, filled, area, grouped, popup, places };
+	constexpr const char* names[] = { "window", "filled window", "area", "area in a group", "popup" };
+	static_assert(std::size(names) == places);
+	int wrong[places]{};
+	for (const float scale : scales)
+		for (const auto density : densities)
+			for (int where = 0; where < places; ++where) {
+				s_stage stage(scale, s_rectf::from_edges(20.3f, 20.f, 480.3f, 420.f), density);
+				stage.m_desc.m_fill_target = where == filled;
+				auto& ui = stage.ui();
+				auto& fixture = stage.m_fixture;
+				int rows = 2;
+				s_rectf inner;
+				const auto content = [&] {
+					for (int i = 0; i < rows; ++i)
+						inner = ui.item(i, ui_role::none, { 0.f, 40.f }).m_bounds;
+				};
+				const auto draw = [&] {
+					stage.window([&] {
+						if (where == window || where == filled) {
+							content();
+						} else if (where == area) {
+							if (auto opened = ui.scroll_area("area", 200.f))
+								content();
+						} else if (where == grouped) {
+							if (auto group = ui.group("group", "Group"))
+								if (auto opened = ui.scroll_area("area", 200.f))
+									content();
+						} else {
+							if (!stage.state().m_popups.m_count)
+								ui.open_popup("popup");
+							s_ui_popup_desc desc;
+							desc.m_width = 240.f;
+							desc.m_modal = true;
+							if (auto opened = ui.popup("popup", desc))
+								content();
+						}
+					});
+				};
+				fixture.settle(draw);
+				const auto part = where == grouped ? ui_part::group : where == popup ? ui_part::popup : ui_part::window;
+				const auto outer = stage.pixels(fixture.part(part).m_bounds);
+				const auto quiet = inner;
+				const auto gaps = [&] {
+					const auto box = stage.pixels(inner);
+					if (box.m_left - outer.m_left != outer.m_right - box.m_right)
+						std::printf("%g %s, %s, %d rows: %d left, %d right\n", scale, density == ui_density::normal ? "normal" : "compact", names[where], rows, box.m_left - outer.m_left, outer.m_right - box.m_right);
+					wrong[where] += box.m_left - outer.m_left != outer.m_right - box.m_right;
+				};
+				gaps();
+				FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 0);
+
+				rows = 40;
+				fixture.settle(draw);
+				gaps();
+				wrong[where] += inner.m_left != quiet.m_left || inner.m_right != quiet.m_right;
+				FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 1);
+				// it takes the whole gap inside of the rim, and lies in the middle of that
+				const auto lane = stage.pixels(fixture.part(ui_part::scroll_thumb).m_bounds), bar = drawn_bar(stage);
+				const int rim = where == window || where == area || where == popup ? stage.pixel(1.) : 0;
+				wrong[where] += lane.m_left != stage.pixel(inner.m_right) || std::abs(lane.m_right - (outer.m_right - rim)) > (where == area ? stage.pixel(1.) : 0);
+				wrong[where] += bar.m_right - bar.m_left != stage.pixel(4.) || std::abs((bar.m_left - lane.m_left) - (lane.m_right - bar.m_right)) > 1;
+			}
+	for (int where = 0; where < places; ++where) {
+		if (wrong[where])
+			std::printf("%s: %d wrong\n", names[where], wrong[where]);
+		FGUI_CHECK(!wrong[where]);
+	}
+}
+
+// the bar comes while a window gets lower. nothing in it moves sideways in any step
+FGUI_TEST(ui_bar_appears) {
+	for (const float scale : scales) {
+		s_stage stage(scale, s_rectf::from_edges(20.f, 20.f, 620.f, 420.f));
+		auto& ui = stage.ui();
+		auto& fixture = stage.m_fixture;
+		std::vector<s_rectf> places;
+		const auto draw = [&] {
+			places.clear();
+			stage.window([&] {
+				const auto row = [&](c_ui_key key) { places.push_back(ui.item(key, ui_role::none, { 0.f, 30.f }).m_bounds); };
+				row("first");
+				if (auto columns = ui.columns(2))
+					for (int c = 0; c < 2; ++c)
+						if (auto group = ui.group(c, "Group", { c }))
+							for (int i = 0; i < 3; ++i)
+								row(i);
+				if (auto opened = ui.scroll_area("area", 100.f))
+					for (int i = 0; i < 3; ++i)
+						row(i);
+			});
+		};
+		fixture.settle(draw);
+		FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 0);
+		const auto first = places;
+		size_t bars = 0;
+		for (int height = 400; height >= 120; height -= 4) {
+			stage.m_bounds.m_bottom = 20.f + static_cast<float>(height);
+			fixture.frame(draw);
+			bars = (std::max)(bars, fixture.count(ui_part::scroll_thumb));
+			FGUI_CHECK(places.size() == first.size());
+			for (size_t i = 0; i < places.size(); ++i)
+				FGUI_CHECK(places[i].m_left == first[i].m_left && places[i].m_right == first[i].m_right);
+		}
+		FGUI_CHECK(bars == 1);
+	}
+}
+
+// all of the gap takes the mouse. a press beside the thumb is a page, and the thumb is never too short to be hit
+FGUI_TEST(ui_bar_press) {
+	for (const float scale : scales)
+		for (const auto density : densities) {
+			s_stage stage(scale, s_rectf::from_edges(20.f, 20.f, 520.f, 420.f), density);
+			auto& ui = stage.ui();
+			auto& fixture = stage.m_fixture;
+			float height = 1000.f;
+			s_rectf inner;
+			const auto draw = [&] {
+				stage.window([&] {
+					if (auto group = ui.group("group", "Group"))
+						if (auto opened = ui.scroll_area("area", 200.f))
+							inner = ui.item("tall", ui_role::none, { 0.f, height }).m_bounds;
+				});
+			};
+			fixture.settle(draw);
+			const auto thumb = [&] { return fixture.part(ui_part::scroll_thumb).m_bounds; };
+			const auto view = stage.record(scope_of({ "w", "group", "area" })).m_hit;
+			const float start = inner.m_top, middle = fixture.middle(thumb()).m_y, pixel = 1.f / scale;
+			const float edges[] = { inner.m_right + pixel, fixture.part(ui_part::group).m_bounds.m_right - 1.5f * pixel };
+			FGUI_CHECK(thumb().m_top - view.m_top >= 2. && thumb().m_top - view.m_top <= 6. && thumb().height() >= 24.);
+
+			const auto slim = drawn_bar(stage);
+			for (const float x : edges)
+				for (const float y : { middle, view.m_bottom - 20.f }) {
+					fixture.move({ x, y });
+					fixture.frame(draw);
+					FGUI_CHECK(fixture.part(ui_part::scroll_thumb).m_hover == 1.f && ui.output().m_redraw_after < 0.f);
+					const auto wide = drawn_bar(stage);
+					FGUI_CHECK(slim.m_left - wide.m_left == wide.m_right - slim.m_right && wide.m_left < slim.m_left && wide.m_top == slim.m_top);
+				}
+			fixture.move({ inner.m_right - 2.f, middle });
+			fixture.frame(draw);
+			FGUI_CHECK(fixture.part(ui_part::scroll_thumb).m_hover == 0.f && drawn_bar(stage).m_left == slim.m_left);
+
+			for (const float x : edges) {
+				// down by a page of the area, and back
+				fixture.click({ x, view.m_bottom - 10.f });
+				fixture.frame(draw);
+				const float moved = start - inner.m_top;
+				FGUI_CHECK(near_to(moved, view.height() - ui.metrics().m_row, pixel + 0.01));
+				fixture.click({ x, view.m_bottom - 10.f });
+				fixture.click({ x, view.m_bottom - 10.f });
+				fixture.frame(draw);
+				FGUI_CHECK(near_to(start - inner.m_top, 3. * moved, 2. * pixel));
+				for (int i = 0; i < 4; ++i)
+					fixture.click({ x, view.m_top + 6.f });
+				fixture.frame(draw);
+				FGUI_CHECK(near_to(inner.m_top, start));
+
+				// a press on the thumb moves nothing, and then it follows
+				fixture.down({ x, middle });
+				fixture.frame(draw);
+				FGUI_CHECK(near_to(inner.m_top, start));
+				fixture.move({ x, middle + 30.f });
+				fixture.frame(draw);
+				FGUI_CHECK(inner.m_top < start - 100.f && fixture.part(ui_part::scroll_thumb).m_press == 1.f);
+				fixture.move({ x, middle });
+				fixture.up({ x, middle });
+				fixture.frame(draw);
+				FGUI_CHECK(near_to(inner.m_top, start, 0.1));
+			}
+			height = 100000.f;
+			fixture.settle(draw);
+			FGUI_CHECK(near_to(thumb().height(), 24.));
+			fixture.wheel(fixture.middle(view), -10000.f);
+			fixture.frame(draw);
+			FGUI_CHECK(view.m_bottom - thumb().m_bottom >= 2. && view.m_bottom - thumb().m_bottom <= 6.);
+		}
+}
+
+// nothing to see below: a padding, the space at the end of a page, a pixel lost in rounding. then the wheel is not for this area
+FGUI_TEST(ui_bar_none) {
+	for (const float scale : scales)
+		for (const auto density : densities) {
+			s_stage stage(scale, s_rectf::from_edges(20.f, 20.f, 520.f, 420.f), density);
+			auto& ui = stage.ui();
+			auto& fixture = stage.m_fixture;
+			float height = 0.f, space = 0.f;
+			const auto draw = [&] {
+				stage.window([&] {
+					if (auto opened = ui.scroll_area("area", 200.f)) {
+						ui.item("content", ui_role::none, { 0.f, height });
+						ui.space(space);
+					}
+					ui.item("below", ui_role::none, { 0.f, 600.f });
+				});
+			};
+			const uint64_t area = scope_of({ "w", "area" });
+			height = 100.f;
+			fixture.settle(draw);
+			const auto view = stage.record(area).m_hit;
+			const float room = static_cast<float>(view.height());
+			const auto bars = [&](float content, float below) {
+				height = content;
+				space = below;
+				fixture.settle(draw);
+				const bool shown = fixture.count(ui_part::scroll_thumb) == 2; // the window has one as well
+				// either the area takes the wheel, or the window around it
+				const float before = stage.body().m_values[0];
+				fixture.wheel(fixture.middle(view), -20.f / 96.f);
+				fixture.frame(draw);
+				const bool inner = stage.entry(area).m_values[0] > 0.f, outer = stage.body().m_values[0] > before;
+				FGUI_CHECK(inner == shown && (outer || inner) && stage.entry(area).m_values[0] <= stage.entry(area).m_values[1]);
+				fixture.wheel(fixture.middle(view), 100.f);
+				fixture.wheel({ 24.f, 410.f }, 100.f);
+				fixture.settle(draw);
+				return shown;
+			};
+			const float gap = ui.metrics().m_panel_padding, pixel = 1.f / scale;
+			const float free = 2.f; // of the 4 units below the content, the others are for the ring of a control at the end
+			FGUI_CHECK(!bars(room - 8.f, 0.f) && !bars(room - 8.f + free, 0.f) && bars(room - 8.f + free + pixel, 0.f));
+			FGUI_CHECK(!bars(room - 8.f, gap) && !bars(room - 8.f + free, gap) && bars(room - 6.f, 60.f));
+			FGUI_CHECK(bars(room, 0.f) && bars(room, gap) && bars(room + 40.f, 0.f));
+
+			// one without a bar leaves all of a step to the window, not only what it does not need itself
+			const auto step = [&](float content) {
+				height = content;
+				space = 0.f;
+				fixture.settle(draw);
+				const float before = stage.body().m_values[0];
+				fixture.wheel(fixture.middle(view), -20.f / 96.f);
+				fixture.frame(draw);
+				const float moved = stage.body().m_values[0] - before;
+				fixture.wheel({ 24.f, 410.f }, 100.f);
+				fixture.settle(draw);
+				return moved;
+			};
+			const float full = step(100.f);
+			FGUI_CHECK(full > 10.f && near_to(step(room - 8.f + free), full));
+			bars(room + 40.f, 0.f);
+			// the end of what scrolls is free again, all of it
+			fixture.wheel(fixture.middle(view), -100.f);
+			fixture.settle(draw);
+			FGUI_CHECK(near_to(stage.bounds_of(id_of({ "w", "area", "content" })).m_bottom, stage.bounds_of(area).m_bottom - 4., pixel));
+		}
+}
+
+// whether there is a bar or not, the ring of the last control has its 2 units. where they are no whole pixels it can be drawn thicker
+FGUI_TEST(ui_bar_ring) {
+	for (const float scale : scales) {
+		int quiet = 0;
+		for (float over = -2.f; over <= 14.f; over += 0.5f) {
+			s_stage stage(scale, s_rectf::from_edges(20.f, 20.f, 320.f, 520.f));
+			auto& ui = stage.ui();
+			auto& fixture = stage.m_fixture;
+			const auto draw = [&] {
+				stage.window([&] {
+					for (int i = 0; i < 8; ++i) {
+						const auto item = ui.item(i, ui_role::button, { 0.f, 24.f });
+						if (!item.m_show_focus)
+							continue;
+						s_ui_paint ring;
+						ring.m_part = ui_part::focus;
+						ring.m_bounds = item.m_bounds;
+						ui.paint(ring);
+					}
+				});
+			};
+			fixture.settle(draw);
+			const uint64_t body = piece_id(scope_of({ "w" }), ui_piece::body);
+			stage.m_bounds.m_bottom += stage.body().m_values[1] - static_cast<float>(stage.bounds_of(body).height()) - over;
+			fixture.settle(draw);
+			fixture.settle(draw);
+			quiet += !fixture.count(ui_part::scroll_thumb);
+			fixture.key(VK_TAB, modifier_shift);
+			fixture.frame(draw);
+			fixture.frame(draw);
+			fixture.frame(draw);
+			FGUI_CHECK(stage.state().m_focus == id_of({ "w", 7 }));
+			const double room = stage.bounds_of(body).m_bottom - fixture.part(ui_part::focus).m_bounds.m_bottom;
+			if (room < 1.98)
+				std::printf("%g: %g units for the ring with %g too much\n", scale, room, over);
+			FGUI_CHECK(room >= 1.98 && (stage.pixel(2.) != 2. * scale || stage.whole_ring()));
+		}
+		FGUI_CHECK(quiet >= 20 && quiet <= 26); // up to about 10 units
+	}
+}
+
+// in a low area the thumb can still be moved and pressed beside. in one that is too low for that only the wheel moves it
+FGUI_TEST(ui_bar_low) {
+	for (const float scale : scales)
+		for (const float height : { 6.f, 10.f, 14.f, 18.f, 24.f, 30.f, 44.f, 60.f }) {
+			s_stage stage(scale, s_rectf::from_edges(20.f, 20.f, 420.f, 420.f));
+			auto& ui = stage.ui();
+			auto& fixture = stage.m_fixture;
+			const auto draw = [&] {
+				stage.window([&] {
+					if (auto group = ui.group("group", "Group"))
+						if (auto opened = ui.scroll_area("area", height))
+							ui.item("tall", ui_role::none, { 0.f, 500.f });
+				});
+			};
+			fixture.settle(draw);
+			const uint64_t area = scope_of({ "w", "group", "area" });
+			const auto view = stage.record(area).m_hit;
+			const auto offset = [&] { return stage.entry(area).m_values[0]; };
+			const auto thumb = [&] { return fixture.part(ui_part::scroll_thumb).m_bounds; };
+			const double lane = view.height() - 8.;
+			FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 1 && near_to(thumb().height(), std::min(lane * 0.5, 24.)));
+			FGUI_CHECK(near_to(thumb().m_top, view.m_top + 4.));
+
+			const float x = fixture.middle(thumb()).m_x, end = view.m_bottom - 5.f;
+			const auto grip = fixture.middle(thumb());
+			fixture.click({ x, end });
+			fixture.frame(draw);
+			const bool takes = lane >= 16.;
+			FGUI_CHECK(takes == (offset() > 0.f));
+			fixture.wheel(fixture.middle(view), 100.f);
+			fixture.frame(draw);
+			fixture.frame(draw);
+
+			// to the end and back with the thumb
+			fixture.down(grip);
+			fixture.frame(draw);
+			FGUI_CHECK(offset() == 0.f);
+			fixture.move({ x, grip.m_y + 100.f });
+			fixture.frame(draw);
+			fixture.frame(draw);
+			FGUI_CHECK(takes ? near_to(offset(), 508. - view.height(), 0.1) && near_to(thumb().m_bottom, view.m_bottom - 4.) : offset() == 0.f);
+			fixture.move(grip);
+			fixture.up(grip);
+			fixture.frame(draw);
+			FGUI_CHECK(near_to(offset(), 0., 0.1));
+
+			fixture.wheel(fixture.middle(view), -100.f);
+			fixture.frame(draw);
+			fixture.frame(draw);
+			FGUI_CHECK(near_to(offset(), 508. - view.height(), 0.1) && near_to(thumb().m_bottom, view.m_bottom - 4.));
+		}
+}
+
+// a thickness that cannot be, or that is more than there is room for: the content keeps about half of its width at least, and the bar lies beside it
+FGUI_TEST(ui_bar_width) {
+	const float usual = s_ui_metrics().m_scrollbar, nan = std::numeric_limits<float>::quiet_NaN(), infinity = std::numeric_limits<float>::infinity();
+	const std::pair<float, float> widths[] = { { nan, usual }, { infinity, usual }, { -infinity, usual }, { -3.f, 0.f }, { 0.f, 0.f }, { 1000.f, 32.f }, { 16.f, 16.f } };
+	for (const auto& [given, used] : widths)
+		for (const float narrow : { 30.f, 200.f }) {
+			s_stage stage(1.f, s_rectf::from_edges(20.f, 20.f, 420.f, 320.f));
+			auto& ui = stage.ui();
+			auto& fixture = stage.m_fixture;
+			auto style = ui.style();
+			style.m_metrics.m_scrollbar = given;
+			ui.set_style(style);
+			FGUI_CHECK(ui.style().m_metrics.m_scrollbar == used);
+			s_rectf inner;
+			int index = 0;
+			const std::vector<std::string> entries(30, "Entry");
+			const auto draw = [&] {
+				stage.window([&] {
+					if (auto row = ui.row("row", { track::fixed(narrow), track::fixed(narrow * 0.5f + 20.f) })) {
+						if (auto opened = ui.scroll_area("area", 100.f))
+							inner = ui.item("tall", ui_role::none, { 0.f, 900.f }).m_bounds;
+						ui.list_box("list", index, entries, 3);
+					}
+				});
+			};
+			fixture.settle(draw);
+			for (int i = 0; i < 8; ++i)
+				fixture.frame(draw);
+			FGUI_CHECK(ui.output().m_redraw_after < 0.f && fixture.count(ui_part::scroll_thumb) == 2);
+			FGUI_CHECK(inner.width() >= narrow * 0.4 && (used > 4.f || inner.width() == narrow));
+			const auto list = fixture.part(ui_part::list).m_bounds, entry = fixture.part(ui_part::item).m_bounds;
+			for (size_t i = 0; i < 2; ++i) {
+				const auto lane = fixture.part(ui_part::scroll_thumb, i).m_bounds;
+				// texts end 10 units before their entries
+				FGUI_CHECK(near_to(lane.m_left, i ? entry.m_right - 10. : inner.m_right) && lane.m_right <= (i ? list.m_right : list.m_left) + 0.01f);
+				if (used > 0.f)
+					FGUI_CHECK(near_to(drawn_bar(stage, i).m_right - drawn_bar(stage, i).m_left, std::min<double>(used, lane.width()), 1.));
+			}
+			fixture.frame([&] {
+				{
+					auto thin = ui.override_metric(&s_ui_metrics::m_scrollbar, -5.f);
+					FGUI_CHECK(ui.metrics().m_scrollbar == 0.f);
+				}
+				FGUI_CHECK(ui.metrics().m_scrollbar == used);
+				draw();
+			});
+		}
+}
+
+// an area in a cell: its bar lies in the gap to the next cell, and that of the last one in the padding of the window
+FGUI_TEST(ui_bar_cells) {
+	for (const float scale : scales)
+		for (const auto density : densities) {
+			s_stage stage(scale, s_rectf::from_edges(20.f, 20.f, 520.f, 320.f), density);
+			auto& ui = stage.ui();
+			auto& fixture = stage.m_fixture;
+			s_rectf above[2], inner[2];
+			const auto draw = [&] {
+				stage.window([&] {
+					for (int line = 0; line < 2; ++line)
+						if (auto row = ui.row(line, { track::flex(), track::fixed(150.f) }))
+							for (int i = 0; i < 2; ++i)
+								if (!line)
+									above[i] = ui.item(i, ui_role::none).m_bounds;
+								else if (auto area = ui.scroll_area(i, 150.f))
+									inner[i] = ui.item("tall", ui_role::none, { 0.f, 900.f }).m_bounds;
+				});
+			};
+			fixture.settle(draw);
+			FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 2);
+			const float ends[] = { above[1].m_left, stage.bounds_of(piece_id(scope_of({ "w" }), ui_piece::body)).m_right };
+			for (size_t i = 0; i < 2; ++i) {
+				const auto lane = fixture.part(ui_part::scroll_thumb, i).m_bounds;
+				FGUI_CHECK(inner[i].m_left == above[i].m_left && inner[i].m_right == above[i].m_right);
+				FGUI_CHECK(lane.m_left == inner[i].m_right && near_to(lane.m_right, ends[i], 1.01 / scale));
+			}
+		}
+}
+
+// at the edge of an area that scrolls itself there is no free space left. the inner one gives way, only while it has a bar, and
+// comes to rest also with content that gets lower the narrower it is
+FGUI_TEST(ui_bar_nested) {
+	for (const float scale : scales) {
+		s_stage stage(scale, s_rectf::from_edges(20.f, 20.f, 520.f, 420.f));
+		auto& ui = stage.ui();
+		auto& fixture = stage.m_fixture;
+		float ratio = 0.f, height = 40.f, below = 600.f;
+		s_rectf beside, inner;
+		int moves = 0;
+		const auto draw = [&] {
+			stage.window([&] {
+				beside = ui.item("beside", ui_role::none).m_bounds;
+				if (auto opened = ui.scroll_area("area", 200.f)) {
+					const auto before = inner;
+					const float width = stage.state().m_layout.m_right - stage.state().m_layout.m_left;
+					inner = ui.item("content", ui_role::none, { 0.f, height + ratio * width }).m_bounds;
+					moves += inner.m_right != before.m_right;
+				}
+				ui.item("below", ui_role::none, { 0.f, below });
+			});
+		};
+		const auto rest = [&] {
+			fixture.settle(draw);
+			fixture.settle(draw);
+			moves = 0;
+			for (int i = 0; i < 20; ++i)
+				fixture.frame(draw);
+			FGUI_CHECK(!moves && ui.output().m_redraw_after < 0.f);
+			return fixture.count(ui_part::scroll_thumb);
+		};
+		// no bar of its own: as wide as what stands above it
+		FGUI_CHECK(rest() == 1 && inner.m_left == beside.m_left && inner.m_right == beside.m_right);
+		height = 400.f;
+		FGUI_CHECK(rest() == 2 && near_to(beside.m_right - inner.m_right, 8.) && inner.m_left == beside.m_left);
+		FGUI_CHECK(drawn_bar(stage, 0).m_left >= stage.pixel(inner.m_right) + stage.pixel(1.) && drawn_bar(stage, 0).m_right <= stage.pixel(beside.m_right));
+		FGUI_CHECK(drawn_bar(stage, 1).m_left >= stage.pixel(beside.m_right));
+		// and all of it again in the free space of the window, once that has no bar
+		below = 40.f;
+		FGUI_CHECK(rest() == 1 && inner.m_right == beside.m_right);
+
+		// fits beside a bar, and would not fit without one
+		below = 600.f;
+		height = 0.f;
+		const float width = static_cast<float>(beside.width()), view = static_cast<float>(stage.record(scope_of({ "w", "area" })).m_bounds.height());
+		for (int i = -8; i <= 8; ++i) {
+			ratio = (view - 6.f + static_cast<float>(i) * 0.5f) / (width - 4.f);
+			const auto bars = rest();
+			FGUI_CHECK(bars == 1 || bars == 2);
+		}
+	}
+
+	// a second list with the same key has no bar, and does not paint that of the window either
+	s_stage stage(1.f, s_rectf::from_edges(20.f, 20.f, 520.f, 180.f));
+	int index = 0;
+	for (int frame = 0; frame < 4; ++frame)
+		stage.m_fixture.frame([&] {
+			stage.window([&] {
+				for (int i = 0; i < 2; ++i)
+					stage.ui().list_box("list", index, { "one", "two", "three", "four" }, 3);
+			});
+		});
+	FGUI_CHECK(stage.ui().stats().m_problem_count == 1 && stage.ui().problem(0).m_problem == ui_problem::duplicate_id);
+	FGUI_CHECK(stage.m_fixture.count(ui_part::list) == 2 && stage.m_fixture.count(ui_part::scroll_thumb) == 2);
+}
+
+// the bar comes before what the area holds, so a press on it waits until the typed number is written, and then counts once
+FGUI_TEST(ui_bar_after_edit) {
+	for (const bool on_thumb : { false, true }) {
+		s_stage stage(1.f, s_rectf::from_edges(20.f, 20.f, 420.f, 220.f));
+		auto& ui = stage.ui();
+		auto& fixture = stage.m_fixture;
+		float value = 20.f, top = 0.f;
+		int commits = 0;
+		const auto draw = [&] {
+			stage.window([&] {
+				commits += ui.slider("s", "Slider", value, { 0.f, 100.f, 1.f }).m_committed;
+				top = ui.item("tall", ui_role::none, { 0.f, 1000.f }).m_bounds.m_top;
+			});
+		};
+		fixture.settle(draw);
+		const float start = top;
+		const auto thumb = fixture.part(ui_part::scroll_thumb).m_bounds;
+		fixture.click(fixture.middle(ui_part::field));
+		fixture.frame(draw);
+		fixture.key('A', modifier_ctrl);
+		for (int i = 0; i < 2; ++i)
+			fixture.m_input.add_text(L'7');
+		const auto middle = fixture.middle(thumb);
+		const s_pointf place(middle.m_x, on_thumb ? middle.m_y : 200.f);
+		fixture.move(place);
+		fixture.down(place);
+		if (!on_thumb)
+			fixture.up(place);
+		fixture.frame(draw);
+		FGUI_CHECK(value == 77.f && commits == 1 && top == start && ui.output().m_redraw_after == 0.f);
+		fixture.frame(draw);
+		FGUI_CHECK(on_thumb ? top == start : top < start - 100.f);
+		if (on_thumb) {
+			fixture.move({ place.m_x, place.m_y + 30.f });
+			fixture.frame(draw);
+			FGUI_CHECK(top < start - 100.f);
+			fixture.up({ place.m_x, place.m_y + 30.f });
+		}
+		const float moved = top;
+		for (int i = 0; i < 3; ++i)
+			fixture.frame(draw);
+		FGUI_CHECK(near_to(top, moved) && value == 77.f && commits == 1 && !ui.output().m_lost_id);
+	}
+}
+
+// in a narrow window the label is above its control, equally close for all kinds
+FGUI_TEST(ui_narrow_labels) {
+	for (const float scale : scales) {
+		s_stage stage(scale, s_rectf::from_edges(20.f, 20.f, 260.f, 420.f));
+		auto& ui = stage.ui();
+		auto& fixture = stage.m_fixture;
+		const auto& metrics = ui.metrics();
+		const float pixel = 1.f / scale, start = 20.f + metrics.m_title_bar + metrics.m_panel_padding;
+		int index = 0;
+		std::string text;
+		s_color color{};
+		s_ui_shortcut shortcut{};
+		float value = 0.f;
+		const std::function<void()> kinds[] = {
+			[&] { ui.combo("c", "Label", index, { "a", "b" }); },
+			[&] { ui.text_field("c", "Label", text); },
+			[&] { ui.color_field("c", "Label", color); },
+			[&] { ui.keybind("c", "Label", shortcut); }
+		};
+		double first = 0.;
+		for (const auto& kind : kinds) {
+			double next = 0.;
+			fixture.settle([&] { stage.window([&] { kind(); next = ui.item("next", ui_role::none).m_bounds.m_top; }); });
+			const auto field = fixture.part(ui_part::field).m_bounds;
+			if (!first)
+				first = field.m_top;
+			FGUI_CHECK(near_to(field.m_top, first, pixel) && first - start < metrics.m_row && first - start > metrics.m_text);
+			FGUI_CHECK(next - field.m_bottom > first - start - metrics.m_text * 1.5 + pixel); // closer to its label than to what follows
+			FGUI_CHECK(near_to(next - field.m_bottom, metrics.m_control_gap, pixel));
+			ui.set_style(ui.style());
+		}
+		// an error belongs to the field above it, and what follows keeps its distance from both
+		double next = 0.;
+		s_ui_text_field_desc desc;
+		desc.m_error = "Bad";
+		fixture.settle([&] { stage.window([&] { ui.text_field("c", "Label", text, desc); next = ui.item("next", ui_role::none).m_bounds.m_top; }); });
+		FGUI_CHECK(near_to(next - fixture.part(ui_part::field).m_bounds.m_bottom, metrics.m_row_gap + metrics.m_text_small * 1.5 + metrics.m_control_gap, pixel));
+		fixture.settle([&] { stage.window([&] { ui.slider("c", "Label", value); }); });
+		const float line = start + metrics.m_row;
+		FGUI_CHECK(near_to(fixture.middle(ui_part::track).m_y, line + metrics.m_control * 0.5f, pixel) && fixture.middle(ui_part::field).m_y < line);
+	}
 }
 
 // tooltip() and open_popup() refer to nothing outside of an area, and after it to nothing that may be scrolled out

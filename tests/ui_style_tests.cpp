@@ -13,51 +13,65 @@ namespace {
 	using namespace fgui::tests;
 
 	constexpr size_t role_count = static_cast<size_t>(ui_color::count);
-	constexpr ui_preset presets[] = { ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint };
+	constexpr ui_preset presets[] = { ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint, ui_preset::azure };
 
-	// what derive() of the accepted mockup prints, in the order of ui_color
+	// in the order of ui_color, calculated apart from the library
 	constexpr uint32_t expected_values[][role_count] = {
 		{ // slate
-			0x090B0E, 0x0B0D11, 0x12151A, 0x1D2126, 0x171A1F, 0x090B0E, 0x191D24, 0x1F232A, 0x2A2E35, 0x1F232A,
-			0x373B43, 0x2D3138, 0x15191F, 0x14181E, 0x292C30, 0x3B3D42, 0x6B7076, 0xE2E8F0, 0x999EA5, 0x878C93,
-			0x656970, 0x0A0E16, 0x77A1D6, 0x384B64, 0xDC80AD, 0xA7C1E2, 0x2A384A, 0x18202A, 0x1A2029, 0x292D34,
-			0x3C4F68, 0x313F52, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+			0x080A0D, 0x0A0C10, 0x0B0E12, 0x080B10, 0x070A0D, 0x0D1014, 0x0D1014, 0x181C24, 0x21252D, 0x171B23,
+			0x2E323A, 0x252931, 0x14181F, 0x13171D, 0x282B2F, 0x3A3D41, 0x282B2F, 0xE2E8F0, 0x8F949B, 0x82878E,
+			0x5D6267, 0x0A0E16, 0x77A1D6, 0x374A63, 0xDC80AD, 0xA7C0E1, 0x2C3B4E, 0x1B242F, 0x151920, 0x181C24,
+			0x3C4E67, 0x303E52, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x090E14, 0x080C11,
+			0x080B10, 0x1D2229, 0x2A2D31, 0x404349, 0x71767C, 0xFFFFFF
 		},
 		{ // vermilion
-			0x060709, 0x080A0C, 0x0E0F13, 0x1A1C20, 0x141519, 0x060709, 0x13151A, 0x1A1C21, 0x25272D, 0x1A1C21,
-			0x33353B, 0x282B30, 0x111317, 0x101216, 0x282A2C, 0x3A3C3F, 0x6C6F74, 0xE8ECF4, 0x9C9FA5, 0x8A8D93,
-			0x65686D, 0x07090C, 0xE14C50, 0x642528, 0xE78245, 0xE4949A, 0x481C1E, 0x251113, 0x1F1418, 0x24262C,
-			0x612A2F, 0x492328, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+			0x050708, 0x07090B, 0x080A0C, 0x06090C, 0x05070A, 0x0A0C0F, 0x0A0C0F, 0x131419, 0x1C1D22, 0x121318,
+			0x2A2B30, 0x202227, 0x101116, 0x0F1015, 0x27292B, 0x393B3E, 0x27292B, 0xE8ECF4, 0x92959B, 0x85888D,
+			0x5E6166, 0x07090C, 0xE14C50, 0x632426, 0xE78245, 0xE49499, 0x4A1F22, 0x281418, 0x151115, 0x131419,
+			0x61292D, 0x482227, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x080C11, 0x07090D,
+			0x06090C, 0x191B20, 0x292B2D, 0x3F4146, 0x73757B, 0xFFFFFF
 		},
 		{ // basalt
-			0x080809, 0x0A0A0B, 0x111112, 0x1D1D1E, 0x161618, 0x080809, 0x18181A, 0x1F1F20, 0x2A2A2C, 0x1F1F20,
-			0x38383A, 0x2D2D2F, 0x151517, 0x141415, 0x2A2A2C, 0x3D3D3E, 0x707072, 0xECECEF, 0x9F9FA2, 0x8D8D90,
-			0x69696B, 0x0A0A0C, 0xD2D2D5, 0x5F5F61, 0xEABF53, 0xDEDEE1, 0x454546, 0x242426, 0x202022, 0x29292B,
-			0x5F5F61, 0x48484B, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+			0x080808, 0x09090A, 0x0B0B0B, 0x080A0C, 0x07080A, 0x0C0C0D, 0x0C0C0D, 0x181819, 0x212122, 0x171718,
+			0x2F2F30, 0x252527, 0x141415, 0x131314, 0x2A2A2A, 0x3C3C3D, 0x2A2A2A, 0xECECEF, 0x969698, 0x88888B,
+			0x616162, 0x0A0A0C, 0xD2D2D5, 0x5E5E60, 0xEABF53, 0xDDDDE0, 0x474749, 0x272729, 0x171718, 0x181819,
+			0x5E5E60, 0x484849, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x090D11, 0x080A0D,
+			0x080A0C, 0x1E1E20, 0x2C2C2C, 0x424244, 0x767678, 0xFFFFFF
 		},
 		{ // cinder
-			0x080604, 0x0A0706, 0x100C0A, 0x1D1816, 0x161210, 0x080604, 0x17130F, 0x1E1916, 0x2A2521, 0x1E1916,
-			0x38332F, 0x2D2825, 0x14100D, 0x130F0C, 0x2C2826, 0x3F3B38, 0x746E69, 0xF5ECE4, 0xA59E98, 0x938C86,
-			0x6C6661, 0x170C05, 0xDD9765, 0x64442E, 0xEDC159, 0xE8BD9E, 0x483121, 0x261A12, 0x201712, 0x292420,
-			0x624530, 0x4A3526, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+			0x080504, 0x090605, 0x0B0706, 0x08080A, 0x070607, 0x0C0908, 0x0C0908, 0x16120F, 0x201B18, 0x15110E,
+			0x2E2926, 0x24201C, 0x130F0C, 0x120E0B, 0x2B2725, 0x3E3A37, 0x2B2725, 0xF5ECE4, 0x9C948F, 0x8E8781,
+			0x645F5B, 0x170C05, 0xDD9765, 0x63432D, 0xEDC159, 0xE7BD9E, 0x4A3323, 0x291C15, 0x18110C, 0x16120F,
+			0x61442F, 0x493425, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x090B0F, 0x08090B,
+			0x08080A, 0x1C1815, 0x2D2927, 0x45403C, 0x7B7470, 0xFFFFFF
 		},
 		{ // tundra
-			0x05070A, 0x06090C, 0x0A0F12, 0x161B1E, 0x0F1517, 0x05070A, 0x0F1519, 0x151C20, 0x21282C, 0x151C20,
-			0x2E363A, 0x242B2F, 0x0D1216, 0x0C1114, 0x252A2D, 0x373C40, 0x687076, 0xE0F0F6, 0x96A1A7, 0x848F94,
-			0x60696D, 0x051116, 0x60B8C7, 0x2C535B, 0xA28CDF, 0x9AD1DC, 0x203C42, 0x111F24, 0x111D20, 0x20272B,
-			0x2E535B, 0x244046, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+			0x040609, 0x05080B, 0x06090C, 0x05080D, 0x04060B, 0x070B0E, 0x070B0E, 0x0E1418, 0x171D21, 0x0D1317,
+			0x252B2F, 0x1B2226, 0x0B1115, 0x0A1013, 0x25292C, 0x363B3F, 0x25292C, 0xE0F0F6, 0x8C979D, 0x7F898F,
+			0x596266, 0x051116, 0x60B8C7, 0x2B525A, 0xA28CDF, 0x99D1DC, 0x213E45, 0x132327, 0x0C1418, 0x0E1418,
+			0x2D525A, 0x233E45, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x070B12, 0x06090E,
+			0x05080D, 0x141B1F, 0x272B2E, 0x3B4247, 0x6E777C, 0xFFFFFF
 		},
 		{ // nebula
-			0x0A0512, 0x0C0716, 0x150C23, 0x21192F, 0x1B1228, 0x0A0512, 0x1E1330, 0x251936, 0x302542, 0x251936,
-			0x3E344F, 0x342945, 0x1A102A, 0x190F28, 0x2D2936, 0x403B49, 0x756F81, 0xF5F0FF, 0xA6A0B1, 0x938D9E,
-			0x6F677B, 0x061610, 0x37D29E, 0x1D5D4E, 0xDB5FFA, 0x8DE0CA, 0x17433C, 0x102226, 0x181C2C, 0x2F2441,
-			0x285B5A, 0x25444D, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+			0x090411, 0x0B0514, 0x0D0718, 0x090712, 0x080510, 0x0F081A, 0x0F081A, 0x1D1230, 0x261B39, 0x1C112E,
+			0x342946, 0x2B203C, 0x180F29, 0x170E27, 0x2C2734, 0x3F3A47, 0x2C2734, 0xF5F0FF, 0x9C96A7, 0x8E8899,
+			0x666071, 0x061610, 0x37D29E, 0x1C5C4D, 0xDB5FFA, 0x8CDFC9, 0x1B4441, 0x14242C, 0x151326, 0x1D1230,
+			0x265A59, 0x23434C, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x0A0A16, 0x090813,
+			0x090712, 0x241835, 0x2E2936, 0x463F52, 0x7B7587, 0xFFFFFF
 		},
 		{ // mint
-			0x06080A, 0x080B0D, 0x0D1316, 0x181F22, 0x12181C, 0x06080A, 0x172023, 0x1D262A, 0x283135, 0x1D262A,
-			0x363F42, 0x2B3438, 0x131B1E, 0x10181B, 0x282B2D, 0x393D3F, 0x6B7174, 0xE5EEF1, 0x9AA0A3, 0x888E91,
-			0x636B6E, 0x061610, 0x37D29E, 0x1B5F4A, 0x7AC9EE, 0x85DFC3, 0x154536, 0x0D241F, 0x102221, 0x273034,
-			0x236352, 0x1F4E43, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA
+			0x050809, 0x070B0C, 0x070C0E, 0x060A0D, 0x05080B, 0x0A0F11, 0x0A0F11, 0x161F23, 0x1F282C, 0x151E22,
+			0x2C3539, 0x232C30, 0x121A1D, 0x0F161A, 0x262A2B, 0x383C3E, 0x262A2B, 0xE5EEF1, 0x90979A, 0x83898C,
+			0x5D6366, 0x061610, 0x37D29E, 0x1A5E49, 0x7AC9EE, 0x85DEC3, 0x17493B, 0x102A24, 0x0D191A, 0x161F23,
+			0x226351, 0x1E4D42, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x080D12, 0x070A0E,
+			0x060A0D, 0x1C2428, 0x282C2D, 0x3E4346, 0x71777A, 0xFFFFFF
+		},
+		{ // azure
+			0x10141D, 0x141820, 0x181D27, 0x242A35, 0x1F242F, 0x141820, 0x141820, 0x222936, 0x2A313E, 0x1F2632,
+			0x363D4A, 0x2C333F, 0x1D232F, 0x1B212C, 0x272A31, 0x40444D, 0x272A31, 0xE2E8F0, 0x9A9FA8, 0x8B9199,
+			0x6A6F77, 0x0A0E16, 0x60A5FA, 0x32527C, 0xDC80AD, 0x9AC3F5, 0x2B4260, 0x1E2B3E, 0x1A222F, 0x222936,
+			0x395880, 0x324968, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x2D333F, 0x252B36,
+			0x2B323D, 0x222936, 0x2D3137, 0x444951, 0x747982, 0xE2E8F0
 		},
 	};
 
@@ -81,24 +95,27 @@ namespace {
 		double m_least;
 	};
 
-	// text 4.5, marks and borders of controls 3
+	// text 4.5, marks 3. quiet borders are wanted, so what is under the pointer has to differ from what is not
 	constexpr s_pair pairs[] = {
 		{ ui_color::text_primary, ui_color::surface_panel, 4.5 }, { ui_color::text_primary, ui_color::surface_control_hot_top, 4.5 },
+		{ ui_color::text_primary, ui_color::surface_edit, 4.5 }, { ui_color::text_secondary, ui_color::surface_edit, 4.5 }, { ui_color::text_header, ui_color::surface_header_hot_top, 4.5 },
 		{ ui_color::text_primary, ui_color::selection, 4.5 }, { ui_color::text_primary, ui_color::primary_top, 4.5 },
 		{ ui_color::text_secondary, ui_color::surface_panel, 4.5 }, { ui_color::text_secondary, ui_color::surface_popup, 4.5 },
 		{ ui_color::text_secondary, ui_color::popup_hover, 4.5 }, { ui_color::text_muted, ui_color::surface_panel, 4.5 },
 		{ ui_color::text_muted, ui_color::surface_inset, 4.5 }, { ui_color::text_muted, ui_color::surface_popup, 4.5 },
 		{ ui_color::text_muted, ui_color::surface_hover, 4.5 }, { ui_color::text_on_accent, ui_color::accent, 4.5 },
-		{ ui_color::border_control, ui_color::surface_panel, 3 }, { ui_color::border_control, ui_color::surface_inset, 3 },
-		{ ui_color::border_control, ui_color::surface_popup, 3 }, { ui_color::border_control, ui_color::surface_hover, 3 },
+		{ ui_color::text_muted, ui_color::surface_window, 4.5 }, { ui_color::text_secondary, ui_color::surface_chrome, 4.5 },
+		{ ui_color::text_disabled, ui_color::surface_panel, 3 }, { ui_color::text_disabled, ui_color::surface_inset, 3 },
+		{ ui_color::border_strong, ui_color::surface_panel, 1.7 }, { ui_color::border_strong, ui_color::surface_popup, 1.7 },
+		{ ui_color::border_strong, ui_color::border_control, 1.25 }, { ui_color::surface_hover, ui_color::surface_inset, 1.05 },
 		{ ui_color::accent, ui_color::surface_panel, 3 }, { ui_color::accent, ui_color::surface_inset, 3 },
 		{ ui_color::accent, ui_color::surface_popup, 3 }, { ui_color::accent, ui_color::check_fill, 3 },
 		{ ui_color::accent, ui_color::selection, 3 }, { ui_color::accent, ui_color::surface_header_top, 3 },
 		{ ui_color::focus_ring, ui_color::surface_panel, 3 }, { ui_color::focus_ring, ui_color::surface_popup, 3 },
-		{ ui_color::accent_capture, ui_color::surface_inset, 4.5 }, { ui_color::status_error, ui_color::surface_panel, 4.5 },
+		{ ui_color::accent_capture, ui_color::surface_edit, 4.5 }, { ui_color::status_error, ui_color::surface_panel, 4.5 },
 		{ ui_color::status_warning, ui_color::surface_panel, 4.5 }, { ui_color::status_success, ui_color::surface_chrome, 4.5 }
 	};
-	static_assert(std::size(pairs) == 28);
+	static_assert(std::size(pairs) == 35);
 
 	enum state { rest, hover, pressed, focused, disabled };
 
@@ -791,8 +808,8 @@ namespace {
 		for (int i = 0; i < ring; ++i)
 			edge(i, role(ui_color::focus_ring));
 		for (int i = 0; i < border; ++i)
-			edge(-1 - i, role(ui_color::border_strong));
-		FGUI_CHECK(view.at(x, top + border) != role(ui_color::border_strong) && view.at(left + border, y) != role(ui_color::border_strong));
+			edge(-1 - i, role(ui_color::border_button));
+		FGUI_CHECK(view.at(x, top + border) != role(ui_color::border_button) && view.at(left + border, y) != role(ui_color::border_button));
 
 		// marks sit in the middle to the pixel
 		const int size = to_pixel(side, scale);
@@ -821,7 +838,7 @@ namespace {
 		// the arcs of the field have nearly its color, so stay clear of them
 		const int clear = to_pixel(4, scale), fl = to_pixel(159, scale) + clear, fr = to_pixel(combo.m_right, scale) - border - clear;
 		const int ft = to_pixel(combo.m_top, scale) + clear, fb = to_pixel(combo.m_bottom, scale) - clear;
-		const auto m = find_mark(view, fl, ft, fr, fb, role(ui_color::text_muted));
+		const auto m = find_mark(view, fl, ft, fr, fb, role(ui_color::text_secondary));
 		FGUI_CHECK(m.m_left < 1000 && std::abs(m.m_left - m.m_right) <= 1 && std::abs(m.m_top - m.m_bottom) <= 1);
 		for (int row = ft; row < fb; ++row)
 			for (int i = 0; fl + m.m_left + i < fr - 1 - m.m_right - i; ++i)
@@ -880,28 +897,28 @@ namespace {
 	// multiples of four units, so that every edge is a whole pixel at all of these scales
 	std::vector<s_line_case> line_cases() {
 		std::vector<s_line_case> cases{
-			{ "button", make(ui_part::button, box(8, 8, 72, 32)), ui_color::border_strong },
+			{ "button", make(ui_part::button, box(8, 8, 72, 32)), ui_color::border_button },
 			{ "primary", chosen(make(ui_part::button, box(88, 8, 152, 32))), ui_color::accent },
 			{ "field", make(ui_part::field, box(168, 8, 232, 32)), ui_color::border_control },
-			{ "check", make(ui_part::check, box(248, 8, 264, 24)), ui_color::border_control },
+			{ "check", make(ui_part::check, box(248, 8, 264, 24)), ui_color::border_check },
 			{ "check on", make(ui_part::check, box(272, 8, 288, 24), 1.f), ui_color::accent },
-			{ "radio", make(ui_part::radio, box(296, 8, 312, 24)), ui_color::border_control },
+			{ "radio", make(ui_part::radio, box(296, 8, 312, 24)), ui_color::border_check },
 			{ "list", make(ui_part::list, box(8, 44, 72, 76)), ui_color::border_control },
-			{ "popup", make(ui_part::popup, box(88, 44, 152, 76)), ui_color::border_control },
+			{ "popup", make(ui_part::popup, box(88, 44, 152, 76)), ui_color::border_strong },
 			{ "tooltip", make(ui_part::tooltip, box(168, 44, 232, 76), 1.f), ui_color::border_strong },
 			{ "toggle", make(ui_part::toggle, box(248, 44, 276, 60)), ui_color::border_control },
-			{ "track", make(ui_part::track, box(248, 68, 312, 80)), ui_color::border_control },
+			{ "track", make(ui_part::track, box(248, 68, 312, 80)), ui_color::border_strong },
 			{ "blade", make(ui_part::blade, box(292, 44, 300, 60)), ui_color::surface_window },
 			{ "group", with_inner(make(ui_part::group, box(8, 88, 104, 188), 1.f), box(8, 88, 104, 119)), ui_color::border_subtle },
 			{ "closed group", with_inner(make(ui_part::group, box(120, 88, 216, 120)), box(120, 88, 216, 120)), ui_color::border_subtle },
 			{ "window", with_inner(make(ui_part::window, box(120, 128, 216, 192)), box(120, 128, 216, 152)), ui_color::border_strong },
 			{ "stepper", with_inner(make(ui_part::field, box(232, 88, 312, 112)), box(256, 88, 288, 112)), ui_color::border_control },
 			{ "notification", colored(make(ui_part::notification, box(8, 204, 104, 236), 1.f), { 1.f, 0.f, 0.f }), ui_color::border_strong },
-			{ "swatch", colored(make(ui_part::swatch, box(120, 204, 152, 228)), { 1.f, 0.f, 0.f }), ui_color::border_control },
+			{ "swatch", colored(make(ui_part::swatch, box(120, 204, 152, 228)), { 1.f, 0.f, 0.f }), ui_color::border_strong },
 			{ "open swatch", chosen(colored(make(ui_part::swatch, box(168, 204, 200, 228)), { 1.f, 0.f, 0.f, 0.5f })), ui_color::accent },
-			{ "picker square", colored(make(ui_part::picker_square, box(216, 204, 280, 268)), { 1.f, 0.f, 0.f }), ui_color::border_control },
-			{ "hue", make(ui_part::picker_bar, box(296, 204, 312, 268)), ui_color::border_control },
-			{ "alpha", colored(make(ui_part::picker_bar, box(8, 252, 104, 268), 1.f), { 1.f, 0.f, 0.f }), ui_color::border_control }
+			{ "picker square", colored(make(ui_part::picker_square, box(216, 204, 280, 268)), { 1.f, 0.f, 0.f }), ui_color::border_strong },
+			{ "hue", make(ui_part::picker_bar, box(296, 204, 312, 268)), ui_color::border_strong },
+			{ "alpha", colored(make(ui_part::picker_bar, box(8, 252, 104, 268), 1.f), { 1.f, 0.f, 0.f }), ui_color::border_strong }
 		};
 		return cases;
 	}
@@ -916,14 +933,14 @@ namespace {
 
 	// reports every wrong line before it fails
 	void check_lines(const char* api, const pixels& frame, float scale) {
-		const s_ui_theme theme = make_theme(make_palette(ui_preset::slate));
+		const s_ui_theme theme = s_ui_style().m_theme;
 		const s_view view{ frame, to_pixel(lines_width, scale) };
 		const auto role = [&](ui_color which) { return to_rgba(theme[which]); };
 		int wrong = 0;
-		// counts from the pixel at x, y on. the top of an even circle is not covered completely
-		const auto run = [&](int x, int y, int step_x, int step_y, ui_color color) {
+		// counts from the pixel at x, y on
+		const auto run = [&](int x, int y, int step_x, int step_y, ui_color color, int tolerance = 1) {
 			int length = 0;
-			for (; length < 16 && distance(view.at(x, y), role(color)) <= 6; ++length, x += step_x, y += step_y) {}
+			for (; length < 16 && distance(view.at(x, y), role(color)) <= tolerance; ++length, x += step_x, y += step_y) {}
 			return length;
 		};
 		const auto expect = [&](const char* name, const char* place, int length, int wanted) {
@@ -938,10 +955,12 @@ namespace {
 			const auto& bounds = each.m_paint.m_bounds;
 			const int left = to_pixel(bounds.m_left, scale), top = to_pixel(bounds.m_top, scale), right = to_pixel(bounds.m_right, scale), bottom = to_pixel(bounds.m_bottom, scale);
 			const int x = (left + right) / 2, y = (top + bottom) / 2;
-			expect(each.m_name, "left", run(left, y, 1, 0, each.m_line), thin);
-			expect(each.m_name, "right", run(right - 1, y, -1, 0, each.m_line), thin);
-			expect(each.m_name, "top", run(x, top, 0, 1, each.m_line), thin);
-			expect(each.m_name, "bottom", run(x, bottom - 1, 0, -1, each.m_line), thin);
+			// the top of an even circle is not covered completely
+			const int tolerance = each.m_paint.m_part == ui_part::radio || each.m_paint.m_part == ui_part::toggle ? 6 : 1;
+			expect(each.m_name, "left", run(left, y, 1, 0, each.m_line, tolerance), thin);
+			expect(each.m_name, "right", run(right - 1, y, -1, 0, each.m_line, tolerance), thin);
+			expect(each.m_name, "top", run(x, top, 0, 1, each.m_line, tolerance), thin);
+			expect(each.m_name, "bottom", run(x, bottom - 1, 0, -1, each.m_line, tolerance), thin);
 		}
 
 		// lines inside of a part end where the part below begins
@@ -953,13 +972,13 @@ namespace {
 		int sign = 0;
 		for (int y = to_pixel(92, scale); y < to_pixel(108, scale); ++y)
 			sign += view.at(to_pixel(244, scale), y) == role(ui_color::text_primary);
-		expect("stepper", "minus", sign, thin);
+		expect("stepper", "minus", sign, to_pixel(1.15f, scale)); // as heavy as text, not as thin as a line
 		FGUI_CHECK(view.at(to_pixel(56, scale), header + 1) == role(ui_color::surface_panel));
 
 		// the header fills its container up to the border, the panel's color in between would be a gap
 		const int head_left = to_pixel(8, scale) + thin, head_right = to_pixel(104, scale) - thin, head_top = to_pixel(88, scale) + thin;
 		const int bar = (head_top + header + 1) / 2, closed_bottom = to_pixel(120, scale) - thin;
-		FGUI_CHECK(view.at(head_left, bar) == role(ui_color::accent) && view.at(to_pixel(120, scale) + thin, bar) == role(ui_color::border_control));
+		FGUI_CHECK(view.at(head_left, bar) == role(ui_color::accent) && view.at(to_pixel(120, scale) + thin, bar) == role(ui_color::border_strong));
 		FGUI_CHECK(distance(view.at(head_right - 1, bar), view.at(head_right - 8, bar)) == 0);
 		for (int y = head_top; y <= header; ++y)
 			FGUI_CHECK(view.at(to_pixel(56, scale), y) != role(ui_color::surface_panel));
@@ -1148,15 +1167,22 @@ namespace {
 		FGUI_CHECK(on->at(bx, first) != off->at(bx, first) && on->at(bx, final) != off->at(bx, final));
 
 		// the thumb is wider under the pointer, on both sides, and as long as before
-		const auto thumb_at = [&](float hover, float press) {
+		const auto see_thumb = [&](float hover, float press) {
 			auto part = make(ui_part::scroll_thumb, box(10, 10, 20, 90));
 			part.m_hover = hover;
 			part.m_press = press;
-			return s_frame_view(stage, 30.f, 100.f, scale, [&](const auto& put) { put(part); }).extent(panel);
+			return std::make_unique<s_frame_view>(stage, 30.f, 100.f, scale, [&](const auto& put) { put(part); });
 		};
+		const auto thumb_at = [&](float hover, float press) { return see_thumb(hover, press)->extent(panel); };
+		auto faint = style.m_theme[ui_color::text_muted];
+		faint.m_a = 0.6f;
+		const int thumb_x = to_pixel(15, scale), thumb_y = to_pixel(50, scale);
+		expect("thumb at rest", scale, see_thumb(0.f, 0.f)->at(thumb_x, thumb_y), over(panel, faint), 1);
+		expect("thumb under the pointer", scale, see_thumb(1.f, 0.f)->at(thumb_x, thumb_y), role(ui_color::text_secondary), 1);
+		expect("thumb that is held", scale, see_thumb(1.f, 1.f)->at(thumb_x, thumb_y), role(ui_color::accent), 1);
 		const auto quiet = thumb_at(0.f, 0.f);
-		const int wider = to_pixel(2, scale) - to_pixel(1, scale);
-		FGUI_CHECK(wider > 0 && quiet[2] - quiet[0] + 1 == to_pixel(10, scale) - 2 * to_pixel(2, scale));
+		const int wider = to_pixel(1, scale);
+		FGUI_CHECK(quiet[2] - quiet[0] + 1 == to_pixel(4, scale) && std::abs((quiet[0] - to_pixel(10, scale)) - (to_pixel(20, scale) - 1 - quiet[2])) <= 1);
 		for (const auto& lit : { thumb_at(1.f, 0.f), thumb_at(0.f, 1.f) })
 			FGUI_CHECK(lit[0] == quiet[0] - wider && lit[2] == quiet[2] + wider && lit[1] == quiet[1] && lit[3] == quiet[3]);
 
@@ -1166,7 +1192,7 @@ namespace {
 			return std::make_unique<s_frame_view>(stage, 120.f, 70.f, scale, [&](const auto& put) { put(colored(make(ui_part::notification, notice, opacity), tint)); });
 		};
 		const auto full = notice_at(1.f), fading = notice_at(0.5f), gone = notice_at(0.f);
-		const int nx = left + border, ny = to_pixel(34, scale), bar = to_pixel(3, scale);
+		const int nx = left + border, ny = to_pixel(34, scale), bar = to_pixel(4, scale);
 		for (int i = 0; i < bar; ++i)
 			expect("level", scale, full->at(nx + i, ny), to_rgba(tint), 1);
 		expect("notification", scale, full->at(nx + bar, ny), role(ui_color::surface_popup));
@@ -1194,7 +1220,7 @@ namespace {
 		const s_ui_style style;
 		const auto role = [&](ui_color which) { return to_rgba(style.m_theme[which]); };
 		const auto panel = role(ui_color::surface_panel), accent = role(ui_color::accent);
-		const int border = thin_line(scale), bar = to_pixel(3, scale);
+		const int border = thin_line(scale), bar = to_pixel(4, scale);
 
 		// rows two units inside leave the rim alone
 		for (const auto part : { ui_part::list, ui_part::popup })
@@ -1223,6 +1249,26 @@ namespace {
 		off.m_enabled = false;
 		expect("disabled row", scale, draw(off)->at(x, y), role(ui_color::surface_control_off));
 
+		// an entry in the corner of its list stays clear of the rim, however round that is
+		for (const float radius : { 4.f, 7.f, 10.f }) {
+			s_ui_style round;
+			round.m_metrics.m_radius_control = radius;
+			const auto frame = box(8, 8, 88, 64), entry = box(10, 10, 86, 38);
+			const auto list_with = [&](const std::function<void(const std::function<void(const s_ui_paint&)>&)>& more) {
+				return std::make_unique<s_frame_view>(stage, 100.f, 72.f, scale, [&](const auto& put) { put(make(ui_part::list, frame)); more(put); }, round);
+			};
+			const auto empty = list_with([](const auto&) {});
+			const auto marked = list_with([&](const auto& put) { put(make_item(ui_item_look::list, entry, true)); });
+			const auto hot = list_with([&](const auto& put) { put(lit(make_item(ui_item_look::menu, entry, true), 1.f, 0.f)); });
+			const int from = to_pixel(8, scale), end = to_pixel(88, scale), corner = to_pixel(radius, scale);
+			for (int py = 0; py < corner; ++py)
+				for (int px = 0; px < corner; ++px)
+					if (std::hypot(corner - px - 0.5, corner - py - 0.5) > corner - border + 0.5)
+						for (const auto* each : { marked.get(), hot.get() })
+							for (const int place : { from + px, end - 1 - px })
+								expect("rim beside an entry", scale, each->at(place, from + py), empty->at(place, from + py));
+		}
+
 		// what reacts to the pointer shows the press as well
 		const auto plate = box(15.3f, 10.4f, 103.3f, 32.4f);
 		for (const auto look : { ui_item_look::list, ui_item_look::navigation, ui_item_look::tab }) {
@@ -1241,8 +1287,11 @@ namespace {
 
 		const auto tab = draw(with_inner(make_item(ui_item_look::tab, row, true), plate));
 		const int inset = to_pixel(5, scale), line = to_pixel(2, scale);
-		FGUI_CHECK((tab->extent(panel) == std::array<int, 4>{ left + inset, bottom - line, right - inset - 1, bottom - 1 }));
+		FGUI_CHECK((tab->extent(panel) == std::array<int, 4>{ left + inset, to_pixel(plate.m_top, scale), right - inset - 1, bottom - 1 }));
 		expect("tab", scale, tab->at(x, bottom - line), accent);
+		const auto &hot = style.m_theme[ui_color::surface_hover], &tint = style.m_theme[ui_color::accent];
+		const auto tinted = [](float from, float to) { return from + (to - from) * 0.14f; };
+		expect("plate of a tab", scale, tab->at(x, y), over(panel, { tinted(hot.m_r, tint.m_r), tinted(hot.m_g, tint.m_g), tinted(hot.m_b, tint.m_b), 0.55f }), 1);
 
 		// the triangle of a tree row is its own mirror image, open and closed, and stays inside its cell
 		const auto cell = box(12.3f, 7.4f, 26.3f, 35.4f);
@@ -1265,6 +1314,71 @@ namespace {
 		FGUI_CHECK(shapes({}) == 1 && shapes(box(18, 10, 102, 34)) == 1 && shapes(box(44, 10, 102, 34)) == 1);
 		FGUI_CHECK(shapes(box(18, 10, 83, 34)) == 2);  // a triangle
 		FGUI_CHECK(shapes(box(35, 10, 85, 34)) == 7);  // two dividers, minus, and plus in three pieces
+	}
+
+	// at rest a control has a quiet rim, under the pointer a stronger one and another surface, disabled neither
+	void check_states(c_look_stage& stage, float scale) {
+		const auto place = box(8, 8, 72, 32), square = box(8, 8, 32, 32);
+		const int border = thin_line(scale), left = to_pixel(8, scale), y = to_pixel(20, scale), inside = to_pixel(14, scale);
+		for (const auto preset : presets) {
+			s_ui_style style;
+			style.m_theme = make_theme(make_palette(preset));
+			for (const auto plane : { ui_color::surface_panel, ui_color::surface_window, ui_color::surface_popup, ui_color::surface_inset })
+				FGUI_CHECK(contrast(style.m_theme[ui_color::border_check], style.m_theme[plane]) >= 1.8);
+			FGUI_CHECK(contrast(style.m_theme[ui_color::border_check_hot], style.m_theme[ui_color::surface_hover]) >= 3.);
+			const auto role = [&](ui_color which) { return to_rgba(style.m_theme[which]); };
+			const auto draw = [&](s_ui_paint paint, state now) {
+				paint.m_enabled = now != disabled;
+				paint.m_hover = now == hover || now == disabled ? 1.f : 0.f;
+				return std::make_unique<s_frame_view>(stage, 80.f, 40.f, scale, [&](const auto& put) { put(paint); }, style);
+			};
+			auto typing = make(ui_part::field, place);
+			typing.m_editing = true;
+			struct s_look {
+				const char* m_name;
+				s_ui_paint m_paint;
+				ui_color m_rim, m_fill;
+				state m_state;
+			};
+			const s_look looks[] = {
+				{ "field", make(ui_part::field, place), ui_color::border_control, ui_color::surface_inset, rest },
+				{ "field under the pointer", make(ui_part::field, place), ui_color::border_strong, ui_color::surface_hover, hover },
+				{ "disabled field", make(ui_part::field, place), ui_color::border_control, ui_color::surface_inset, disabled },
+				{ "field with a caret", typing, ui_color::accent, ui_color::surface_edit, rest },
+				{ "open combo", chosen(make(ui_part::field, place)), ui_color::accent, ui_color::surface_inset, rest },
+				{ "check box", make(ui_part::check, square), ui_color::border_check, ui_color::surface_inset, rest },
+				{ "check box under the pointer", make(ui_part::check, square), ui_color::border_check_hot, ui_color::surface_hover, hover },
+				{ "disabled check box", make(ui_part::check, square), ui_color::border_control, ui_color::surface_inset, disabled },
+				{ "radio button", make(ui_part::radio, square), ui_color::border_check, ui_color::surface_inset, rest },
+				{ "radio button under the pointer", make(ui_part::radio, square), ui_color::border_check_hot, ui_color::surface_hover, hover },
+				{ "disabled radio button", make(ui_part::radio, square), ui_color::border_control, ui_color::surface_inset, disabled },
+				{ "list", make(ui_part::list, place), ui_color::border_control, ui_color::surface_inset, rest },
+				{ "popup", make(ui_part::popup, place), ui_color::border_strong, ui_color::surface_popup, rest },
+			};
+			for (const auto& look : looks) {
+				const auto view = draw(look.m_paint, look.m_state);
+				const int tolerance = look.m_paint.m_part == ui_part::radio ? 6 : 1; // the side of an even circle is not covered completely
+				expect(look.m_name, scale, view->at(left, y), role(look.m_rim), tolerance);
+				expect(look.m_name, scale, view->at(left + border, y), role(look.m_fill), tolerance);
+			}
+
+			// the empty part of a slider can be seen, and disabled ones keep a trace of their color
+			const auto slider = make(ui_part::track, box(8, 12, 72, 22), 0.f, 0.5f);
+			const int low = to_pixel(15, scale), end = to_pixel(66, scale);
+			expect("empty part of a slider", scale, draw(slider, rest)->at(end, low), role(ui_color::surface_edit), 1);
+			const auto off = draw(slider, disabled)->at(inside, low);
+			FGUI_CHECK(distance(off, role(ui_color::surface_edit)) > 12 && distance(off, draw(slider, rest)->at(inside, low)) > 24);
+
+			// the glint is in the middle of the header, and only where the preset has one
+			const auto header = [&](state now) { return draw(with_inner(make(ui_part::group, box(8, 4, 72, 36), 1.f), box(8, 4, 72, 26)), now); };
+			const auto quiet = header(rest), lit = header(hover);
+			const int top = to_pixel(4, scale), middle = to_pixel(40, scale);
+			expect("glint", scale, quiet->at(middle, top + border), role(ui_color::surface_header_glint), 1);
+			FGUI_CHECK(distance(quiet->at(to_pixel(18, scale), top + border), role(ui_color::surface_header_top)) <= 1);
+			expect("rim of a group", scale, quiet->at(middle, top), role(ui_color::border_subtle), 1);
+			expect("rim of a group under the pointer", scale, lit->at(middle, top), role(ui_color::border_strong), 1);
+			FGUI_CHECK(distance(lit->at(middle, top + border), role(ui_color::surface_header_hot_top)) <= 1);
+		}
 	}
 
 	// a size that depends on the place is a flicker while something is dragged or scrolled
@@ -1348,6 +1462,7 @@ namespace {
 	};
 
 	constexpr s_sheet_run sheet_runs[] = {
+		{ "azure", ui_preset::azure, 1.f }, { "azure", ui_preset::azure, 1.5f },
 		{ "slate", ui_preset::slate, 1.f }, { "slate", ui_preset::slate, 1.25f }, { "slate", ui_preset::slate, 1.5f }, { "slate", ui_preset::slate, 1.75f }, { "slate", ui_preset::slate, 2.f },
 		{ "vermilion", ui_preset::vermilion, 1.f }
 	};
@@ -1394,8 +1509,15 @@ FGUI_TEST(ui_style_values) {
 	}
 
 	const s_ui_style style;
-	FGUI_CHECK(to_hex(style.m_theme[ui_color::accent]) == 0x77A1D6);
-	FGUI_CHECK(to_hex(make_theme(make_palette(static_cast<ui_preset>(200)))[ui_color::accent]) == 0x77A1D6);
+	FGUI_CHECK(to_hex(style.m_theme[ui_color::accent]) == 0x60A5FA);
+	FGUI_CHECK(to_hex(make_theme(make_palette(static_cast<ui_preset>(200)))[ui_color::accent]) == 0x60A5FA);
+	// another accent changes nothing else
+	auto palette = make_palette(ui_preset::azure);
+	palette.m_accent = make_palette(ui_preset::vermilion).m_accent;
+	const auto other = make_theme(palette);
+	for (const auto role : { ui_color::surface_window, ui_color::surface_panel, ui_color::surface_header_top, ui_color::surface_inset, ui_color::border_control, ui_color::text_muted })
+		FGUI_CHECK(to_hex(other[role]) == to_hex(style.m_theme[role]));
+	FGUI_CHECK(to_hex(other[ui_color::accent]) == 0xE14C50 && to_hex(other[ui_color::selection]) != to_hex(style.m_theme[ui_color::selection]));
 
 	// a palette of the application's may hold anything, the theme can still be drawn
 	s_ui_palette broken;
@@ -1404,6 +1526,51 @@ FGUI_TEST(ui_style_values) {
 	for (const auto& color : theme.m_colors)
 		for (const float channel : { color.m_r, color.m_g, color.m_b, color.m_a })
 			FGUI_CHECK(channel >= 0.f && channel <= 1.f);
+}
+
+// programs store both numbers. a new one goes to the end, of the enum and of this list
+FGUI_TEST(ui_style_numbers) {
+	constexpr ui_color roles[] = {
+		ui_color::surface_window, ui_color::surface_chrome, ui_color::surface_panel, ui_color::surface_header_top, ui_color::surface_header_bottom,
+		ui_color::surface_inset, ui_color::surface_popup, ui_color::surface_hover, ui_color::surface_control_top, ui_color::surface_control_bottom,
+		ui_color::surface_control_hot_top, ui_color::surface_control_hot_bottom, ui_color::surface_control_down, ui_color::surface_control_off, ui_color::border_subtle,
+		ui_color::border_strong, ui_color::border_control, ui_color::text_primary, ui_color::text_secondary, ui_color::text_muted,
+		ui_color::text_disabled, ui_color::text_on_accent, ui_color::accent, ui_color::accent_deep, ui_color::accent_capture,
+		ui_color::focus_ring, ui_color::selection, ui_color::check_fill, ui_color::nav_selected, ui_color::popup_hover,
+		ui_color::primary_top, ui_color::primary_bottom, ui_color::blade, ui_color::shadow, ui_color::status_success,
+		ui_color::status_warning, ui_color::status_error, ui_color::status_info, ui_color::surface_header_hot_top, ui_color::surface_header_hot_bottom,
+		ui_color::surface_header_glint, ui_color::surface_edit, ui_color::border_button, ui_color::border_check, ui_color::border_check_hot,
+		ui_color::text_header
+	};
+	FGUI_CHECK(std::size(roles) == role_count && default_ui_preset == ui_preset::azure);
+	for (size_t i = 0; i < std::size(roles); ++i) {
+		if (static_cast<size_t>(roles[i]) != i)
+			std::printf("role %zu has the number %d\n", i, int(roles[i]));
+		FGUI_CHECK(static_cast<size_t>(roles[i]) == i);
+	}
+	for (size_t i = 0; i < std::size(presets); ++i)
+		FGUI_CHECK(static_cast<size_t>(presets[i]) == i);
+}
+
+// a palette of the program's own, dark on light
+FGUI_TEST(ui_style_light) {
+	const s_ui_palette palette{ s_color::from_rgba8(0xF4, 0xF5, 0xF7), s_color::from_rgba8(0xEC, 0xEE, 0xF1), s_color::from_rgba8(0xFF, 0xFF, 0xFF), s_color::from_rgba8(0xE6, 0xE8, 0xEC),
+		s_color::from_rgba8(0x1A, 0x1D, 0x23), s_color::from_rgba8(0x25, 0x63, 0xEB), s_color::from_rgba8(0xFF, 0xFF, 0xFF), s_color::from_rgba8(0xB4, 0x23, 0x6C) };
+	const auto theme = make_theme(palette);
+	const auto check = [&](ui_color mark, std::initializer_list<ui_color> planes, double least) {
+		for (const auto plane : planes) {
+			const double ratio = contrast(theme[mark], theme[plane]);
+			if (ratio < least)
+				std::printf("role %d on %d has %.2f\n", int(mark), int(plane), ratio);
+			FGUI_CHECK(ratio >= least);
+		}
+	};
+	check(ui_color::text_header, { ui_color::surface_header_top, ui_color::surface_header_bottom, ui_color::surface_header_glint, ui_color::surface_header_hot_top, ui_color::surface_header_hot_bottom, ui_color::surface_control_down }, 4.5);
+	check(ui_color::border_check, { ui_color::surface_window, ui_color::surface_panel, ui_color::surface_inset, ui_color::surface_popup }, 1.5);
+	check(ui_color::border_check_hot, { ui_color::surface_hover }, 2.);
+	FGUI_CHECK(to_hex(theme[ui_color::text_header]) == 0x1A1D23);
+	for (const auto preset : presets)
+		FGUI_CHECK(to_hex(make_theme(make_palette(preset))[ui_color::text_header]) == (preset == ui_preset::azure ? 0xE2E8F0u : 0xFFFFFFu));
 }
 
 FGUI_TEST(ui_style_contrast) {
@@ -1415,8 +1582,10 @@ FGUI_TEST(ui_style_contrast) {
 			if (ratio < pair.m_least)
 				std::printf("preset %d: role %d on %d has %.2f\n", int(preset), int(pair.m_mark), int(pair.m_plane), ratio);
 			FGUI_CHECK(ratio >= pair.m_least);
-			auto& least = pair.m_least > 4 ? least_text : least_mark;
-			least = std::min(least, ratio);
+			if (pair.m_least >= 3) {
+				auto& least = pair.m_least > 4 ? least_text : least_mark;
+				least = std::min(least, ratio);
+			}
 		}
 	}
 	std::printf("lowest: text %.2f, marks %.2f\n", least_text, least_mark);
@@ -1526,6 +1695,12 @@ FGUI_TEST(ui_paint_items) {
 	c_cpu_stage stage;
 	for (const float scale : line_scales)
 		check_items(stage, scale);
+}
+
+FGUI_TEST(ui_paint_states) {
+	c_cpu_stage stage;
+	for (const float scale : line_scales)
+		check_states(stage, scale);
 }
 
 FGUI_TEST(ui_paint_moving) {

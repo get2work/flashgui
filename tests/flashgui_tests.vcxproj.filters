@@ -39,6 +39,9 @@
     <ClInclude Include="owned_process.h">
       <Filter>cases</Filter>
     </ClInclude>
+    <ClInclude Include="import_hook.h">
+      <Filter>cases</Filter>
+    </ClInclude>
     <ClInclude Include="ui_fixture.h">
       <Filter>cases</Filter>
     </ClInclude>

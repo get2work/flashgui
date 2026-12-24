@@ -84,7 +84,9 @@ namespace {
 				m_ui.button("above", "Above");
 				if (m_shown) {
 					auto locked = m_ui.disabled(m_off);
-					m_trace.add(m_ui.color_field("c", "Color", m_value, m_alpha));
+					const auto result = m_ui.color_field("c", "Color", m_value, m_alpha);
+					FGUI_CHECK(!(result.m_committed && result.m_cancelled));
+					m_trace.add(result);
 				}
 				m_ui.button("below", "Below");
 			};
@@ -891,6 +893,58 @@ FGUI_TEST(ui_color_channel_shown) {
 	}
 }
 
+// the picker moves in the frame of a press on a channel: the press opens the box that it was aimed at, and changes no number
+FGUI_TEST(ui_color_moved_press) {
+	for (const int how : { 0, 1, 2 }) { // a row above is hidden, that while another box is typed in, a wheel turn
+		s_color_stage stage;
+		auto& fixture = stage.m_fixture;
+		bool above = true;
+		stage.m_draw = [&] {
+			if (above)
+				stage.m_ui.button("above", "Above");
+			const auto result = stage.m_ui.color_field("c", "Color", stage.m_value);
+			FGUI_CHECK(!(result.m_committed && result.m_cancelled));
+			stage.m_trace.add(result);
+		};
+		const auto bounds_of = [&](size_t part) {
+			for (const auto& record : stage.m_state.m_last)
+				if (record.m_id == stage.id(part))
+					return record.m_bounds;
+			return s_rectf{};
+		};
+		constexpr size_t r = 5, g = 6;
+		if (how == 2)
+			fixture.m_backend->m_height = 230;
+		stage.open_picker();
+		if (how == 2) {
+			fixture.wheel(mid(stage.part(ui_part::popup)), -5.f);
+			stage.frame(2);
+		}
+		if (how == 1) {
+			stage.click(mid(bounds_of(r)));
+			stage.type("136");
+			stage.frame();
+		}
+		const auto start = stage.m_value;
+		const auto at = mid(bounds_of(g));
+		if (how == 2)
+			fixture.wheel(at, 5.f);
+		fixture.down(at);
+		above = how == 2;
+		stage.frame();
+		FGUI_CHECK(!bounds_of(g).empty() && !bounds_of(g).contains(at) && stage.m_state.m_exclusive.m_id == stage.id(g));
+		FGUI_CHECK(stage.m_value.m_g == start.m_g && byte_of(stage.m_value.m_r) == (how == 1 ? 136 : 200) && stage.m_trace.is(how == 1, how == 1, 0));
+		fixture.move({ at.m_x + 9.f, at.m_y });
+		stage.frame();
+		fixture.up({ at.m_x + 9.f, at.m_y });
+		stage.frame(2);
+		FGUI_CHECK(stage.m_value.m_g == start.m_g && stage.m_trace.is(how == 1, how == 1, 0) && !stage.m_state.m_drag.m_id);
+		stage.type("7");
+		stage.press(VK_RETURN);
+		FGUI_CHECK(byte_of(stage.m_value.m_g) == 7 && stage.m_trace.is(1 + (how == 1), 1 + (how == 1), 0) && !stage.m_lost && stage.open() == 1);
+	}
+}
+
 // alpha is switched off under a change of it: back to before, and told
 FGUI_TEST(ui_color_alpha_off) {
 	const s_color start{ 0.7001f, 0.3003f, 0.2002f, 0.5005f };
@@ -963,7 +1017,7 @@ FGUI_TEST(ui_color_final) {
 		else
 			fixture.m_input.clear_for(input_cancel::focus_loss);
 		stage.frame(3);
-		FGUI_CHECK(is_rgb(stage.m_value, 1, 136, 3) && stage.m_trace.m_committed == 1 && stage.m_lost == 0 && stage.m_state.m_delayed_count == 0);
+		FGUI_CHECK(is_rgb(stage.m_value, 1, 136, 3) && stage.m_trace.m_committed == 1 && stage.m_lost == 0 && stage.m_state.m_delayed.empty());
 	}
 	// the mouse lost there: the popup stays, but the press that waited is gone
 	{
@@ -973,7 +1027,7 @@ FGUI_TEST(ui_color_final) {
 		fixture.down(inside(stage.square(), 0.5f, 0.5f));
 		fixture.m_input.cancel(input_cancel::capture_loss);
 		stage.frame(3);
-		FGUI_CHECK(is_rgb(stage.m_value, 1, 136, 3) && stage.m_trace.is(1, 1, 0) && stage.open() == 1 && stage.m_state.m_delayed_count == 0);
+		FGUI_CHECK(is_rgb(stage.m_value, 1, 136, 3) && stage.m_trace.is(1, 1, 0) && stage.open() == 1 && stage.m_state.m_delayed.empty());
 	}
 	// a program that sleeps is woken for the press that waits, without anything else that moves
 	{
@@ -1221,6 +1275,7 @@ namespace {
 				if (m_shown) {
 					auto locked = m_ui.disabled(m_off);
 					const auto result = m_ui.keybind("k", "Shortcut", m_value, m_desc);
+					FGUI_CHECK(!(result.m_committed && result.m_cancelled));
 					m_trace.add(result);
 					m_contexts += result.m_context;
 				}
@@ -1578,7 +1633,9 @@ FGUI_TEST(ui_key_order) {
 		fixture.key(VK_RETURN);
 		fixture.key('N');
 		stage.frame();
-		FGUI_CHECK(stage.has('N') && stage.used() == "111111" && !stage.records());
+		FGUI_CHECK(stage.has('M') && stage.used() == "111111" && !stage.records());
+		stage.frame(); // the second one is told of by the next call
+		FGUI_CHECK(stage.has('N') && !stage.records());
 	}
 	// into a text field below it
 	{
@@ -1635,6 +1692,972 @@ FGUI_TEST(ui_key_order) {
 		FGUI_CHECK(value.m_key == 'K' && !value.m_modifiers);
 		FGUI_CHECK(stage.used() == "1111" && !stage.open());
 	}
+}
+
+// one call tells of one recording. what begins after that waits for the next call, with all that belongs to it
+FGUI_TEST(ui_key_one_report) {
+	const auto focus_on = [](s_key_stage& stage, const char* key) { return stage.m_state.m_focus == c_ui_key(key).hash(scope_hash("w", 0)); };
+	const auto all_used = [](s_stage& stage) { return stage.used().find('0') == std::string::npos; };
+	const auto rests = [](s_stage& stage) { return !stage.m_state.m_exclusive.m_id && !waits(stage.m_state, c_ui_key("k").hash(scope_hash("w", 0))) && !stage.m_state.m_ui_buttons; };
+	// recorded, begun again, and ended by a click
+	{
+		s_key_stage stage;
+		auto& fixture = stage.m_fixture;
+		fixture.click(stage.box());
+		fixture.key(VK_RETURN);
+		fixture.key(VK_RETURN);
+		fixture.click(stage.box());
+		stage.frame();
+		FGUI_CHECK(stage.has(VK_RETURN) && stage.m_trace.is(1, 1, 0, 1) && all_used(stage) && stage.m_ui.output().m_redraw_after == 0.f);
+		stage.frame();
+		FGUI_CHECK(stage.has(VK_RETURN) && stage.m_trace.is(1, 1, 1, 2));
+		stage.frame(3);
+		FGUI_CHECK(rests(stage) && stage.m_trace.is(1, 1, 1, 2) && !stage.m_lost);
+	}
+	// with the keyboard from the frame before
+	{
+		s_key_stage stage;
+		auto& fixture = stage.m_fixture;
+		stage.record();
+		fixture.key('K');
+		fixture.key(VK_RETURN);
+		fixture.key('N');
+		fixture.key(VK_RETURN); // and a third one
+		fixture.key_down(VK_CONTROL);
+		fixture.key_down('P');
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && stage.m_trace.is(1, 1, 0) && all_used(stage));
+		stage.frame();
+		FGUI_CHECK(stage.has('N') && stage.m_trace.is(2, 2, 0, 1));
+		stage.frame();
+		FGUI_CHECK(stage.has('N') && stage.records() && stage.m_trace.is(2, 2, 0, 2));
+		fixture.key_up('P');
+		fixture.key_up(VK_CONTROL);
+		stage.frame();
+		FGUI_CHECK(stage.has('P', modifier_ctrl) && stage.m_trace.is(3, 3, 0, 2) && all_used(stage) && rests(stage) && !stage.press('P'));
+	}
+	// cancelled, and begun again
+	{
+		s_key_stage stage;
+		auto& fixture = stage.m_fixture;
+		fixture.click(stage.box());
+		fixture.key(VK_ESCAPE);
+		fixture.click(stage.box());
+		fixture.key('N');
+		stage.frame();
+		FGUI_CHECK(stage.has('Q', modifier_ctrl) && stage.m_trace.is(0, 0, 1, 1) && all_used(stage));
+		stage.frame();
+		FGUI_CHECK(stage.has('N') && stage.m_trace.is(1, 1, 1, 2) && rests(stage));
+	}
+	// by the pointer: the keys and buttons after the second click are not the host's, also when they stay down
+	{
+		s_key_stage stage;
+		auto& fixture = stage.m_fixture;
+		const auto twice = [&] {
+			stage.m_value = { 'Q', 0 }; // the same one again is no change, so nothing is told and nothing has to wait
+			stage.m_trace = {};
+			fixture.click(stage.box());
+			fixture.key('K');
+			fixture.click(stage.box());
+		};
+		twice();
+		fixture.key_down('N');
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && all_used(stage));
+		fixture.key_down('N', 0, true);
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && stage.records() && all_used(stage));
+		fixture.key_up('N');
+		stage.frame();
+		FGUI_CHECK(stage.has('N') && all_used(stage) && stage.m_trace.is(2, 2, 0, 2) && !stage.press('N'));
+
+		twice();
+		fixture.down(nowhere, 2);
+		stage.frame();
+		FGUI_CHECK(all_used(stage) && stage.m_ui.output().m_wants_mouse);
+		fixture.up(nowhere, 2);
+		stage.frame();
+		FGUI_CHECK(stage.has(VK_MBUTTON) && all_used(stage) && rests(stage) && !stage.m_ui.output().m_wants_mouse);
+
+		// what follows the second one: Tab goes on, a letter is not given to anybody a frame late
+		twice();
+		fixture.key('N');
+		fixture.key_down('Z');
+		fixture.key(VK_TAB);
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && focus_on(stage, "k") && all_used(stage));
+		stage.frame();
+		FGUI_CHECK(stage.has('N') && focus_on(stage, "below"));
+		fixture.key_up('Z');
+		stage.frame();
+		FGUI_CHECK(all_used(stage));
+
+		// the same with a button that stays down
+		twice();
+		fixture.key('N');
+		fixture.down(nowhere, 2);
+		stage.frame(2);
+		FGUI_CHECK(stage.has('N') && stage.m_ui.output().m_wants_mouse);
+		fixture.up(nowhere, 2);
+		stage.frame();
+		FGUI_CHECK(stage.used() == "1" && rests(stage));
+
+		// a third one after a click elsewhere: each has its call, and none is missing
+		twice();
+		fixture.click(fixture.middle(ui_part::button, 1));
+		fixture.click(stage.box());
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && stage.m_trace.is(1, 1, 0, 1) && all_used(stage));
+		stage.frame(3);
+		FGUI_CHECK(stage.has('K') && stage.m_trace.is(1, 1, 1, 3) && stage.records());
+		fixture.key('N');
+		stage.frame();
+		FGUI_CHECK(stage.has('N') && stage.m_trace.is(2, 2, 1, 3) && rests(stage));
+
+		// Escape belongs to the second one, the next is the host's
+		twice();
+		fixture.key(VK_ESCAPE);
+		stage.frame(2);
+		FGUI_CHECK(stage.has('K') && stage.m_trace.is(1, 1, 1, 2) && rests(stage) && !stage.press(VK_ESCAPE));
+
+		// a click elsewhere ends it, and does what it does once
+		twice();
+		stage.m_others = 0;
+		fixture.click(fixture.middle(ui_part::button, 1));
+		fixture.key_down('Z');
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && focus_on(stage, "below") && stage.used().back() == '0');
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && stage.m_trace.m_cancelled == 1 && stage.m_others == 1 && focus_on(stage, "below") && rests(stage));
+		fixture.key_up('Z');
+		stage.frame();
+		FGUI_CHECK(stage.used() == "0");
+
+		// the focus lost: what comes after it is not for the recording
+		twice();
+		fixture.m_input.clear_for(input_cancel::focus_loss);
+		fixture.key('Z');
+		stage.frame();
+		FGUI_CHECK(stage.used().substr(stage.used().size() - 2) == "00");
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && stage.m_trace.m_cancelled == 1 && rests(stage));
+
+		// not called any more: nothing waits for ever
+		twice();
+		fixture.key('N');
+		stage.frame();
+		stage.m_shown = false;
+		stage.frame();
+		stage.m_shown = true;
+		stage.frame(2);
+		FGUI_CHECK(stage.has('K') && rests(stage));
+	}
+	// a Tab after the second one opened a text field: that keeps the focus and gets what is typed
+	{
+		s_stage stage;
+		s_ui_shortcut value{ 'Q', 0 };
+		std::string name = "old";
+		s_ui_trace trace;
+		stage.m_draw = [&] {
+			trace.add(stage.m_ui.keybind("k", {}, value));
+			stage.m_ui.text_field("t", {}, name);
+		};
+		stage.m_fixture.settle(stage);
+		const auto box = mid(stage.part(ui_part::field, 0));
+		stage.m_fixture.click(box);
+		stage.m_fixture.key('K');
+		stage.m_fixture.click(box);
+		stage.m_fixture.key(VK_TAB);
+		stage.type("ne");
+		stage.frame(2);
+		FGUI_CHECK(value.m_key == 'K' && trace.is(1, 1, 1, 2) && stage.m_state.m_focus == c_ui_key("t").hash(scope_hash("w", 0)));
+		stage.type("w");
+		stage.press(VK_RETURN);
+		FGUI_CHECK(name == "new" && value.m_key == 'K' && rests(stage));
+	}
+	// in a popup inside of a popup, Escape after the second one closes one of them, not two
+	for (const bool began : { true, false }) {
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		auto& ui = stage.m_ui;
+		s_ui_shortcut value{ 'Q', 0 };
+		stage.m_draw = [&] {
+			if (ui.button("o", "Open").m_activated)
+				ui.open_popup("p");
+			if (auto outer = ui.popup("p")) {
+				if (ui.button("i", "Inner").m_activated)
+					ui.open_popup("q");
+				if (auto inner = ui.popup("q"))
+					ui.keybind("k", {}, value);
+			}
+		};
+		fixture.settle(stage);
+		stage.click(mid(stage.part(ui_part::button)));
+		stage.frame(3);
+		fixture.key(VK_RETURN); // the focus is on the button in it
+		stage.frame(4);
+		FGUI_CHECK(stage.open() == 2);
+		const auto box = mid(stage.part(ui_part::field));
+		if (began)
+			stage.click(box);
+		else
+			fixture.click(box);
+		fixture.key('K');
+		fixture.key(VK_RETURN);
+		fixture.key('N');
+		fixture.key(VK_ESCAPE);
+		stage.frame();
+		FGUI_CHECK(value.m_key == 'K' && all_used(stage));
+		stage.frame(3);
+		FGUI_CHECK(stage.open() == 1 && rests(stage) && (!began || value.m_key == 'N'));
+	}
+}
+
+// several boxes that begin within one frame: the last one that was asked for records, and only that one has the keyboard
+FGUI_TEST(ui_key_slots) {
+	for (const bool backwards : { false, true })
+		for (const bool third : { false, true }) { // it still has something to say from the frame before
+			s_stage stage;
+			auto& fixture = stage.m_fixture;
+			auto& ui = stage.m_ui;
+			s_ui_shortcut values[3] = { { 'A', 0 }, { 'B', 0 }, { 'C', 0 } };
+			s_ui_trace traces[3];
+			const auto box = [&](size_t i) { return mid(stage.part(ui_part::field, backwards ? 2 - i : i)); };
+			const auto id = [](size_t i) { return c_ui_key(i).hash(scope_hash("w", 0)); };
+			stage.m_draw = [&] {
+				for (size_t n = 0; n < 3; ++n) {
+					const size_t i = backwards ? 2 - n : n;
+					traces[i].add(ui.keybind(i, {}, values[i]));
+				}
+			};
+			fixture.settle(stage);
+			if (third) {
+				stage.click(box(2));
+				fixture.key_down('N');
+				stage.frame();
+				fixture.key_up('N');
+				fixture.click(box(1));
+			} else {
+				stage.click(box(1));
+				stage.press(VK_ESCAPE);
+				fixture.key(VK_RETURN);
+			}
+			for (auto& trace : traces)
+				trace = {};
+			fixture.click(box(0));
+			stage.frame(4);
+			FGUI_CHECK(stage.m_state.m_exclusive.m_id == id(0) && traces[0].is(0, 0, 0, 1) && traces[1].is(0, 0, 1, 1) && values[2].m_key == (third ? 'N' : 'C'));
+			FGUI_CHECK(fixture.part(ui_part::field, backwards ? 2 : 0).m_selected && !fixture.part(ui_part::field, 1).m_selected);
+			FGUI_CHECK(stage.press('K') && values[0].m_key == 'K' && values[1].m_key == 'B' && !stage.m_state.m_exclusive.m_id && !stage.press('K'));
+		}
+}
+
+// the same key or button once more behind the one that was recorded a frame late: its release is not the host's
+FGUI_TEST(ui_key_again) {
+	s_key_stage stage;
+	auto& fixture = stage.m_fixture;
+	for (const bool button : { false, true })
+		for (const bool held : { true, false }) {
+			stage.m_value = { 'Q', 0 };
+			stage.m_trace = {};
+			fixture.click(stage.box());
+			fixture.key('K');
+			fixture.click(stage.box());
+			for (int i = 0; i < 2; ++i) {
+				if (button)
+					fixture.down(nowhere, 2);
+				else
+					fixture.key_down('N');
+				if (i && held)
+					break;
+				if (button)
+					fixture.up(nowhere, 2);
+				else
+					fixture.key_up('N');
+			}
+			stage.frame();
+			FGUI_CHECK(stage.has('K') && stage.used().find('0') == std::string::npos);
+			stage.frame();
+			FGUI_CHECK(stage.has(button ? uint8_t(VK_MBUTTON) : uint8_t('N')) && stage.m_trace.is(2, 2, 0, 2));
+			if (held) {
+				if (button)
+					fixture.up(nowhere, 2);
+				else
+					fixture.key_up('N');
+				stage.frame();
+				FGUI_CHECK(stage.used() == "1");
+			}
+			FGUI_CHECK(stage.m_state.m_key_owners['N'] == ui_nobody && !stage.m_state.m_ui_buttons);
+			// and from here on both are
+			fixture.key('N');
+			fixture.down(nowhere, 2);
+			fixture.up(nowhere, 2);
+			stage.frame();
+			FGUI_CHECK(stage.used() == "0000");
+		}
+}
+
+// pressed again in the same frame, but behind the recording: who got that press gets its release as well
+FGUI_TEST(ui_key_again_elsewhere) {
+	const auto last_used = [](const s_stage& stage) { return stage.used().back() == '1'; };
+	{
+		s_key_stage stage;
+		auto& fixture = stage.m_fixture;
+		const auto below = fixture.middle(ui_part::button, 1);
+		const auto release = [&](bool used) {
+			stage.frame();
+			FGUI_CHECK(last_used(stage) == used);
+		};
+		// for the host
+		fixture.click(stage.box());
+		fixture.key('N');
+		fixture.key_down('N');
+		stage.frame();
+		FGUI_CHECK(stage.has('N') && !last_used(stage));
+		fixture.key_up('N');
+		release(false);
+
+		// a button: the ui holds nothing, and the host goes on having it over the ui
+		fixture.click(stage.box());
+		fixture.down(nowhere, 2);
+		fixture.up(nowhere, 2);
+		stage.frame();
+		FGUI_CHECK(stage.has(VK_MBUTTON) && !stage.m_ui.output().m_wants_mouse);
+		fixture.click(stage.box());
+		fixture.down(nowhere, 2);
+		fixture.up(nowhere, 2);
+		fixture.down(nowhere, 2);
+		fixture.move(below);
+		stage.frame();
+		FGUI_CHECK(!stage.m_ui.output().m_wants_mouse);
+		fixture.up(below, 2);
+		release(false);
+
+		// first one for the host, then one for the ui
+		stage.record();
+		fixture.key('K');
+		fixture.down(nowhere, 2);
+		fixture.up(nowhere, 2);
+		fixture.move(below);
+		stage.frame();
+		FGUI_CHECK(stage.has('K') && stage.m_ui.output().m_wants_mouse);
+		stage.record();
+		fixture.key('K');
+		fixture.down(nowhere, 2);
+		fixture.up(nowhere, 2);
+		fixture.down(below, 2);
+		stage.frame();
+		FGUI_CHECK(last_used(stage) && stage.m_ui.output().m_wants_mouse);
+		fixture.up(below, 2);
+		release(true);
+
+		// one that waited a frame and is up already, and a new one for the host
+		stage.m_value = { 'Q', 0 };
+		fixture.click(stage.box());
+		fixture.key('K');
+		fixture.click(stage.box());
+		fixture.key('N');
+		fixture.key('Z');
+		stage.frame();
+		fixture.key_down('Z');
+		stage.frame();
+		FGUI_CHECK(stage.has('N') && !last_used(stage));
+		fixture.key_up('Z');
+		release(false);
+
+		// lost within the frame: with the focus all of them, with the mouse only its buttons
+		fixture.click(stage.box());
+		fixture.key_down('N');
+		fixture.m_input.clear_for(input_cancel::focus_loss);
+		stage.frame();
+		FGUI_CHECK(!stage.records() && stage.m_state.m_key_owners['N'] == ui_nobody);
+		stage.m_value = { 'Q', 0 };
+		stage.m_trace = {};
+		fixture.click(stage.box());
+		fixture.down(nowhere, 2);
+		fixture.m_input.cancel(input_cancel::capture_loss);
+		stage.frame();
+		FGUI_CHECK(!stage.records() && !stage.m_state.m_exclusive.m_id && !stage.m_ui.output().m_wants_mouse && stage.m_trace.is(0, 0, 1, 1));
+		fixture.down(nowhere, 1); // the host's
+		stage.frame();
+		fixture.key(VK_RETURN);
+		fixture.key_down('N');
+		fixture.m_input.cancel(input_cancel::capture_loss);
+		stage.frame();
+		FGUI_CHECK(stage.records());
+		fixture.key_up('N');
+		release(true);
+		FGUI_CHECK(stage.has('N') && !stage.records());
+	}
+	// for the area around it, that scrolls
+	{
+		s_key_stage stage;
+		auto& fixture = stage.m_fixture;
+		stage.m_draw = [&stage, draw = stage.m_draw] {
+			draw();
+			for (int i = 0; i < 20; ++i)
+				stage.m_ui.label("x");
+		};
+		stage.frame(3);
+		fixture.click(stage.box());
+		fixture.key(VK_NEXT);
+		fixture.key_down(VK_NEXT);
+		stage.frame();
+		FGUI_CHECK(stage.has(VK_NEXT) && last_used(stage));
+		fixture.key_up(VK_NEXT);
+		stage.frame();
+		FGUI_CHECK(last_used(stage) && !stage.press(VK_F1));
+	}
+	// for a text field that Tab opened after the first one
+	{
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		s_ui_shortcut value{ 'Q', 0 };
+		std::string name = "old";
+		stage.m_draw = [&] {
+			stage.m_ui.keybind("k", {}, value);
+			stage.m_ui.text_field("t", {}, name);
+		};
+		fixture.settle(stage);
+		stage.click(mid(stage.part(ui_part::field, 0)));
+		fixture.key('K');
+		fixture.key('N');
+		fixture.key(VK_TAB);
+		fixture.key_down('N');
+		stage.frame();
+		FGUI_CHECK(value.m_key == 'K' && stage.used() == "1100111");
+		fixture.key_up('N');
+		stage.frame();
+		FGUI_CHECK(stage.used() == "1");
+	}
+}
+
+// asked by the program, without a loop over the events
+FGUI_TEST(ui_shortcut_pressed) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.m_ui;
+	s_ui_shortcut value{ 'K', modifier_ctrl }, recorded{ 'Q', 0 };
+	std::string text = "old";
+	int fired = 0, asked = 1;
+	bool modal = true;
+	FGUI_CHECK(!ui.shortcut_pressed(value)); // before the first frame
+	stage.m_draw = [&] {
+		ui.keybind("k", {}, recorded);
+		ui.text_field("t", {}, text);
+		if (ui.button("o", "Open").m_activated)
+			ui.open_popup("p");
+		s_ui_popup_desc desc;
+		desc.m_modal = modal;
+		if (auto popup = ui.popup("p", desc))
+			ui.button("x", "Close");
+		for (int i = 0; i < asked; ++i)
+			fired += ui.shortcut_pressed(value);
+	};
+	fixture.settle(stage);
+	const auto fires = [&] { return std::exchange(fired, 0); };
+	const auto none_used = [&] { return stage.used().find('1') == std::string::npos; };
+
+	// once, with exactly these modifiers, also over several frames and asked several times
+	asked = 2;
+	fixture.key_down(VK_LCONTROL);
+	fixture.key_down('K');
+	stage.frame();
+	FGUI_CHECK(fires() == 1 && stage.used() == "01");
+	fixture.key_down('K', 0, true);
+	stage.frame(2);
+	FGUI_CHECK(!fires());
+	fixture.key_down('K', 0, true);
+	fixture.key_up('K');
+	stage.frame();
+	FGUI_CHECK(!fires() && stage.used() == "11");
+	fixture.key('K');
+	stage.frame();
+	FGUI_CHECK(fires() == 1 && stage.used() == "11");
+	fixture.key_down(VK_SHIFT);
+	fixture.key('K');
+	stage.frame();
+	FGUI_CHECK(!fires() && none_used());
+	fixture.key_up(VK_SHIFT);
+	fixture.key_up(VK_LCONTROL);
+	fixture.key('K');
+	stage.frame();
+	FGUI_CHECK(!fires() && none_used());
+
+	// held already when ctrl joins it: that is no press
+	fixture.key_down('K');
+	stage.frame();
+	fixture.key_down(VK_CONTROL);
+	fixture.key_down('K', 0, true);
+	stage.frame();
+	FGUI_CHECK(!fires() && none_used());
+	fixture.key_up(VK_CONTROL);
+	fixture.key_up('K');
+	stage.frame();
+
+	// its text belongs to it, that of another key does not
+	value = { 'K', 0 };
+	fixture.key_down('K');
+	stage.type("k");
+	fixture.key_down('J');
+	stage.type("j");
+	fixture.key_up('K');
+	fixture.key_up('J');
+	stage.frame();
+	FGUI_CHECK(fires() == 1 && stage.used() == "110010");
+	// the focus lost while it is down
+	fixture.key_down('K');
+	fixture.m_input.clear_for(input_cancel::focus_loss);
+	stage.frame();
+	fires();
+	fixture.key('K', modifier_alt);
+	stage.frame();
+	FGUI_CHECK(!fires() && stage.used() == "00");
+
+	// ctrl alone, and nothing at all
+	value = { VK_CONTROL, 0 };
+	fixture.key(VK_RCONTROL);
+	stage.frame();
+	FGUI_CHECK(fires() == 1);
+	fixture.key_down(VK_SHIFT);
+	fixture.key(VK_RCONTROL);
+	fixture.key_up(VK_SHIFT);
+	stage.frame();
+	FGUI_CHECK(!fires());
+	value = {};
+	fixture.key('K');
+	stage.frame();
+	FGUI_CHECK(!fires() && none_used());
+
+	// what the ui has: typed, recorded, on a focused button
+	value = { 'K', 0 };
+	stage.click(mid(stage.part(ui_part::field, 1)));
+	fixture.key_down('K');
+	stage.type("k");
+	fixture.key_up('K');
+	stage.frame();
+	stage.press(VK_RETURN);
+	FGUI_CHECK(!fires() && text.find('k') != std::string::npos);
+	// it has the focus still and opens by what is typed, also if the text comes a frame after its key
+	FGUI_CHECK(!stage.m_state.m_exclusive.m_id);
+	fixture.key_down('K');
+	stage.frame();
+	FGUI_CHECK(!fires());
+	stage.type("k");
+	fixture.key_up('K');
+	stage.frame();
+	FGUI_CHECK(!fires() && stage.m_state.m_exclusive.m_id && stage.press(VK_ESCAPE));
+	for (const auto& other : { s_ui_shortcut{ VK_F5, 0 }, s_ui_shortcut{ 'K', modifier_ctrl } }) { // by these nothing is typed
+		value = other;
+		fixture.key(other.m_key, other.m_modifiers);
+		stage.frame();
+		FGUI_CHECK(fires() == 1);
+	}
+	value = { 'K', 0 };
+	stage.click(mid(stage.part(ui_part::field, 0)));
+	fixture.key_down('K');
+	stage.frame(2);
+	fixture.key_up('K');
+	stage.frame(2);
+	FGUI_CHECK(!fires() && recorded.m_key == 'K');
+	fixture.key('K');
+	stage.frame();
+	FGUI_CHECK(fires() == 1);
+	fixture.click(mid(stage.part(ui_part::field, 0))); // all of it in one frame
+	fixture.key('K');
+	stage.frame();
+	FGUI_CHECK(!fires() && !stage.m_state.m_exclusive.m_id);
+	value = { VK_RETURN, 0 };
+	stage.press(VK_RETURN); // records it
+	stage.press(VK_RETURN);
+	FGUI_CHECK(!fires() && recorded.m_key == VK_RETURN);
+
+	// behind a dialog not, beside a popup that is none
+	value = { 'K', 0 };
+	for (const bool dialog : { true, false }) {
+		modal = dialog;
+		stage.click(mid(stage.part(ui_part::button, 0)));
+		stage.frame(3);
+		FGUI_CHECK(stage.open() == 1);
+		fixture.key('K');
+		stage.frame();
+		FGUI_CHECK(fires() == (dialog ? 0 : 1));
+		stage.press(VK_ESCAPE);
+		stage.frame(20);
+	}
+
+	// the buttons: beside the ui. the program goes on getting the movement, and not the release
+	value = { VK_XBUTTON1, modifier_ctrl };
+	fixture.key_down(VK_CONTROL);
+	fixture.move(nowhere);
+	stage.frame();
+	fixture.down(nowhere, 3);
+	stage.frame();
+	FGUI_CHECK(fires() == 1 && stage.used() == "1" && !ui.output().m_wants_mouse);
+	fixture.move({ nowhere.m_x - 9.f, nowhere.m_y });
+	stage.frame();
+	FGUI_CHECK(stage.used() == "0" && !ui.output().m_wants_mouse);
+	fixture.up({ nowhere.m_x - 9.f, nowhere.m_y }, 3);
+	stage.frame();
+	FGUI_CHECK(!fires() && stage.used() == "1");
+	fixture.down({ nowhere.m_x - 9.f, nowhere.m_y }, 3);
+	fixture.up({ nowhere.m_x - 9.f, nowhere.m_y }, 3);
+	stage.frame();
+	FGUI_CHECK(fires() == 1 && stage.used() == "11");
+	fixture.click(mid(stage.part(ui_part::button, 0))); // the pointer over the ui
+	stage.frame(3);
+	stage.press(VK_ESCAPE);
+	stage.frame(20);
+	fixture.down(mid(stage.part(ui_part::button, 0)), 3);
+	fixture.up(mid(stage.part(ui_part::button, 0)), 3);
+	stage.frame();
+	FGUI_CHECK(!fires());
+	fixture.key_up(VK_CONTROL);
+
+	// the left button is none that can be recorded
+	value = { VK_XBUTTON2, 0 };
+	fixture.click(nowhere);
+	stage.frame();
+	FGUI_CHECK(!fires() && none_used());
+
+	// a release that belongs to another press: nobody asked meanwhile, or the button was lost, in a later frame or in the same one
+	const s_ui_shortcut middle{ VK_MBUTTON, 0 };
+	for (const int how : { 0, 1, 2 }) {
+		value = middle;
+		fixture.down(nowhere, 2);
+		if (how == 2)
+			fixture.m_input.cancel(input_cancel::capture_loss);
+		stage.frame();
+		FGUI_CHECK(fires() == 1);
+		if (how == 1)
+			fixture.m_input.cancel(input_cancel::capture_loss);
+		if (how == 0) {
+			fixture.up(nowhere, 2);
+			asked = 0;
+		}
+		value = { 'X', 0 };
+		stage.frame();
+		fixture.down(nowhere, 2);
+		stage.frame();
+		asked = 2;
+		fixture.up(nowhere, 2);
+		stage.frame();
+		FGUI_CHECK(!fires() && stage.used() == "0");
+	}
+	FGUI_CHECK(ui.stats().m_problem_count == 0);
+
+	// a number box takes no letters, a list jumps to them
+	s_stage controls;
+	float number = 5.f;
+	int index = 0, letters = 0, digits = 0;
+	controls.m_draw = [&] {
+		controls.m_ui.slider("n", {}, number);
+		controls.m_ui.list_box("l", index, { "a", "k" });
+		letters += controls.m_ui.shortcut_pressed({ 'K', 0 });
+		digits += controls.m_ui.shortcut_pressed({ '7', 0 });
+	};
+	controls.m_fixture.settle(controls);
+	const auto types = [&](uint8_t key, std::string_view typed) {
+		controls.m_fixture.key_down(key);
+		controls.type(typed);
+		controls.m_fixture.key_up(key);
+		controls.frame();
+	};
+	const auto on = [&](const char* key) { return controls.m_state.m_focus == c_ui_key(key).hash(scope_hash("w", 0)); };
+	controls.press(VK_TAB);
+	FGUI_CHECK(on("n") && !controls.m_state.m_exclusive.m_id);
+	types('K', "k");
+	FGUI_CHECK(letters == 1 && !controls.m_state.m_exclusive.m_id);
+	types('7', "7");
+	FGUI_CHECK(digits == 0 && controls.m_state.m_exclusive.m_id && controls.press(VK_ESCAPE) && number == 5.f);
+	controls.press(VK_TAB);
+	FGUI_CHECK(on("l"));
+	types('K', "k");
+	FGUI_CHECK(letters == 1 && index == 1);
+}
+
+// told of when it is let go of, and only if it was pressed for itself. that is how keybind records it
+FGUI_TEST(ui_shortcut_modifier) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.m_ui;
+	s_ui_shortcut recorded{ 'Q', 0 }, wanted{ VK_CONTROL, 0 };
+	std::string text = "old";
+	int fired = 0, shifts = 0, alts = 0, chords = 0;
+	bool modal = false, opens = false, types = false;
+	stage.m_draw = [&] {
+		ui.keybind("k", {}, recorded);
+		ui.text_field("t", {}, text);
+		if (std::exchange(opens, false))
+			ui.open_popup("p");
+		s_ui_popup_desc desc;
+		desc.m_modal = modal;
+		if (auto popup = ui.popup("p", desc)) {
+			if (types)
+				ui.text_field("f", {}, text);
+			ui.button("x", "Close");
+		}
+		for (int i = 0; i < 2; ++i) { // asked again it is false
+			fired += ui.shortcut_pressed(wanted);
+			shifts += ui.shortcut_pressed({ VK_SHIFT, 0 });
+			alts += ui.shortcut_pressed({ VK_MENU, 0 });
+			chords += ui.shortcut_pressed({ 'K', modifier_ctrl });
+		}
+	};
+	fixture.settle(stage);
+	const auto fires = [&] { return std::exchange(fired, 0); };
+	const auto others = [&] { return std::exchange(shifts, 0) + std::exchange(alts, 0) + std::exchange(chords, 0); };
+
+	for (const bool together : { false, true }) { // all of it in one frame, or each in its own
+		const auto next = [&] {
+			if (!together)
+				stage.frame();
+		};
+		const auto tap = [&](const std::function<void()>& between, uint8_t key = VK_CONTROL) {
+			fixture.key_down(key);
+			next();
+			const int early = together ? 0 : fires();
+			between();
+			next();
+			fixture.key_up(key);
+			stage.frame();
+			FGUI_CHECK(!early && stage.used().find('1') == std::string::npos); // the program was told of the press, so it needs the release
+			return fires();
+		};
+		FGUI_CHECK(tap([] {}) == 1 && tap([] {}, VK_RCONTROL) == 1 && !others());
+		FGUI_CHECK(tap([&] {
+			fixture.key_down(VK_CONTROL, 0, true);
+			fixture.move({ nowhere.m_x - (together ? 3.f : 5.f), nowhere.m_y });
+		}) == 1);
+		FGUI_CHECK(tap([] {}, VK_SHIFT) == 0 && others() == 1);
+		wanted = { VK_LCONTROL, modifier_ctrl }; // the same one
+		FGUI_CHECK(tap([] {}) == 1);
+		wanted = { VK_CONTROL, modifier_shift }; // nobody can record that
+		FGUI_CHECK(tap([] {}) == 0);
+		fixture.key_down(VK_SHIFT);
+		FGUI_CHECK(tap([] {}) == 0);
+		fixture.key_up(VK_SHIFT);
+		stage.frame();
+		wanted = { VK_CONTROL, 0 };
+		FGUI_CHECK(!fires() && !others());
+
+		// not with something else, and the next time again
+		FGUI_CHECK(tap([&] { fixture.key('C'); }) == 0 && tap([] {}) == 1);
+		FGUI_CHECK(tap([&] { fixture.wheel(nowhere, 1.f); }) == 0 && tap([] {}) == 1);
+		FGUI_CHECK(tap([&] { fixture.click(nowhere); }) == 0 && tap([] {}) == 1);
+		FGUI_CHECK(tap([&] { fixture.key(VK_SHIFT); }) == 0 && tap([] {}) == 1 && !others());
+		// AltGr, and two that overlap
+		FGUI_CHECK(tap([&] { fixture.key_down(VK_MENU); }) == 0);
+		fixture.key_up(VK_MENU);
+		stage.frame();
+		FGUI_CHECK(!fires() && !others());
+
+		// the key was there before: only its repeats come
+		fixture.key_down('J');
+		FGUI_CHECK(tap([&] { fixture.key_down('J', 0, true); }) == 1);
+		fixture.key_up('J');
+		stage.frame();
+
+		// the mouse lost, and the focus: its release does not come then, and it is a new one afterwards
+		fixture.down(nowhere, 2);
+		FGUI_CHECK(tap([&] { fixture.m_input.cancel(input_cancel::capture_loss); }) == 0);
+		fixture.up(nowhere, 2);
+		stage.frame();
+		FGUI_CHECK(tap([&] { fixture.m_input.clear_for(input_cancel::focus_loss); }) == 0 && tap([] {}) == 1);
+	}
+	// with a key it is that shortcut and no other
+	fixture.key_down(VK_CONTROL);
+	fixture.key('K');
+	fixture.key_up(VK_CONTROL);
+	stage.frame();
+	FGUI_CHECK(!fires() && others() == 1 && stage.used() == "0110");
+
+	// a frame that the ui did not see, with something in it
+	fixture.key_down(VK_CONTROL);
+	stage.frame();
+	fixture.key('C');
+	fixture.frame_without_ui();
+	fixture.key_up(VK_CONTROL);
+	stage.frame();
+	FGUI_CHECK(!fires());
+
+	// what the ui has: recorded, typed, behind a dialog
+	stage.click(mid(stage.part(ui_part::field, 0)));
+	fixture.key(VK_CONTROL);
+	stage.frame(2);
+	FGUI_CHECK(!fires() && recorded == (s_ui_shortcut{ VK_CONTROL, 0 }));
+	stage.click(mid(stage.part(ui_part::field, 1)));
+	fixture.key(VK_CONTROL);
+	stage.frame();
+	FGUI_CHECK(!fires() && stage.m_state.m_exclusive.m_id);
+	stage.press(VK_RETURN);
+	modal = opens = true;
+	stage.frame(3);
+	FGUI_CHECK(stage.open() == 1);
+	fixture.key(VK_CONTROL);
+	stage.frame();
+	FGUI_CHECK(!fires());
+	stage.press(VK_ESCAPE);
+	stage.frame(20);
+	FGUI_CHECK(!stage.open());
+
+	// pressed for the program, but the ui has begun something until the release
+	fixture.key_down(VK_CONTROL);
+	stage.frame();
+	opens = true;
+	stage.frame(3);
+	fixture.key_up(VK_CONTROL);
+	stage.frame();
+	FGUI_CHECK(stage.open() == 1 && !fires());
+	stage.press(VK_ESCAPE);
+	stage.frame(20);
+	fixture.key_down(VK_CONTROL);
+	stage.frame();
+	modal = false;
+	opens = types = true;
+	stage.frame(3);
+	FGUI_CHECK(stage.open() == 1 && stage.m_state.m_exclusive.m_id);
+	fixture.key_up(VK_CONTROL);
+	stage.frame();
+	FGUI_CHECK(stage.used() == "0" && !fires() && !others());
+	stage.press(VK_ESCAPE);
+	stage.press(VK_ESCAPE);
+	stage.frame(20);
+
+	// begun twice: nothing happens a second time
+	FGUI_CHECK(ui.stats().m_problem_count == 0);
+	fixture.key(VK_CONTROL);
+	fixture.begin();
+	ui.begin_frame(*fixture.m_renderer, 0.f);
+	FGUI_CHECK(!ui.shortcut_pressed(wanted));
+	fixture.end();
+}
+
+// a program that asks for the state of all keys gets the left one beside the one that stands for both
+FGUI_TEST(ui_shortcut_polled) {
+	s_stage stage;
+	int fired = 0;
+	stage.m_draw = [&] {
+		for (const int key : { VK_SHIFT, VK_CONTROL, VK_LSHIFT, VK_CONTROL })
+			fired += stage.m_ui.shortcut_pressed({ static_cast<uint8_t>(key), 0 });
+	};
+	stage.m_fixture.settle(stage);
+	const auto poll = [&](std::initializer_list<int> held) {
+		bool keys[256]{};
+		for (const int key : held)
+			keys[key] = true;
+		stage.m_fixture.m_input.set_keys(keys);
+		stage.frame();
+		return std::exchange(fired, 0);
+	};
+	poll({});
+	FGUI_CHECK(poll({ VK_SHIFT, VK_LSHIFT }) == 0 && poll({ VK_SHIFT, VK_LSHIFT }) == 0 && poll({}) == 1 && poll({}) == 0);
+	FGUI_CHECK(poll({ VK_CONTROL, VK_RCONTROL }) == 0 && poll({}) == 1);
+	// with a key in the same call, whose number lies between theirs
+	FGUI_CHECK(poll({ VK_CONTROL, VK_LCONTROL, 'C' }) == 0 && poll({ VK_CONTROL, VK_LCONTROL }) == 0 && poll({}) == 0);
+	// from the left one over to the right one, that is one press
+	FGUI_CHECK(poll({ VK_SHIFT, VK_LSHIFT }) == 0 && poll({ VK_SHIFT, VK_RSHIFT }) == 0 && poll({}) == 1);
+	FGUI_CHECK(poll({ VK_SHIFT, VK_LSHIFT }) == 0 && poll({ VK_SHIFT, VK_LSHIFT, VK_RSHIFT }) == 0 && poll({ VK_SHIFT, VK_RSHIFT }) == 0 && poll({}) == 1);
+}
+
+// what a held key does in the ui, it does not do for a press that was the program's
+FGUI_TEST(ui_shortcut_repeats) {
+	for (const uint8_t key : { uint8_t(VK_TAB), uint8_t(VK_DOWN) }) {
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		auto& ui = stage.m_ui;
+		s_ui_shortcut wanted{ key, 0 };
+		int fired = 0;
+		stage.m_draw = [&] {
+			if (ui.shortcut_pressed(wanted)) {
+				++fired;
+				ui.open_popup("p");
+			}
+			if (auto popup = ui.popup("p"))
+				for (const char* const name : { "a", "b", "c" }) // all of a menu is one stop for Tab
+					key == VK_TAB ? ui.button(name, name) : ui.menu_item(name, name);
+		};
+		fixture.settle(stage);
+		stage.click(nowhere); // or Tab goes into the window
+		fixture.key_down(key);
+		stage.frame(4);
+		const uint64_t first = stage.m_state.m_focus;
+		FGUI_CHECK(fired == 1 && stage.open() == 1 && first);
+		for (int i = 0; i < 3; ++i) {
+			fixture.key_down(key, 0, true);
+			stage.frame();
+			FGUI_CHECK(stage.used() == "1" && stage.m_state.m_focus == first);
+		}
+		fixture.key_up(key);
+		stage.frame();
+		FGUI_CHECK(stage.used() == "1" && fired == 1);
+
+		// a press that is the ui's walks on while it is held
+		fixture.key_down(key);
+		stage.frame();
+		const uint64_t second = stage.m_state.m_focus;
+		fixture.key_down(key, 0, true);
+		stage.frame();
+		FGUI_CHECK(second != first && stage.m_state.m_focus != second && stage.m_state.m_focus != first && fired == 1);
+		fixture.key_up(key);
+		stage.frame();
+	}
+}
+
+// a key that hides and shows the ui, as docs/ui.md does it
+FGUI_TEST(ui_shortcut_hides) {
+	c_ui_fixture fixture;
+	auto& ui = fixture.m_ui;
+	s_ui_shortcut menu_key{ VK_F1, 0 };
+	std::string name = "old";
+	auto bounds = s_rectf::from_edges(40.f, 20.f, 440.f, 220.f);
+	bool shown = true;
+	const auto draw = [&] {
+		if (shown) {
+			s_ui_window_desc desc;
+			desc.m_placement = &bounds;
+			if (auto opened = ui.window("w", "Window", desc))
+				ui.text_field("t", {}, name);
+		}
+		if (ui.shortcut_pressed(menu_key))
+			shown = !shown;
+	};
+	const auto press = [&](uint8_t key) {
+		fixture.key(key);
+		fixture.frame(draw);
+		return shown;
+	};
+	fixture.settle(draw);
+	for (int i = 0; i < 3; ++i) {
+		FGUI_CHECK(!press(VK_F1));
+		fixture.frame(draw);
+		FGUI_CHECK(fixture.m_parts.empty() && !ui.output().m_wants_mouse && !ui.output().m_wants_keyboard);
+		FGUI_CHECK(press(VK_F1));
+		fixture.frame(draw);
+		FGUI_CHECK(!fixture.m_parts.empty());
+	}
+	// a letter would be typed into what has the focus, and into nothing any more once it is hidden
+	menu_key = { 'K', 0 };
+	fixture.click(fixture.middle(ui_part::field));
+	fixture.frame(draw);
+	FGUI_CHECK(press('K') && press(VK_RETURN) && press('K'));
+	shown = false;
+	fixture.frame(draw);
+	fixture.frame(draw);
+	FGUI_CHECK(press('K'));
+
+	// without the calls the press is lost, only the input has it
+	menu_key = { VK_F1, 0 };
+	shown = false;
+	fixture.frame(draw);
+	fixture.key_down(VK_F1);
+	fixture.m_renderer->begin_frame();
+	FGUI_CHECK(fixture.m_input.state().key_pressed[VK_F1]);
+	fixture.m_renderer->end_frame();
+	fixture.key_up(VK_F1);
+	fixture.frame(draw);
+	fixture.frame(draw);
+	FGUI_CHECK(!shown && ui.stats().m_problem_count == 0);
 }
 
 // the signs of the keys are asked for once per keyboard layout, not in every frame
@@ -1696,7 +2719,7 @@ FGUI_TEST(ui_key_refused_text) {
 			fixture.settle(stage);
 			const auto field = stage.part(ui_part::field);
 			const auto pixels = s_rectf::from_edges(field.m_left * scale, field.m_top * scale, field.m_right * scale, field.m_bottom * scale);
-			const float room = static_cast<float>(field.width()) - 2.f * stage.m_ui.metrics().m_control_padding;
+			const float room = static_cast<float>(field.width()) - 2.f * stage.m_ui.metrics().m_control_padding + 1.f / scale; // every text may be a pixel wider
 			FGUI_CHECK(glyphs_in(fixture, pixels) == visible(room >= none ? "None" : "-") && (width != 70.f || room < none));
 			stage.click(mid(field));
 			FGUI_CHECK(glyphs_in(fixture, pixels) == visible(room >= wait ? "Press a key" : ".."));
@@ -1922,6 +2945,9 @@ FGUI_TEST(ui_key_two) {
 		stage.m_fixture.click(a);
 		stage.frame();
 		FGUI_CHECK(finished ? is(second, 'N') && two.is(1, 1, 0, 1) : is(second, 'B') && two.is(0, 0, 1, 1));
+		FGUI_CHECK(one.m_activated == !finished);
+		if (finished) // a new shortcut below comes first, the box above follows a frame later
+			stage.frame();
 		FGUI_CHECK(one.is(0, 0, 0, 1) && stage.m_fixture.part(ui_part::field, 0).m_selected && !stage.m_fixture.part(ui_part::field, 1).m_selected);
 		stage.m_fixture.key_up('N');
 		stage.m_fixture.key(finished ? uint8_t('M') : uint8_t(VK_ESCAPE));

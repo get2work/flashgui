@@ -49,8 +49,8 @@ namespace {
 		std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> m_handle{ nullptr, DestroyWindow };
 
 	public:
-		c_input_host() {
-			m_handle.reset(CreateWindowExW(0, m_class.m_name, nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, m_class.m_module, nullptr));
+		explicit c_input_host(HWND parent = HWND_MESSAGE) {
+			m_handle.reset(CreateWindowExW(0, m_class.m_name, nullptr, parent ? 0 : WS_POPUP, 0, 0, 0, 0, parent, nullptr, m_class.m_module, nullptr));
 			if (!m_handle)
 				throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "CreateWindowExW");
 			FGUI_CHECK(IsWindowUnicode(get()));
@@ -152,6 +152,51 @@ FGUI_TEST(input_focus) {
 		FGUI_CHECK(state.text_input.empty());
 	}
 	FGUI_CHECK(source.capture_input(false));
+}
+
+// SetCapture and the lock of the subclass, with a hidden window that is not only for messages. what is decided when:
+// input_event_capture_rule
+FGUI_TEST(win32_mouse_capture) {
+	fgui::c_input target;
+	c_input_host host(nullptr);
+	{
+		fgui::c_win32_input source(host.get(), target);
+		FGUI_CHECK(source.capture_input(true));
+		target.begin_frame();
+		host.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		FGUI_CHECK(GetCapture() == nullptr); // off by default
+		host.send(WM_LBUTTONUP);
+
+		source.set_mouse_capture(true);
+		host.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		FGUI_CHECK(GetCapture() == host.get());
+		host.send(WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON);
+		host.send(WM_LBUTTONUP, MK_RBUTTON);
+		FGUI_CHECK(GetCapture() == host.get());
+		host.send(WM_RBUTTONUP); // sends WM_CAPTURECHANGED into the subclass again
+		FGUI_CHECK(GetCapture() == nullptr);
+		next_frame(target);
+		for (const auto& event : target.events())
+			FGUI_CHECK(event.m_type != fgui::input_event_type::cancel);
+
+		host.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		host.send(WM_KILLFOCUS);
+		FGUI_CHECK(GetCapture() == nullptr);
+
+		// the host's own one is left alone
+		SetCapture(host.get());
+		host.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		host.send(WM_LBUTTONUP);
+		FGUI_CHECK(GetCapture() == host.get());
+		ReleaseCapture();
+
+		host.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		FGUI_CHECK(source.capture_input(false) && GetCapture() == nullptr);
+		FGUI_CHECK(source.capture_input(true));
+		host.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		FGUI_CHECK(GetCapture() == host.get());
+	}
+	FGUI_CHECK(GetCapture() == nullptr); // the destructor
 }
 
 FGUI_TEST(input_utf16) {

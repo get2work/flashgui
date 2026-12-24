@@ -946,7 +946,7 @@ FGUI_TEST(ui_wheel) {
 	fixture.down(hold);
 	fixture.move({ hold.m_x, 0.f });
 	fixture.frame(draw);
-	FGUI_CHECK(close_to(top(), start) && close_to(fixture.part(ui_part::scroll_thumb).m_bounds.m_top, 140.f));
+	FGUI_CHECK(close_to(top(), start) && close_to(fixture.part(ui_part::scroll_thumb).m_bounds.m_top, 144.f));
 	fixture.wheel({ hold.m_x, 0.f }, -1.f); // not while something is dragged
 	fixture.frame(draw);
 	FGUI_CHECK(close_to(top(), start));
@@ -1011,7 +1011,7 @@ FGUI_TEST(ui_wheel) {
 		});
 	});
 	const auto& bar = fixture.part(ui_part::scroll_thumb).m_bounds;
-	FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 1 && close_to(bar.m_top, 140.f + 12.f + 32.f - 4.f) && bar.m_right <= 500.f - 12.f);
+	FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 1 && close_to(bar.m_top, 140.f + 12.f + 32.f - 4.f + 4.f) && close_to(bar.m_left, 500.f - 13.f) && close_to(bar.m_right, 500.f - 1.f));
 }
 
 // L20, L21
@@ -1473,6 +1473,8 @@ FGUI_TEST(ui_exclusive) {
 	fixture.key(VK_TAB, modifier_shift);
 	type(L'c');
 	fixture.frame(draw);
+	FGUI_CHECK(fields[0].is("<a", 1, 0) && fields[1].is("b", 1, 0));
+	fixture.frame(draw); // the first one was called before the edit of the second one ended
 	FGUI_CHECK(fields[0].is("<ac", 1, 0) && fields[1].is("b", 1, 0));
 
 	// Escape ends one thing only. the second one is not swallowed
@@ -1847,6 +1849,8 @@ FGUI_TEST(ui_change_ends) {
 		fixture.up(slider_at(fixture, 0.6f, first));
 		fixture.down(slider_at(fixture, 0.7f, second));
 		fixture.frame(draw);
+		FGUI_CHECK(values[first] == 60.f && values[second] == (first ? 20.f : 70.f));
+		fixture.frame(draw); // one that is called before the other follows a frame later
 		FGUI_CHECK(values[first] == 60.f && traces[first].m_committed == 1 && values[second] == 70.f && traces[second].m_committed == 0);
 		fixture.move(slider_at(fixture, 0.8f, second));
 		fixture.frame(draw);
@@ -1956,7 +1960,9 @@ FGUI_TEST(ui_opened) {
 	fixture.m_input.add_text(L'x');
 	fixture.click(fixture.middle(fields[0].m_bounds));
 	fixture.frame(draw);
-	FGUI_CHECK(seen == "(apress a)(btab b)(benter b)(btext b)(apress ");
+	FGUI_CHECK(seen == "(apress a)(btab b)(benter b)(btext b)");
+	fixture.frame(draw); // a is called before b
+	FGUI_CHECK(seen == "(apress ");
 
 	// a Tab that a held button swallowed opens nothing
 	fixture.key(VK_RETURN);
@@ -2074,7 +2080,7 @@ FGUI_TEST(ui_limits) {
 		FGUI_CHECK(ui.event_used(i));
 	fixture.frame(draw);
 	fixture.frame(draw);
-	FGUI_CHECK((order == std::vector<uint8_t>{ VK_SPACE, VK_RETURN, VK_SPACE, VK_RETURN }));
+	FGUI_CHECK((order == std::vector<uint8_t>{ VK_SPACE, VK_RETURN, VK_SPACE, VK_RETURN, VK_SPACE, VK_RETURN }));
 
 	// a reason without room leaves the outer one
 	const std::string outer(ui_reason_limit, 'o');
@@ -2667,18 +2673,19 @@ FGUI_TEST(ui_slider_tips) {
 	FGUI_CHECK(over(track) == "reason\n" + label && over(box) == "reason\n" + number);
 }
 
-// a press that ends an edit and lets go in the same frame. the release comes a frame later, or never if too much waits
+// a press that ends an edit and lets go in the same frame. both come a frame later, however much waits before them
 FGUI_TEST(ui_drag_after_edit) {
 	c_ui_fixture fixture;
 	auto& ui = fixture.m_ui;
 	s_panel panel{ fixture };
 	float value = 20.f;
+	int clicks = 0;
 	s_ui_item field;
 	s_ui_trace trace;
 	const auto draw = [&] {
 		panel([&] {
 			trace.add(ui.slider("s", {}, value, percent));
-			ui.button("b", "B");
+			clicks += ui.button("b", "B").m_activated;
 			field = ui.item("field", ui_role::text_field);
 		});
 	};
@@ -2687,7 +2694,7 @@ FGUI_TEST(ui_drag_after_edit) {
 	fixture.frame(draw);
 	fixture.click(slider_at(fixture, 0.8f));
 	fixture.frame(draw);
-	FGUI_CHECK(value == 80.f && trace.is(1, 0, 0) && !ui.output().m_lost_id);
+	FGUI_CHECK(value == 20.f && trace.is(0, 0, 0) && !ui.output().m_lost_id);
 	fixture.frame(draw);
 	FGUI_CHECK(value == 80.f && trace.is(1, 1, 0) && !ui.output().m_lost_id);
 
@@ -2695,15 +2702,16 @@ FGUI_TEST(ui_drag_after_edit) {
 	fixture.click(fixture.middle(field.m_bounds));
 	fixture.frame(draw);
 	fixture.key(VK_TAB, modifier_shift);
-	for (uint32_t i = 0; i < ui_delay_limit; ++i)
+	for (int i = 0; i < 20; ++i)
 		fixture.key(VK_SPACE);
 	fixture.click(slider_at(fixture, 0.3f));
 	fixture.frame(draw);
-	FGUI_CHECK(value == 30.f && trace.is(1, 0, 0) && ui.output().m_lost_id == id_of({ "w", "s" }));
+	FGUI_CHECK(value == 80.f && trace.is(0, 0, 0) && !clicks && !ui.output().m_lost_id);
 	fixture.frame(draw);
+	FGUI_CHECK(value == 30.f && trace.is(1, 1, 0) && clicks == 1 && !ui.output().m_lost_id);
 	fixture.m_input.clear_for(input_cancel::focus_loss);
 	fixture.frame(draw);
-	FGUI_CHECK(value == 30.f && trace.is(1, 0, 0));
+	FGUI_CHECK(value == 30.f && trace.is(1, 1, 0));
 }
 
 // what a developer reads in the debugger. only in a debug build
@@ -2943,16 +2951,19 @@ FGUI_TEST(ui_rescale_drag) {
 	float value = 50.f, radius = 2.f;
 	s_ui_item field;
 	s_ui_trace trace;
-	bool own = false;
+	bool own = false, field_first = false;
 	const auto draw = [&] {
 		show_window(ui, "w", bounds, [&] {
+			if (field_first)
+				field = ui.item("field", ui_role::text_field);
 			trace.add(ui.slider("s", {}, value, { 0.f, 100.f }));
 			if (own && ui.slider("r", {}, radius, { 0.f, 12.f }).m_changed) {
 				auto style = ui.style();
 				style.m_metrics.m_radius_control = radius;
 				ui.set_style(style);
 			}
-			field = ui.item("field", ui_role::text_field);
+			if (!field_first)
+				field = ui.item("field", ui_role::text_field);
 		});
 	};
 	const auto restore = [&] {
@@ -3046,6 +3057,7 @@ FGUI_TEST(ui_rescale_drag) {
 	}
 
 	// a release that waits for the next frame, because its press ended an edit, waits in pixels
+	field_first = true; // so that the press does not
 	restore();
 	fixture.click(fixture.middle(field.m_bounds));
 	fixture.frame(draw);

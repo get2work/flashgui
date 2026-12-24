@@ -1,4 +1,5 @@
 #include "hosted_fixture.h"
+#include "import_hook.h"
 #include "owned_process.h"
 #include "pixel_scene.h"
 #include <flashgui_dx12.h>
@@ -13,7 +14,6 @@
 
 #pragma comment(lib, "imm32.lib")
 
-// the import table of this executable, which the statically linked library shares
 extern "C" {
 	extern void* __imp_D3D11CreateDevice;
 	extern void* __imp_GetModuleHandleExW;
@@ -47,28 +47,6 @@ namespace {
 	}
 
 #define FGUI_RESULT(call, status) FGUI_CHECK(returns((call), hosted_status::status))
-
-	class c_import_hook {
-	public:
-		c_import_hook(void*& entry, void* replacement) : m_entry(entry), m_original(entry) { write(replacement); }
-		~c_import_hook() { write(m_original); }
-		c_import_hook(const c_import_hook&) = delete;
-		c_import_hook& operator=(const c_import_hook&) = delete;
-
-		void* original() const { return m_original; }
-
-	private:
-		void write(void* value) const {
-			DWORD access = 0;
-			if (VirtualProtect(&m_entry, sizeof(void*), PAGE_READWRITE, &access)) {
-				m_entry = value;
-				VirtualProtect(&m_entry, sizeof(void*), access, &access);
-			}
-		}
-
-		void*& m_entry;
-		void* m_original;
-	};
 
 	void* native_create = nullptr;
 	HRESULT WINAPI create_warp(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driver, HMODULE module, UINT flags, const D3D_FEATURE_LEVEL* levels, UINT count,

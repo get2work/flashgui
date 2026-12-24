@@ -2,6 +2,7 @@
 #include "ui_fixture.h"
 #include "../flashgui/ui_state.h"
 
+#include <algorithm>
 #include <crtdbg.h>
 #include <cstdio>
 #include <functional>
@@ -25,6 +26,8 @@ namespace {
 	}
 
 	constexpr s_pointf nowhere(700.f, 550.f); // outside of the window
+	constexpr uint32_t text_quad = 5; // s_shape_instance::shape_type
+	constexpr float text_inset = 10.f; // of an entry
 
 	struct s_stage {
 		c_ui_fixture m_fixture;
@@ -815,7 +818,9 @@ FGUI_TEST(ui_popup_fits) {
 					++checked;
 					if (now >= long_question) {
 						bars[now] += thumbs != 1;
-						insets[now] += thumbs == 1 && inner.m_right > fixture.part(ui_part::scroll_thumb).m_bounds.m_left + 0.01f;
+						// entries go on below the bar, their texts and everything else ends before the space that it lies in
+						const float end = buttons ? inner.m_right : inner.m_right - (now == long_menu ? ui.metrics().m_panel_padding : text_inset);
+						insets[now] += thumbs == 1 && end > fixture.part(ui_part::scroll_thumb).m_bounds.m_left + 0.01f;
 						return;
 					}
 					bars[now] += thumbs != 0;
@@ -851,6 +856,64 @@ FGUI_TEST(ui_popup_fits) {
 		bad += bars[i] + insets[i];
 	}
 	FGUI_CHECK(bad == 0 && checked > 1000);
+}
+
+// long texts end before the bar, and at the same place without one
+FGUI_TEST(ui_bar_text) {
+	enum kind { list, combo, menu, kinds };
+	for (const float scale : { 1.f, 1.25f, 1.5f, 1.75f, 2.f })
+		for (int now = 0; now < kinds; ++now) {
+			s_stage stage(scale);
+			auto& fixture = stage.m_fixture;
+			auto& ui = stage.ui();
+			int rows = 3, index = 1;
+			std::vector<std::string> items;
+			stage.m_draw = [&] {
+				if (now == list) {
+					ui.list_box("list", index, items, 5);
+				} else if (now == combo) {
+					ui.combo("combo", {}, index, items);
+				} else {
+					if (ui.button("open", "Open").m_activated)
+						ui.open_popup("menu");
+					s_ui_popup_desc desc;
+					desc.m_width = 260.f;
+					if (auto popup = ui.popup("menu", desc))
+						for (int i = 0; i < rows; ++i)
+							ui.menu_item(i, items[0], { "Ctrl + Shift + E", false });
+				}
+			};
+			// right edges of the glyphs in the first entries
+			const auto look = [&](int count) {
+				rows = count;
+				items.assign(static_cast<size_t>(count), "An entry whose text has far more letters than a list as narrow as this one has room for, so that it is cut");
+				stage.settle();
+				if (now != list) {
+					stage.click(fixture.middle(now == combo ? ui_part::field : ui_part::button));
+					stage.frame(3);
+				}
+				const auto bounds = fixture.part(now == list ? ui_part::list : ui_part::popup).m_bounds;
+				std::vector<float> rights;
+				for (const auto& shape : fixture.m_backend->m_list.instances)
+					if (const s_pointf middle((shape.pos.x + shape.size.x * 0.5f) / scale, (shape.pos.y + shape.size.y * 0.5f) / scale); shape.shape_type == text_quad && bounds.contains(middle) && middle.m_y < bounds.m_top + 2.f * 28.f)
+						rights.push_back(shape.pos.x + shape.size.x);
+				const auto last = std::max_element(rights.begin(), rights.end());
+				FGUI_CHECK(rights.size() > 40 && *last > (bounds.m_right - 30.f) * scale);
+				if (fixture.count(ui_part::scroll_thumb)) {
+					const auto space = fixture.part(ui_part::scroll_thumb).m_bounds;
+					FGUI_CHECK(*last <= space.m_left * scale + 1.f && space.m_right <= bounds.m_right && space.width() >= 9.9);
+				}
+				if (now != list) {
+					stage.press(VK_ESCAPE);
+					stage.frame();
+				}
+				return rights;
+			};
+			const auto few = look(3);
+			FGUI_CHECK(fixture.count(ui_part::scroll_thumb) == 0);
+			const auto many = look(60);
+			FGUI_CHECK(few == many);
+		}
 }
 
 // the right button and the menu key (M18)
@@ -977,7 +1040,7 @@ FGUI_TEST(ui_menu) {
 		FGUI_CHECK(stage.press(VK_DOWN) && lit() == expected);
 		// the ring lies inside of the entry, and beside the bar of a ticked one
 		const auto ring = fixture.part(ui_part::focus).m_bounds, entry = fixture.part(ui_part::item, static_cast<size_t>(*expected - '1')).m_bounds;
-		FGUI_CHECK(near_to(ring.m_left - entry.m_left, *expected == '3' ? 6. : 2.) && near_to(entry.m_right - ring.m_right, 2.) && near_to(ring.m_top - entry.m_top, 2.));
+		FGUI_CHECK(near_to(ring.m_left - entry.m_left, *expected == '3' ? 7. : 2.) && near_to(entry.m_right - ring.m_right, 2.) && near_to(ring.m_top - entry.m_top, 2.));
 	}
 	for (const char* expected : { "4", "3" })
 		FGUI_CHECK(stage.press(VK_UP) && lit() == expected);
@@ -1124,7 +1187,11 @@ FGUI_TEST(ui_list_box) {
 	stage.settle();
 	const auto list = fixture.part(ui_part::list).m_bounds;
 	FGUI_CHECK(near_to(list.height(), 5. * 28. + 4.) && fixture.count(ui_part::item) <= 6 && trace.is(0, 0, 0) && ui.stats().m_items < 5);
-	FGUI_CHECK(near_to(chosen().m_left, list.m_left + 2.) && fixture.count(ui_part::scroll_thumb) == 1 && chosen().m_right < fixture.part(ui_part::scroll_thumb).m_bounds.m_left + 0.01f);
+	FGUI_CHECK(near_to(chosen().m_left, list.m_left + 2.) && near_to(chosen().m_right, list.m_right - 2.) && fixture.count(ui_part::scroll_thumb) == 1);
+	FGUI_CHECK(near_to(fixture.part(ui_part::scroll_thumb).m_bounds.m_left, chosen().m_right - text_inset));
+
+	// as far from the button as that is from the next one
+	FGUI_CHECK(near_to(fixture.part(ui_part::button).m_bounds.m_top - list.m_bottom, 8.) && near_to(list.m_top, stage.m_bounds.m_top + 40. + 12. + 2.));
 
 	// into the list and out of it. arriving changes nothing, and moves nothing
 	const auto top = chosen().m_top;
@@ -1334,7 +1401,7 @@ FGUI_TEST(ui_combo) {
 	// narrow: below its label
 	stage.m_bounds = s_rectf::from_edges(100, 100, 340, 300);
 	stage.frame(2);
-	FGUI_CHECK(near_to(field().m_bounds.width(), 240. - 26.) && field().m_bounds.m_top > 100.f + 40.f + 12.f + 28.f && ui.stats().m_problem_count == 0);
+	FGUI_CHECK(near_to(field().m_bounds.width(), 240. - 26.) && near_to(field().m_bounds.m_top, 100. + 40. + 12. + 22.) && ui.stats().m_problem_count == 0);
 }
 
 FGUI_TEST(ui_tabs_nav) {

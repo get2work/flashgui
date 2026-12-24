@@ -1259,8 +1259,7 @@ FGUI_TEST(ui_click_after_edit) {
 		uint8_t m_button;
 		then m_next;
 	};
-	// not two presses of the left button: the second takes the release of the first with it
-	for (const auto& [button, next] : { s_case{ 0, then::nothing }, s_case{ 0, then::right_click }, s_case{ 1, then::nothing }, s_case{ 1, then::left_press },
+	for (const auto& [button, next] : { s_case{ 0, then::nothing }, s_case{ 0, then::left_press }, s_case{ 0, then::left_click }, s_case{ 0, then::right_click }, s_case{ 1, then::nothing }, s_case{ 1, then::left_press },
 			s_case{ 1, then::left_click }, s_case{ 1, then::right_click } }) {
 		s_bench bench;
 		auto& fixture = bench.m_fixture;
@@ -1323,6 +1322,880 @@ FGUI_TEST(ui_click_after_edit) {
 		bench.frame(3);
 		FGUI_CHECK(contexts == 1 && saver.m_saves == 2);
 	}
+}
+
+// what a key or a press does within a frame has nothing to do with those that come later in it
+FGUI_TEST(ui_later_input) {
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	int whole = 5;
+	s_saver steps{ 5. };
+	bench.m_draw = [&] { steps.see(bench.m_ui.slider("s", "Slider", whole, { -5, 20 }), whole); };
+	bench.settle();
+	bench.press(VK_TAB);
+	// text gives the slider the whole keyboard for this frame, so it gets Ctrl + Up as well, and has no use for it
+	bench.type("b");
+	fixture.key(VK_RIGHT);
+	fixture.key_down(VK_UP, modifier_ctrl);
+	bench.frame();
+	FGUI_CHECK(whole == 6 && steps.m_saves == 1);
+	fixture.key_up(VK_UP);
+	bench.frame(2);
+	FGUI_CHECK(whole == 6 && steps.m_saves == 1 && bench.free() && !bench.m_state.m_held_key);
+	// an older key goes on
+	fixture.key_down(VK_RIGHT);
+	fixture.key_down(VK_UP);
+	fixture.key_up(VK_UP);
+	bench.frame();
+	FGUI_CHECK(whole == 8 && steps.m_saves == 1);
+	fixture.key_up(VK_RIGHT);
+	bench.frame();
+	FGUI_CHECK(whole == 8 && steps.m_saves == 2 && bench.free());
+
+	// Escape ends the drag before it, not the press after it
+	float value = 0.f;
+	s_saver saver;
+	bench.m_draw = [&] { saver.see(bench.m_ui.slider("s", "Slider", value, hundred), value); };
+	bench.settle();
+	const auto place = on_track(fixture, 0.74f);
+	fixture.down(place);
+	bench.frame();
+	FGUI_CHECK(value == 74.f);
+	bench.type("c");
+	fixture.key(VK_ESCAPE);
+	fixture.up(place);
+	fixture.down(place);
+	bench.frame();
+	FGUI_CHECK(value == 0.f && saver.m_cancels == 1 && bench.m_state.m_press);
+	fixture.up(place);
+	fixture.down(place);
+	fixture.key(VK_ESCAPE);
+	bench.frame();
+	FGUI_CHECK(value == 74.f && saver.m_saves == 1 && saver.m_cancels == 1);
+	bench.frame();
+	FGUI_CHECK(value == 74.f && saver.m_saves == 1 && saver.m_cancels == 2);
+	fixture.up(place);
+	bench.frame();
+	FGUI_CHECK(value == 74.f && saver.m_saves == 1 && bench.free());
+
+	// the same after a whole click, and the release of the second press comes a frame later
+	value = 0.f;
+	saver = {};
+	bench.settle();
+	fixture.click(place);
+	fixture.key(VK_ESCAPE);
+	fixture.down(on_track(fixture, 0.2f));
+	bench.frame();
+	FGUI_CHECK(value == 74.f && saver.m_saves == 1 && bench.m_state.m_press && !bench.m_ui.output().m_lost_id);
+	fixture.up(on_track(fixture, 0.2f));
+	for (int i = 0; i < 3; ++i) {
+		bench.frame();
+		FGUI_CHECK(!bench.m_ui.output().m_lost_id);
+	}
+	FGUI_CHECK(value == 20.f && saver.m_saved == 20. && saver.m_saves == 2 && !saver.m_cancels && bench.free());
+}
+
+namespace {
+	enum class ui_key_end { release, escape, key_up };
+
+	// a number that belongs to the chosen row, and whatever can choose another one. all of it is called before the number, or after it
+	struct s_rows {
+		s_bench m_bench;
+		bool m_first;
+		float m_values[3]{ 10.f, 20.f, 30.f };
+		int m_index = 1, m_clicks = 0, m_menus = 0, m_lost = 0, m_presses = 0;
+		std::string m_filter;
+		s_saver m_number{ 20. };
+		std::vector<int> m_chosen;
+
+		explicit s_rows(bool first) : m_first(first) {
+			m_bench.m_draw = [this] {
+				auto& ui = m_bench.m_ui;
+				const auto number = [&] {
+					auto id = ui.push_id(m_index);
+					const int row = m_index;
+					const auto result = ui.slider("number", "Number", m_values[row], hundred);
+					if (row == 1)
+						m_number.see(result, m_values[1]);
+				};
+				if (!m_first)
+					number();
+				const auto choose = [this](const s_ui_result& result) {
+					if (result.m_changed)
+						m_chosen.push_back(m_index);
+					m_menus += result.m_context;
+				};
+				choose(ui.list_box("list", m_index, { "a", "b", "c" }, 4));
+				choose(ui.slider("pick", "Pick", m_index, { 0, 2 }));
+				s_ui_text_field_desc live;
+				live.m_live = true;
+				if (ui.text_field("filter", {}, m_filter, live).m_changed)
+					m_index = static_cast<int>(m_filter.size() % 3);
+				m_presses += ui.button("next", "Next").m_activated;
+				if (m_first)
+					number();
+			};
+			m_bench.settle();
+		}
+
+		c_ui_fixture& fixture() { return m_bench.m_fixture; }
+		void frame(int count = 1) {
+			for (int i = 0; i < count; ++i) {
+				m_bench.frame();
+				m_lost += m_bench.m_ui.output().m_lost_id != 0;
+			}
+		}
+		void type() {
+			fixture().click(fixture().middle(ui_part::field, m_first ? 2 : 0));
+			frame();
+			FGUI_CHECK(m_bench.editing());
+			m_bench.type("77");
+		}
+		bool kept() const { return m_values[0] == 10.f && m_values[1] == 77.f && m_values[2] == 30.f && m_number.m_saves == 1 && !m_number.m_cancels && !m_lost; }
+	};
+}
+
+// a number is typed, and what comes in the same frame chooses another row. the number is written first, then everything else, in order and once
+FGUI_TEST(ui_edit_first) {
+	for (const bool first : { true, false }) {
+		enum { two_presses, clicks, track, arrows, letters, filter, menu, many, count };
+		for (int variant = 0; variant < 2 * count; ++variant) {
+			const int what = variant / 2;
+			s_rows rows(first);
+			auto& fixture = rows.fixture();
+			auto& bench = rows.m_bench;
+			const auto row = [&](size_t i) { return fixture.middle(ui_part::item, i); };
+			const auto pick = [&](float share) { return on_track(fixture, share, first ? 0 : 1); };
+			const uint8_t back = first ? modifier_shift : 0;
+			const int tabs = first ? 4 : 1; // to the list
+			const auto to_list = [&] {
+				for (int i = 0; i < tabs; ++i)
+					fixture.key(VK_TAB, back);
+			};
+			rows.type();
+			if (variant % 2) // then only the end of the edit is in the frame of the press
+				rows.frame();
+			std::vector<int> chosen;
+			int menus = 0;
+			switch (what) {
+			case two_presses:
+				fixture.click(row(0));
+				fixture.down(row(2));
+				chosen = { 0, 2 };
+				break;
+			case clicks:
+				fixture.click(row(0));
+				fixture.click(row(2));
+				fixture.click(row(0));
+				chosen = { 0, 2, 0 };
+				break;
+			case track:
+				fixture.down(pick(0.f));
+				chosen = { 0 };
+				break;
+			case arrows:
+				to_list();
+				fixture.key(VK_UP);
+				chosen = { 0 };
+				break;
+			case letters:
+				to_list();
+				bench.type("c");
+				chosen = { 2 };
+				break;
+			case filter:
+				fixture.click(fixture.middle(ui_part::field, first ? 1 : 2));
+				bench.type("xy");
+				chosen = {};
+				break;
+			case menu:
+				fixture.down(row(2), 1);
+				fixture.up(row(2), 1);
+				fixture.click(row(0));
+				chosen = { 2, 0 };
+				menus = 1;
+				break;
+			case many: // more than there was room for once
+				for (int i = 0; i < 40; ++i)
+					fixture.click(row(i % 2 ? 2 : 0));
+				for (int i = 0; i < 40; ++i)
+					chosen.push_back(i % 2 ? 2 : 0);
+				break;
+			default:
+				break;
+			}
+			rows.frame();
+			FGUI_CHECK(rows.kept());
+			rows.frame(2);
+			if (what == two_presses)
+				fixture.up(row(2));
+			else if (what == track)
+				fixture.up(pick(0.f));
+			rows.frame(45);
+			if (rows.m_chosen != chosen || !rows.kept())
+				std::printf("first %d, what %d: %zu chosen, lost %d, number %g\n", first, what, rows.m_chosen.size(), rows.m_lost, rows.m_values[1]);
+			FGUI_CHECK(rows.kept() && rows.m_chosen == chosen && rows.m_menus == menus && (what != filter || (rows.m_filter == "xy" && rows.m_index == 2)));
+			fixture.key(VK_ESCAPE);
+			rows.frame(2);
+			FGUI_CHECK(rows.kept() && bench.free() && bench.m_state.m_delayed.empty());
+		}
+	}
+
+	// every input in a frame of its own: the press ends the typing, and that is written before the row changes
+	for (int variant = 0; variant < 3; ++variant) {
+		s_rows rows(true);
+		auto& pointer = rows.fixture();
+		rows.type();
+		rows.frame();
+		const auto first = pointer.middle(ui_part::item, 0);
+		pointer.down(first);
+		if (variant == 1)
+			pointer.up(first);
+		else if (variant == 2) // let go of on another row, that is no click
+			pointer.up(pointer.middle(ui_part::item, 2));
+		rows.frame();
+		FGUI_CHECK(rows.kept() && rows.m_index == 1 && !rows.m_bench.m_state.m_delayed.empty());
+		if (!variant)
+			pointer.up(first);
+		rows.frame();
+		FGUI_CHECK(rows.kept() && rows.m_index == (variant < 2 ? 0 : 1) && rows.m_bench.m_state.m_delayed.empty());
+		rows.frame(2);
+		FGUI_CHECK(rows.kept() && rows.m_chosen.size() == (variant < 2 ? 1u : 0u) && rows.m_bench.free());
+	}
+
+	// a control that is not called in the frame in which its input waits
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	auto& ui = bench.m_ui;
+	std::string text = "old", above = "above";
+	int hidden = 0;
+	bench.m_draw = [&] {
+		if (hidden)
+			--hidden;
+		else
+			ui.text_field("above", {}, above);
+		ui.text_field("text", {}, text);
+	};
+	const auto edit = [&](int frames) {
+		text = "old";
+		above = "above";
+		bench.settle();
+		fixture.click(fixture.middle(ui_part::field, 1));
+		bench.frame();
+		bench.type("x");
+		fixture.key(VK_TAB, modifier_shift);
+		bench.type("new");
+		hidden = frames;
+		int lost = 0;
+		for (int i = 0; i < 5; ++i) {
+			bench.frame();
+			FGUI_CHECK(!ui.output().m_lost_id || ui.output().m_lost_id == id_of({ "w", "above" }));
+			lost += ui.output().m_lost_id != 0;
+		}
+		return lost;
+	};
+	FGUI_CHECK(edit(1) == 0 && bench.editing());
+	bench.press(VK_RETURN);
+	FGUI_CHECK(above == "new" && text.find('x') != std::string::npos && bench.free());
+	FGUI_CHECK(edit(3) == 1 && above == "above" && text.find('x') != std::string::npos && bench.free());
+
+	// a key and a button that go up after an edit of the list and a click on something above: their release waits, and is no loss
+	{
+		s_bench both;
+		auto& pointer = both.m_fixture;
+		float value = 50.f;
+		int clicks = 0, menus = 0, chosen = 0;
+		s_saver saver{ 50. };
+		both.m_draw = [&] {
+			const auto pressed = both.m_ui.button("above", "Above");
+			clicks += pressed.m_activated;
+			menus += pressed.m_context;
+			saver.see(both.m_ui.slider("s", "Slider", value, hundred), value);
+			both.m_ui.list_box("list", chosen, { "a", "b", "c" }, 4);
+		};
+		both.settle();
+		const auto button = pointer.middle(ui_part::button), row = pointer.middle(ui_part::item, 2);
+		both.press(VK_TAB);
+		both.press(VK_TAB);
+		pointer.key_down(VK_RIGHT);
+		pointer.click(row);
+		pointer.click(button);
+		pointer.key_up(VK_RIGHT);
+		both.frame();
+		FGUI_CHECK(value == 51.f && !saver.m_saves && !clicks);
+		both.frame(3);
+		FGUI_CHECK(value == 51.f && saver.m_saves == 1 && clicks == 1 && both.free() && !both.m_state.m_held_key);
+
+		const auto place = on_track(pointer, 0.2f);
+		pointer.down(place);
+		pointer.down(row, 1);
+		pointer.up(row, 1);
+		pointer.down(button, 1);
+		pointer.up(button, 1);
+		pointer.up(place);
+		for (int i = 0; i < 4; ++i) {
+			both.frame();
+			FGUI_CHECK(!both.m_ui.output().m_lost_id);
+		}
+		FGUI_CHECK(value == 20.f && saver.m_saves == 2 && !saver.m_cancels && menus == 1 && both.free());
+	}
+
+	// one control is stepped at a time, also if the router saw the older key go up already and its release still waits. in both orders of the calls
+	for (const bool swapped : { false, true }) {
+		s_bench both;
+		auto& pointer = both.m_fixture;
+		float older = 50.f, last = 20.f;
+		int count = 5;
+		s_saver saved_older{ 50. }, saved_count{ 5. }, saved_last{ 20. };
+		both.m_draw = [&] {
+			for (const bool stepper : { swapped, !swapped })
+				if (stepper)
+					saved_count.see(both.m_ui.stepper("count", "Count", count, { 0, 10 }), count);
+				else
+					saved_older.see(both.m_ui.slider("older", "Older", older, hundred), older);
+			saved_last.see(both.m_ui.slider("last", "Last", last, hundred), last);
+		};
+		both.settle();
+		for (int i = 0; i < 1 + swapped; ++i)
+			both.press(VK_TAB);
+		pointer.key_down(VK_RIGHT);
+		both.frame();
+		FGUI_CHECK(older == 51.f && !saved_older.m_saves);
+		// Tab gives the stepper the whole keyboard until the end of the frame, so the router does not ask whose key is held
+		pointer.key(VK_TAB, swapped ? modifier_shift : 0);
+		pointer.key_down(VK_DOWN);
+		pointer.click(on_track(pointer, 0.4f, 1));
+		pointer.key_up(VK_RIGHT);
+		pointer.key_up(VK_DOWN);
+		for (int i = 0; i < 5; ++i) {
+			both.frame();
+			FGUI_CHECK(!both.m_ui.output().m_lost_id);
+		}
+		if (older != 51.f || saved_older.m_saves != 1 || count != 5 || saved_count.m_saves || last != 40.f || saved_last.m_saves != 1)
+			std::printf("swapped %d: older %g saves %d, count %d saves %d, last %g saves %d\n", swapped, older, saved_older.m_saves, count, saved_count.m_saves, last, saved_last.m_saves);
+		FGUI_CHECK(older == 51.f && saved_older.m_saves == 1 && count == 5 && !saved_count.m_saves && last == 40.f && saved_last.m_saves == 1);
+		FGUI_CHECK(both.free() && !both.m_state.m_held_key);
+	}
+
+	// disabled in the frame in which its input waits: that is dropped like the rest, also when it is enabled again
+	for (const bool click : { true, false }) {
+		s_bench both;
+		auto& pointer = both.m_fixture;
+		std::string live = "live";
+		float number = 20.f;
+		int clicks = 0;
+		bool off = false;
+		both.m_draw = [&] {
+			auto locked = both.m_ui.disabled(off);
+			s_ui_text_field_desc desc;
+			desc.m_live = true;
+			clicks += both.m_ui.button("above", "Above").m_activated;
+			both.m_ui.text_field("live", {}, live, desc);
+			both.m_ui.slider("s", "Slider", number, hundred);
+		};
+		both.settle();
+		pointer.click(pointer.middle(ui_part::field, 1));
+		both.frame();
+		both.type("7");
+		if (click) {
+			pointer.click(pointer.middle(ui_part::button));
+		} else {
+			pointer.click(pointer.middle(ui_part::field, 0));
+			both.type("x");
+		}
+		off = true;
+		both.frame();
+		off = false;
+		both.frame();
+		FGUI_CHECK(!pointer.part(ui_part::field, 0).m_editing);
+		both.frame(3);
+		FGUI_CHECK(!clicks && live == "live" && number == 20.f && both.free() && both.m_state.m_delayed.empty());
+	}
+
+	// a number that is dragged or stepped, and its row is left in the frame in which that ends
+	for (const auto end : { ui_key_end::release, ui_key_end::escape, ui_key_end::key_up }) {
+		s_rows rows(true);
+		auto& pointer = rows.fixture();
+		const auto row = pointer.middle(ui_part::item, 0);
+		const auto place = on_track(pointer, 0.77f, 1);
+		if (end == ui_key_end::key_up) {
+			pointer.click(place);
+			rows.frame(2);
+			rows.m_number = { rows.m_values[1] };
+			pointer.key_down(VK_RIGHT);
+		} else {
+			pointer.down(place);
+		}
+		rows.frame();
+		const float held = rows.m_values[1];
+		FGUI_CHECK(held != 20.f && !rows.m_number.m_saves);
+		if (end == ui_key_end::release)
+			pointer.up(place);
+		else if (end == ui_key_end::escape)
+			pointer.key_down(VK_ESCAPE);
+		else
+			pointer.key_up(VK_RIGHT);
+		if (end == ui_key_end::escape)
+			pointer.up(place);
+		pointer.click(row);
+		rows.frame(4);
+		pointer.key_up(VK_ESCAPE);
+		rows.frame();
+		const bool escaped = end == ui_key_end::escape;
+		FGUI_CHECK(rows.m_values[1] == (escaped ? 20.f : held) && rows.m_number.m_saves == (escaped ? 0 : 1) && rows.m_number.m_cancels == (escaped ? 1 : 0));
+		FGUI_CHECK(rows.m_index == 0 && !rows.m_lost && rows.m_bench.free());
+	}
+
+	// the router and a control with more edits than calls leave the same loss for the next frame. it is one, or there would be more in every frame
+	{
+		s_bench both;
+		auto& pointer = both.m_fixture;
+		float values[2]{};
+		both.m_draw = [&] {
+			for (int i = 0; i < 2; ++i)
+				both.m_ui.slider(i, "Slider", values[i], hundred);
+		};
+		both.settle();
+		for (const int i : { 0, 0, 1, 0, 1, 1 })
+			pointer.click(on_track(pointer, 0.2f, i));
+		pointer.m_input.clear_for(input_cancel::focus_loss);
+		for (int i = 0; i < 2; ++i) {
+			both.frame();
+			const auto& delayed = both.m_state.m_delayed;
+			FGUI_CHECK(std::count_if(delayed.begin(), delayed.end(), [](const s_ui_event& event) { return event.m_input.m_type == input_event_type::cancel; }) == 1);
+		}
+		both.frame(4);
+		FGUI_CHECK(values[0] == 20.f && values[1] == 20.f && both.m_state.m_delayed.empty() && both.free());
+	}
+
+	// the window is lost after the click: the click counts, a press that is still down does not
+	for (const bool released : { true, false }) {
+		s_rows rows(true);
+		auto& rows_input = rows.fixture();
+		rows.type();
+		rows_input.down(on_track(rows_input, 0.f));
+		if (released)
+			rows_input.up(on_track(rows_input, 0.f));
+		rows_input.m_input.clear_for(input_cancel::focus_loss);
+		rows.frame(3);
+		FGUI_CHECK(rows.kept() && rows.m_index == (released ? 0 : 1) && rows.m_bench.free());
+	}
+}
+
+// only the end of an edit makes something wait. one input, or several without such an end, act in the frame in which they come, in every order
+FGUI_TEST(ui_no_wait) {
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	auto& ui = bench.m_ui;
+	auto& waiting = bench.m_state.m_delayed;
+	int clicks[2]{}, menus = 0, index = 0, count = 5;
+	bool check = false;
+	float value = 50.f;
+	std::string text = "text";
+	s_ui_shortcut shortcut{ 'A', 0 };
+	s_ui_trace list, box, slider, stepper, field, key;
+	bench.m_draw = [&] {
+		const auto above = ui.button("above", "Above");
+		clicks[0] += above.m_activated;
+		menus += above.m_context;
+		list.add(ui.list_box("list", index, { "a", "b", "c" }, 4));
+		box.add(ui.checkbox("check", "Check", check));
+		slider.add(ui.slider("s", "Slider", value, hundred));
+		stepper.add(ui.stepper("n", "Count", count, { 0, 10 }));
+		field.add(ui.text_field("text", {}, text));
+		clicks[1] += ui.button("below", "Below").m_activated;
+		key.add(ui.keybind("key", {}, shortcut));
+	};
+	bench.settle();
+	const auto above = fixture.middle(ui_part::button, 0), below = fixture.middle(ui_part::button, 1);
+
+	// one at a time, from the last to the first
+	fixture.click(below);
+	bench.frame();
+	FGUI_CHECK(clicks[1] == 1 && waiting.empty());
+	fixture.click(fixture.middle(ui_part::field, 2));
+	bench.frame();
+	FGUI_CHECK(bench.editing() && waiting.empty());
+	bench.press(VK_END);
+	bench.type("x");
+	bench.frame();
+	FGUI_CHECK(waiting.empty());
+	bench.press(VK_RETURN);
+	FGUI_CHECK(text == "textx" && field.m_committed == 1 && waiting.empty());
+	fixture.click(on_track(fixture, 0.2f));
+	bench.frame();
+	FGUI_CHECK(value == 20.f && slider.is(1, 1, 0) && waiting.empty());
+	bench.press(VK_RIGHT);
+	FGUI_CHECK(value == 21.f && slider.is(2, 2, 0) && waiting.empty());
+	fixture.click(fixture.middle(ui_part::check));
+	bench.frame();
+	FGUI_CHECK(check && box.m_changed == 1 && box.m_committed == 1 && waiting.empty());
+	fixture.click(fixture.middle(ui_part::item, 2));
+	bench.frame();
+	FGUI_CHECK(index == 2 && list.m_changed == 1 && list.m_committed == 1 && waiting.empty());
+
+	// several, and all of them end nothing before something above gets its own
+	fixture.click(below);
+	fixture.click(above);
+	fixture.down(above, 1);
+	fixture.up(above, 1);
+	bench.frame();
+	FGUI_CHECK(clicks[0] == 1 && clicks[1] == 2 && menus == 1 && waiting.empty());
+	fixture.down(on_track(fixture, 0.6f));
+	fixture.move(on_track(fixture, 0.7f));
+	fixture.wheel(above, 1.f);
+	fixture.down(above, 1);
+	fixture.up(above, 1);
+	bench.frame();
+	FGUI_CHECK(slider.m_changed == 3 && slider.m_committed == 2 && menus == 2 && waiting.empty());
+	fixture.up(on_track(fixture, 0.7f));
+	bench.frame();
+	FGUI_CHECK(slider.m_committed == 3 && waiting.empty());
+	const auto track = on_track(fixture, 0.3f);
+	fixture.down(track, 1);
+	fixture.up(track, 1);
+	fixture.down(above, 1);
+	fixture.up(above, 1);
+	bench.frame();
+	FGUI_CHECK(menus == 3 && slider.m_committed == 3 && waiting.empty());
+	const float before = value;
+	fixture.key_down(VK_RIGHT);
+	fixture.click(above);
+	fixture.key_up(VK_RIGHT);
+	bench.frame();
+	FGUI_CHECK(value == before + 1.f && slider.m_committed == 4 && clicks[0] == 2 && waiting.empty());
+
+	fixture.click(fixture.middle(ui_part::field, 3));
+	fixture.click(above);
+	bench.frame();
+	FGUI_CHECK(clicks[0] == 3 && key.is(0, 0, 1, 1) && waiting.empty() && bench.free());
+	clicks[0] = 2;
+
+	// a box in which nothing was typed ends without a wait: opened before, or in the same frame, also with the caret moved
+	for (int way = 0; way < 3; ++way) {
+		const float share = 0.2f + 0.1f * static_cast<float>(way);
+		fixture.click(fixture.middle(ui_part::field, 2));
+		if (way < 2)
+			bench.frame();
+		if (way)
+			fixture.key(VK_LEFT);
+		if (way == 1)
+			bench.frame();
+		fixture.down(on_track(fixture, share));
+		bench.frame();
+		FGUI_CHECK(value == std::round(share * 100.f) && waiting.empty() && !bench.editing());
+		fixture.up(on_track(fixture, share));
+		bench.frame();
+		FGUI_CHECK(waiting.empty() && bench.free() && text == "textx" && field.m_committed == 1);
+	}
+	slider.m_committed = 4;
+
+	// what ends an edit, and then something below, also of the control itself but without another edit
+	fixture.click(fixture.middle(ui_part::item, 0));
+	fixture.click(on_track(fixture, 0.2f));
+	fixture.click(below);
+	bench.frame();
+	FGUI_CHECK(index == 0 && list.m_changed == 2 && list.m_committed == 2 && value == 20.f && slider.m_committed == 5 && clicks[1] == 3 && waiting.empty());
+	// and the other way round, for the control
+	fixture.click(below);
+	fixture.click(fixture.middle(ui_part::check));
+	fixture.click(above);
+	bench.frame();
+	FGUI_CHECK(!check && clicks[1] == 4 && clicks[0] == 2 && !waiting.empty());
+	bench.frame();
+	FGUI_CHECK(clicks[0] == 3 && waiting.empty() && bench.free());
+	// a right click chooses a row, and what comes above it is for that one
+	fixture.down(fixture.middle(ui_part::item, 1), 1);
+	fixture.up(fixture.middle(ui_part::item, 1), 1);
+	fixture.down(above, 1);
+	fixture.up(above, 1);
+	bench.frame();
+	FGUI_CHECK(index == 1 && menus == 3);
+	bench.frame();
+	FGUI_CHECK(menus == 4 && waiting.empty());
+	// a key that chooses at once
+	fixture.click(fixture.middle(ui_part::item, 0));
+	bench.frame();
+	for (const bool letter : { false, true }) {
+		if (letter)
+			bench.type("c");
+		else
+			fixture.key(VK_DOWN);
+		fixture.click(above);
+		bench.frame();
+		FGUI_CHECK(index == 1 + letter && clicks[0] == 3 + letter);
+		bench.frame();
+		FGUI_CHECK(clicks[0] == 4 + letter && waiting.empty() && bench.free());
+		fixture.click(fixture.middle(ui_part::item, index));
+		bench.frame();
+	}
+}
+
+// a key that waits is not recorded meanwhile, it would count twice. the page keys are for the area, which is called before the number
+FGUI_TEST(ui_wait_once) {
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	s_ui_shortcut shortcut{ 'A', 0 };
+	float value = 20.f;
+	s_ui_trace trace;
+	bench.m_draw = [&] {
+		if (auto area = bench.m_ui.scroll_area("area", 200.f)) {
+			bench.m_ui.slider("s", "Slider", value, hundred);
+			trace.add(bench.m_ui.keybind("k", {}, shortcut));
+			for (int i = 0; i < 300; ++i)
+				bench.m_ui.label("x");
+		}
+	};
+	bench.settle();
+	fixture.click(fixture.middle(ui_part::field, 0));
+	bench.frame();
+	bench.type("7");
+	fixture.click(fixture.middle(ui_part::field, 1));
+	fixture.key(VK_NEXT);
+	fixture.key_down(VK_NEXT);
+	bench.frame();
+	FGUI_CHECK(value == 7.f && trace.m_activated == 1 && trace.m_committed == 0 && !bench.m_state.m_delayed.empty() && bench.m_ui.event_used(5));
+	bench.frame();
+	fixture.key_up(VK_NEXT);
+	bench.frame();
+	FGUI_CHECK(bench.m_ui.event_used(0) && shortcut.m_key == 'A' && trace.m_committed == 0 && bench.editing());
+	bench.press('K');
+	FGUI_CHECK(shortcut.m_key == 'K' && trace.m_committed == 1 && bench.free());
+
+	// Enter twice closes and opens a field again, the second time a frame later. the press after that is for a slider that was called already
+	std::string text = "text";
+	s_saver saver{ 7. };
+	s_ui_trace field;
+	bench.m_draw = [&] {
+		saver.see(bench.m_ui.slider("s", "Slider", value, hundred), value);
+		field.add(bench.m_ui.text_field("text", {}, text));
+	};
+	bench.settle();
+	fixture.click(fixture.middle(ui_part::field, 1));
+	bench.frame();
+	FGUI_CHECK(bench.editing() && value == 7.f);
+	fixture.key(VK_RETURN);
+	fixture.key(VK_RETURN);
+	fixture.down(on_track(fixture, 0.4f));
+	bench.frame();
+	FGUI_CHECK(value == 40.f && !saver.m_saves);
+	fixture.up(on_track(fixture, 0.4f));
+	bench.frame();
+	FGUI_CHECK(value == 40.f && saver.m_saves == 1 && !saver.m_cancels);
+	bench.frame(2);
+	FGUI_CHECK(value == 40.f && saver.m_saves == 1 && field.is(0, 0, 0, 1) && bench.free() && bench.m_state.m_delayed.empty() && !bench.m_ui.output().m_lost_id);
+}
+
+// what waits comes to an end: each frame takes at least one of it, more than there is room for is dropped, and so it is by a frame without the ui
+FGUI_TEST(ui_waiting_ends) {
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	auto& waiting = bench.m_state.m_delayed;
+	int count = 0;
+	s_saver saver;
+	float value = 50.f;
+	s_saver slider{ 50. };
+	bench.m_draw = [&] {
+		saver.see(bench.m_ui.stepper("n", "Count", count, { 0, 1000000 }), count);
+		slider.see(bench.m_ui.slider("s", "Slider", value, hundred), value);
+	};
+	bench.settle();
+	const auto& box = fixture.part(ui_part::field).m_bounds;
+	const s_pointf plus(box.m_right - 6.f, c_ui_fixture::middle(box).m_y);
+	const auto push = [&](int clicks) {
+		for (int i = 0; i < clicks; ++i) {
+			fixture.down(plus);
+			fixture.up(plus);
+		}
+	};
+	fixture.move(plus);
+	bench.frame(2);
+	push(1);
+	bench.frame();
+	FGUI_CHECK(count == 1 && saver.m_saves == 1);
+
+	// nearly as much as an input takes in a frame. all of it counts, and no frame is without progress
+	constexpr int clicks = static_cast<int>(input_event_capacity) / 2 - 2;
+	push(clicks);
+	const int all = 1 + clicks;
+	for (size_t left = input_event_capacity; count < all;) {
+		bench.frame();
+		FGUI_CHECK(waiting.size() < left && (waiting.empty() || bench.m_ui.output().m_redraw_after == 0.f));
+		left = waiting.size();
+	}
+	FGUI_CHECK(count == all && saver.m_saves == all && waiting.empty() && bench.free());
+	bench.frame(2);
+	FGUI_CHECK(count == all && bench.m_ui.output().m_redraw_after != 0.f);
+
+	// thousands in one frame: the input keeps those after its last cancel
+	push(3000);
+	bench.frame(clicks);
+	FGUI_CHECK(count <= all + clicks + 2 && saver.m_saves == count && waiting.empty() && !bench.m_state.m_drag.m_id);
+	fixture.m_input.clear_for(input_cancel::cleared);
+	bench.frame();
+
+	// an edit that ends in every frame, and as many new ones: it stays as it is, and is done soon after the last one
+	const int start = count;
+	push(4);
+	for (int i = 0; i < 200; ++i) {
+		push(1);
+		bench.frame();
+		FGUI_CHECK(waiting.size() <= 12);
+	}
+	bench.frame(8);
+	FGUI_CHECK(count == start + 204 && saver.m_saves == count && waiting.empty() && bench.free());
+
+	// more in every frame than a call reports. what was saved stands, and what comes afterwards counts again
+	size_t most = 0;
+	for (int i = 0; i < 400; ++i) {
+		push(8);
+		bench.frame();
+		most = (std::max)(most, waiting.size());
+		FGUI_CHECK(count == saver.m_saves);
+	}
+	FGUI_CHECK(most > input_event_capacity && most <= input_event_capacity + 16);
+	bench.frame(static_cast<int>(input_event_capacity));
+	FGUI_CHECK(waiting.empty() && count == saver.m_saves && bench.free());
+	const int now = count;
+	push(1);
+	bench.frame();
+	FGUI_CHECK(count == now + 1 && saver.m_saves == now + 1);
+
+	// something is held when it gets too much. that ends, and gives back what it had
+	fixture.down(on_track(fixture, 0.2f));
+	bench.frame();
+	FGUI_CHECK(value == 20.f);
+	fixture.up(on_track(fixture, 0.2f));
+	fixture.key_down(VK_RIGHT);
+	bench.frame();
+	FGUI_CHECK(slider.m_saves == 1);
+	bench.frame();
+	FGUI_CHECK(value == 21.f);
+	for (int i = 0; i < 80; ++i) {
+		push(8);
+		bench.frame();
+	}
+	FGUI_CHECK(value == 20.f && slider.m_saves == 1 && slider.m_cancels == 1);
+	fixture.key_up(VK_RIGHT);
+	bench.frame(static_cast<int>(input_event_capacity));
+	FGUI_CHECK(value == 20.f && slider.m_saves == 1 && slider.m_cancels == 1 && waiting.empty() && bench.free());
+
+	// frames without the ui, without and with input in them, abandoned ones and the loss of the window
+	for (int way = 0; way < 4; ++way) {
+		const int before = count;
+		fixture.move(plus);
+		push(10);
+		bench.frame();
+		FGUI_CHECK(count == before + 1 && !waiting.empty());
+		const bool dropped = way == 1 || way == 2;
+		if (way < 2) {
+			if (way)
+				fixture.move(nowhere);
+			fixture.frame_without_ui();
+		} else if (way == 2) {
+			fixture.begin();
+			fixture.m_renderer->abandon_frame();
+		} else {
+			fixture.m_input.clear_for(input_cancel::focus_loss);
+		}
+		bench.frame(12);
+		if (count != before + (dropped ? 1 : 10) || saver.m_saves != count || !waiting.empty() || !bench.free())
+			std::printf("way %d: from %d to %d, saved %d, %zu wait, free %d\n", way, before, count, saver.m_saves, waiting.size(), bench.free());
+		FGUI_CHECK(count == before + (dropped ? 1 : 10) && saver.m_saves == count && waiting.empty() && bench.free());
+	}
+}
+
+// the same inputs in one frame and in a frame each end the same way, whatever they are
+FGUI_TEST(ui_same_in_one_frame) {
+	uint32_t seed = 20261224;
+	const auto below = [&seed](uint32_t count) {
+		seed ^= seed << 13;
+		seed ^= seed >> 17;
+		seed ^= seed << 5;
+		return seed % count;
+	};
+	for (int round = 0; round < 400; ++round) {
+		const bool first = round % 2 != 0;
+		std::vector<uint32_t> inputs(1 + below(9));
+		for (auto& what : inputs)
+			what = below(9);
+		s_rows together(first), apart(first);
+		for (auto* rows : { &together, &apart }) {
+			auto& fixture = rows->fixture();
+			// where everything is at the start, nothing of it moves
+			std::vector<s_pointf> places;
+			for (size_t i = 0; i < 3; ++i)
+				places.push_back(fixture.middle(ui_part::item, i));
+			for (const float share : { 0.f, 0.5f, 1.f })
+				places.push_back(on_track(fixture, share, first ? 0 : 1));
+			const auto next = fixture.middle(ui_part::button);
+			rows->type();
+			bool ended = false;
+			for (const uint32_t what : inputs) {
+				if (what < 6)
+					fixture.click(places[what]);
+				else if (what == 6)
+					fixture.click(next);
+				else if (what == 7)
+					fixture.key(VK_RETURN, ended ? modifier_ctrl : 0); // only the first one is for the number
+				else
+					fixture.wheel(nowhere, 1.f);
+				ended = true;
+				if (rows == &apart)
+					rows->frame(3);
+			}
+			rows->frame(40);
+		}
+		const auto text = [](s_rows& rows) {
+			std::string all = std::to_string(rows.m_values[0]) + " " + std::to_string(rows.m_values[1]) + " " + std::to_string(rows.m_values[2]) + " index " + std::to_string(rows.m_index) + " saves " + std::to_string(rows.m_number.m_saves) +
+				" lost " + std::to_string(rows.m_lost) + " chosen";
+			for (const int row : rows.m_chosen)
+				all += " " + std::to_string(row);
+			return all;
+		};
+		if (text(together) != text(apart)) {
+			std::printf("round %d, number %s:", round, first ? "last" : "first");
+			for (const uint32_t what : inputs)
+				std::printf(" %u", what);
+			std::printf("\n  one frame:   %s\n  each its own: %s\n", text(together).c_str(), text(apart).c_str());
+			FGUI_CHECK(false);
+		}
+		FGUI_CHECK(together.kept() || inputs[0] == 8);
+	}
+}
+
+// a key that waited for the box was the ui's when it came, and its release is too: it is the program that would get the release alone
+FGUI_TEST(ui_key_waited) {
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	s_ui_shortcut shortcut{ 'A', 0 };
+	float value = 20.f;
+	bench.m_draw = [&] {
+		if (auto area = bench.m_ui.scroll_area("area", 200.f)) {
+			bench.m_ui.keybind("k", {}, shortcut);
+			bench.m_ui.slider("s", "Slider", value, hundred);
+			for (int i = 0; i < 300; ++i)
+				bench.m_ui.label("x");
+		}
+	};
+	bench.settle();
+	fixture.click(fixture.middle(ui_part::field, 1));
+	bench.frame();
+	bench.type("7");
+	fixture.click(fixture.middle(ui_part::field, 0));
+	fixture.key(VK_NEXT); // scrolls, and is what the box records
+	fixture.key_down(VK_NEXT);
+	bench.frame();
+	FGUI_CHECK(value == 7.f && shortcut.m_key == 'A' && bench.m_ui.event_used(5));
+	bench.frame();
+	FGUI_CHECK(shortcut.m_key == VK_NEXT && !shortcut.m_modifiers && bench.free());
+	fixture.key_up(VK_NEXT);
+	bench.frame();
+	FGUI_CHECK(bench.m_ui.event_used(0));
+	// and nothing of it stays
+	fixture.key(VK_F1);
+	bench.frame();
+	FGUI_CHECK(!bench.m_ui.event_used(0) && !bench.m_ui.event_used(1));
 }
 
 // a menu for m_context is about the row that index names
@@ -1692,7 +2565,7 @@ namespace {
 
 		bool idle() const {
 			const auto& s = m_state;
-			return !s.m_exclusive.m_id && !s.m_press && !s.m_right_press && !s.m_drag.m_id && !s.m_step.m_id && !s.m_ui_buttons && !s.m_host_buttons && !s.m_delayed_count &&
+			return !s.m_exclusive.m_id && !s.m_press && !s.m_right_press && !s.m_drag.m_id && !s.m_step.m_id && !s.m_ui_buttons && !s.m_host_buttons && s.m_delayed.empty() &&
 				!s.m_popups.m_count && !s.m_held_key;
 		}
 
@@ -1891,7 +2764,7 @@ namespace {
 				const auto& s = m_state;
 				report("not at rest after everything was released", std::string("exclusive ") + yes_no(s.m_exclusive.m_id != 0) + " press " + yes_no(s.m_press != 0) + " right " + yes_no(s.m_right_press != 0) + " drag " +
 					yes_no(s.m_drag.m_id != 0) + " step " + yes_no(s.m_step.m_id != 0) + " ui_buttons " + number(s.m_ui_buttons) + " host_buttons " + number(s.m_host_buttons) + " delayed " +
-					number(s.m_delayed_count) + " popups " + number(s.m_popups.m_count) + " held_key " + number(s.m_held_key));
+					number(static_cast<double>(s.m_delayed.size())) + " popups " + number(s.m_popups.m_count) + " held_key " + number(s.m_held_key));
 				// start again from a state that is known
 				m_fixture.m_input.clear_for(input_cancel::cleared);
 				frame();

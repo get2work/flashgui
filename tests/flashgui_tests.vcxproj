@@ -92,6 +92,7 @@
     <ClInclude Include="pixel_scene.h" />
     <ClInclude Include="gpu_watchdog.h" />
     <ClInclude Include="owned_process.h" />
+    <ClInclude Include="import_hook.h" />
     <ClInclude Include="ui_fixture.h" />
     <ClInclude Include="retention_policy.h" />
     <ClCompile Include="runner.cpp" />

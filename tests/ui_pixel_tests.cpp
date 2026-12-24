@@ -157,19 +157,19 @@ namespace {
 		scene.check(rest, "window", whole, border + 3, scene.pixel(60.f), ui_color::surface_window);
 		scene.check(rest, "group rim", group, 0, scene.pixel(60.f), ui_color::border_subtle);
 		scene.check(rest, "group", group, border + 3, scene.pixel(60.f), ui_color::surface_panel);
-		scene.check(rest, "button rim", button, half, 0, ui_color::border_strong);
-		scene.check(rest, "empty box rim", unchecked, box / 2, 0, ui_color::border_control);
+		scene.check(rest, "button rim", button, half, 0, ui_color::border_button);
+		scene.check(rest, "empty box rim", unchecked, box / 2, 0, ui_color::border_check);
 		scene.check(rest, "empty box", unchecked, box / 2, box / 2, ui_color::surface_inset);
 		scene.check(rest, "box rim", checked, box / 2, 0, ui_color::accent);
 		scene.check(rest, "mixed mark", mixed, box / 2, box / 2, ui_color::accent);
-		scene.check(rest, "track rim", track, scene.pixel(8.f), 0, ui_color::border_control);
-		scene.check(rest, "empty track", track, scene.pixel(track.m_right) - scene.pixel(track.m_left) - scene.pixel(8.f), scene.pixel(5.f), ui_color::surface_inset);
+		scene.check(rest, "track rim", track, scene.pixel(8.f), 0, ui_color::border_strong);
+		scene.check(rest, "empty track", track, scene.pixel(track.m_right) - scene.pixel(track.m_left) - scene.pixel(8.f), scene.pixel(5.f), ui_color::surface_edit);
 		scene.check(rest, "blade", blade, scene.pixel(3.f), scene.pixel(8.f), ui_color::blade);
 		scene.check(rest, "disabled button rim", scene.part(ui_part::button, 2), half, 0, ui_color::border_subtle);
 
 		scene.push(input_event_type::mouse_move, middle(button));
 		const auto hover = scene.frame("hover", draw);
-		scene.check(hover, "button rim", button, half, 0, ui_color::border_control);
+		scene.check(hover, "button rim", button, half, 0, ui_color::border_strong);
 		scene.push(input_event_type::mouse_down, middle(button));
 		const auto press = scene.frame("press", draw);
 		scene.check(press, "button", button, border + 4, scene.pixel(12.f), ui_color::surface_control_down);
@@ -193,7 +193,7 @@ namespace {
 		scene.push(input_event_type::mouse_move, { track.m_left + 30.f, middle(track).m_y });
 		const auto drag = scene.frame("drag", draw);
 		FGUI_CHECK(opacity < 25.f);
-		scene.check(drag, "track where the blade was", track, scene.pixel(middle(blade).m_x) - scene.pixel(track.m_left), scene.pixel(5.f), ui_color::surface_inset);
+		scene.check(drag, "track where the blade was", track, scene.pixel(middle(blade).m_x) - scene.pixel(track.m_left), scene.pixel(5.f), ui_color::surface_edit);
 		scene.push(input_event_type::mouse_up, { track.m_left + 30.f, middle(track).m_y });
 		scene.push(input_event_type::mouse_move, outside);
 		scene.frame("after", draw);

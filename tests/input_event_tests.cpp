@@ -1,7 +1,9 @@
 #include "test.h"
+#include "import_hook.h"
 #include "owned_process.h"
 #include <flashgui.h>
 #include "../flashgui/backend.h"
+#include "../flashgui/mouse_capture.h"
 
 #include <array>
 #include <atomic>
@@ -9,7 +11,9 @@
 #include <crtdbg.h>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -19,6 +23,7 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 	using namespace fgui;
@@ -202,6 +207,388 @@ namespace {
 		bool is_device_lost() const override { return false; }
 		void set_vsync(bool) override {}
 	};
+}
+
+namespace {
+	// windows as far as the capture goes, without a window. messages in the order of subclass_procedure
+	struct s_capture_world {
+		c_input m_input;
+		const HWND m_window = reinterpret_cast<HWND>(0x10), m_other = reinterpret_cast<HWND>(0x20);
+		HWND m_holder = nullptr;
+		bool m_ours = false, m_enabled = true, m_host_takes = false, m_host_holds = false;
+		int m_taken = 0, m_released = 0;
+
+		s_capture_world() { m_input.begin_frame(); }
+
+		void give(HWND holder) {
+			const HWND before = std::exchange(m_holder, holder);
+			if (before)
+				send(WM_CAPTURECHANGED, 0, reinterpret_cast<LPARAM>(holder)); // also to one that has it already
+		}
+		void send(UINT msg, WPARAM wparam = 0, LPARAM lparam = 0) {
+			win32_input_message(m_input, m_window, msg, wparam, lparam);
+			const auto change = detail::capture_for_host(m_ours, m_enabled, m_window, m_holder, msg, wparam);
+			if (change == detail::capture_change::take) {
+				FGUI_CHECK(!m_holder);
+				++m_taken;
+				give(m_window);
+			} else if (change == detail::capture_change::release) {
+				FGUI_CHECK(m_holder == m_window && !m_host_holds);
+				++m_released;
+				give(nullptr);
+			}
+			host(msg);
+		}
+		void host(UINT msg) {
+			if (msg == WM_CAPTURECHANGED && m_holder != m_window)
+				m_host_holds = false;
+			if (!m_host_takes)
+				return;
+			if (msg == WM_LBUTTONDOWN) {
+				m_host_holds = true;
+				give(m_window);
+			} else if (msg == WM_LBUTTONUP && m_host_holds) {
+				m_host_holds = false;
+				give(nullptr);
+			}
+		}
+		size_t cancels() {
+			next_frame(m_input);
+			size_t count = 0;
+			for (const auto& event : m_input.events())
+				count += event.m_type == type::cancel;
+			return count;
+		}
+	};
+}
+
+// who has the mouse while buttons are held. fabricated messages, no window. the calls: input_event_capture_calls, and with a window win32_mouse_capture
+FGUI_TEST(input_event_capture_rule) {
+	{
+		s_capture_world world;
+		world.m_enabled = false; // as it was for every host
+		world.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		world.send(WM_LBUTTONUP);
+		FGUI_CHECK(!world.m_taken && !world.m_released && !world.cancels());
+	}
+	s_capture_world world;
+	// the last button gives it back, and that is no loss
+	world.send(WM_LBUTTONDOWN, MK_LBUTTON);
+	FGUI_CHECK(world.m_taken == 1 && world.m_holder == world.m_window);
+	world.send(WM_XBUTTONDOWN, MAKEWPARAM(MK_LBUTTON | MK_XBUTTON1, XBUTTON1));
+	world.send(WM_MOUSEMOVE, MK_LBUTTON | MK_XBUTTON1, point(-50, 900));
+	world.send(WM_LBUTTONUP, MK_XBUTTON1, point(-50, 900));
+	FGUI_CHECK(world.m_taken == 1 && !world.m_released && world.m_ours);
+	world.send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1));
+	FGUI_CHECK(world.m_released == 1 && !world.m_holder && !world.m_ours && !world.cancels());
+	// the second click of a class with CS_DBLCLKS
+	for (const UINT down : { WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONDBLCLK, WM_XBUTTONDBLCLK }) {
+		const int before = world.m_released;
+		world.send(down, MAKEWPARAM(MK_LBUTTON, XBUTTON2));
+		FGUI_CHECK(world.m_holder == world.m_window);
+		world.send(WM_MBUTTONUP);
+		FGUI_CHECK(world.m_released == before + 1 && !world.m_holder);
+	}
+	world.cancels();
+
+	// switched off meanwhile: what it has it gives back
+	world.send(WM_LBUTTONDOWN, MK_LBUTTON);
+	world.m_enabled = false;
+	world.send(WM_LBUTTONUP);
+	FGUI_CHECK(!world.m_holder && !world.m_ours && !world.cancels());
+	world.m_enabled = true;
+
+	// the focus, also of a window whose child has it, and an up that never came
+	for (const UINT loss : { WM_KILLFOCUS, WM_ACTIVATE, WM_MOUSEMOVE }) {
+		world.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		world.send(WM_ACTIVATE, WA_ACTIVE);
+		FGUI_CHECK(world.m_holder == world.m_window);
+		world.send(loss, loss == WM_ACTIVATE ? WA_INACTIVE : 0);
+		FGUI_CHECK(!world.m_holder && !world.m_ours && world.cancels() == 1);
+		world.send(WM_LBUTTONUP);
+		FGUI_CHECK(!world.m_holder && !world.cancels());
+	}
+
+	// somebody else takes it, or the window goes: told once, and nothing is released that is not ours
+	for (const bool destroyed : { false, true }) {
+		world.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		const int before = world.m_released;
+		if (destroyed) {
+			world.m_holder = nullptr; // without a message
+			world.send(WM_DESTROY);
+		} else {
+			world.give(world.m_other);
+		}
+		FGUI_CHECK(!world.m_ours && world.cancels() == 1);
+		world.send(WM_LBUTTONUP);
+		FGUI_CHECK(world.m_released == before && world.m_holder == (destroyed ? nullptr : world.m_other) && !world.cancels());
+		world.m_holder = nullptr;
+	}
+
+	// gone without a word
+	world.send(WM_LBUTTONDOWN, MK_LBUTTON);
+	world.m_holder = nullptr;
+	world.send(WM_LBUTTONUP);
+	FGUI_CHECK(!world.m_ours && !world.m_holder && !world.cancels());
+
+	// a press that comes while another window has it
+	world.m_holder = world.m_other;
+	const int taken = world.m_taken;
+	world.send(WM_LBUTTONDOWN, MK_LBUTTON);
+	world.send(WM_LBUTTONUP);
+	FGUI_CHECK(world.m_taken == taken && world.m_holder == world.m_other);
+	world.m_holder = nullptr;
+	world.cancels();
+
+	// a host that takes it for the left button, after us or before: from then on it is its own
+	world.m_host_takes = true;
+	for (const bool right_first : { false, true }) {
+		if (right_first)
+			world.send(WM_RBUTTONDOWN, MK_RBUTTON);
+		const int before = world.m_released;
+		world.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		FGUI_CHECK(world.m_holder == world.m_window && world.m_host_holds && !world.m_ours && !world.cancels());
+		if (right_first)
+			world.send(WM_RBUTTONUP, MK_LBUTTON);
+		world.send(WM_LBUTTONUP);
+		FGUI_CHECK(!world.m_holder && world.m_released == before && !world.cancels());
+	}
+
+	// whatever comes: never without the host's leave, and never kept without a button
+	std::minstd_rand random(7);
+	uint8_t held = 0;
+	for (int i = 0; i < 20000; ++i) {
+		const uint8_t bit = static_cast<uint8_t>(1 << random() % 2);
+		world.m_host_takes = i % 97 > 60 || world.m_host_holds;
+		switch (random() % 8) {
+		case 0:
+		case 1:
+		case 2:
+			held |= bit;
+			world.send(bit == 1 ? WM_LBUTTONDOWN : WM_RBUTTONDOWN, held);
+			break;
+		case 3:
+		case 4:
+		case 5:
+			held &= ~bit;
+			world.send(bit == 1 ? WM_LBUTTONUP : WM_RBUTTONUP, held);
+			break;
+		case 6:
+			world.send(WM_MOUSEMOVE, held);
+			break;
+		default:
+			if (random() % 4)
+				break;
+			world.send(WM_KILLFOCUS);
+			held = 0;
+			break;
+		}
+		FGUI_CHECK(!world.m_ours || (world.m_holder == world.m_window && held && !world.m_host_holds));
+		if (i % 50 == 0)
+			next_frame(world.m_input);
+	}
+}
+
+// the calls that c_win32_input makes, answered by a window that does not exist. what is decided when: input_event_capture_rule
+extern "C" {
+	extern void* __imp_CallWindowProcW;
+	extern void* __imp_GetCapture;
+	extern void* __imp_GetPropA;
+	extern void* __imp_GetWindowLongPtrW;
+	extern void* __imp_GetWindowThreadProcessId;
+	extern void* __imp_IsWindow;
+	extern void* __imp_IsWindowUnicode;
+	extern void* __imp_PostMessageW;
+	extern void* __imp_ReleaseCapture;
+	extern void* __imp_RemovePropA;
+	extern void* __imp_SetCapture;
+	extern void* __imp_SetPropA;
+	extern void* __imp_SetWindowLongPtrW;
+}
+
+namespace {
+	class c_unreal_window {
+	public:
+		const HWND m_handle = reinterpret_cast<HWND>(0x10);
+		HWND m_holder = nullptr;
+		WNDPROC m_proc = host;
+		int m_asked = 0, m_taken = 0, m_released = 0;
+		std::vector<UINT> m_host_saw, m_posted;
+		std::function<void(UINT)> m_host; // what it does then
+
+		c_unreal_window() { current = this; }
+		~c_unreal_window() { current = nullptr; }
+
+		void send(UINT msg, WPARAM wparam = 0, LPARAM lparam = 0) { m_proc(m_handle, msg, wparam, lparam); }
+		bool untouched() const { return m_proc == host && m_props.empty(); }
+		void deliver() {
+			for (const UINT msg : std::exchange(m_posted, {}))
+				send(msg);
+		}
+
+	private:
+		static LRESULT CALLBACK host(HWND, UINT msg, WPARAM, LPARAM) {
+			current->m_host_saw.push_back(msg);
+			if (current->m_host)
+				current->m_host(msg);
+			if (msg == WM_CANCELMODE && current->m_holder == current->m_handle) // DefWindowProc
+				current->give(nullptr);
+			return 0;
+		}
+		// the one that had it is told before the call returns, also if it gets it again
+		void give(HWND holder) {
+			if (std::exchange(m_holder, holder) == m_handle)
+				send(WM_CAPTURECHANGED, 0, reinterpret_cast<LPARAM>(holder));
+		}
+
+		static BOOL WINAPI is_window(HWND hwnd) { return hwnd == current->m_handle; }
+		static BOOL WINAPI is_unicode(HWND) { return TRUE; }
+		static LONG_PTR WINAPI get_long(HWND, int) { return reinterpret_cast<LONG_PTR>(current->m_proc); }
+		static LONG_PTR WINAPI set_long(HWND, int, LONG_PTR proc) { return reinterpret_cast<LONG_PTR>(std::exchange(current->m_proc, reinterpret_cast<WNDPROC>(proc))); }
+		static LRESULT WINAPI call_proc(WNDPROC proc, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) { return proc(hwnd, msg, wparam, lparam); }
+		static HANDLE WINAPI get_prop(HWND, LPCSTR name) {
+			const auto found = current->m_props.find(name);
+			return found == current->m_props.end() ? nullptr : found->second;
+		}
+		static BOOL WINAPI set_prop(HWND, LPCSTR name, HANDLE value) { return current->m_props[name] = value, TRUE; }
+		static HANDLE WINAPI remove_prop(HWND hwnd, LPCSTR name) {
+			const HANDLE value = get_prop(hwnd, name);
+			current->m_props.erase(name);
+			return value;
+		}
+		static DWORD WINAPI thread_of(HWND, LPDWORD) { return current->m_thread; }
+		static BOOL WINAPI post(HWND hwnd, UINT msg, WPARAM, LPARAM) {
+			if (hwnd == current->m_handle)
+				current->m_posted.push_back(msg);
+			return TRUE;
+		}
+		// another thread than that of the window knows nothing of it
+		static HWND WINAPI get_capture() {
+			++current->m_asked;
+			return GetCurrentThreadId() == current->m_thread ? current->m_holder : nullptr;
+		}
+		static HWND WINAPI set_capture(HWND hwnd) {
+			++current->m_taken;
+			const HWND before = current->m_holder;
+			current->give(hwnd);
+			return before;
+		}
+		static BOOL WINAPI release_capture() {
+			++current->m_released;
+			if (GetCurrentThreadId() == current->m_thread)
+				current->give(nullptr);
+			return TRUE;
+		}
+
+		static inline c_unreal_window* current = nullptr;
+		const DWORD m_thread = GetCurrentThreadId();
+		std::map<std::string, HANDLE> m_props;
+		const c_import_hook m_hooks[13] = {
+			{ __imp_CallWindowProcW, reinterpret_cast<void*>(&call_proc) }, { __imp_GetCapture, reinterpret_cast<void*>(&get_capture) }, { __imp_GetPropA, reinterpret_cast<void*>(&get_prop) },
+			{ __imp_GetWindowLongPtrW, reinterpret_cast<void*>(&get_long) }, { __imp_GetWindowThreadProcessId, reinterpret_cast<void*>(&thread_of) }, { __imp_IsWindow, reinterpret_cast<void*>(&is_window) },
+			{ __imp_IsWindowUnicode, reinterpret_cast<void*>(&is_unicode) }, { __imp_PostMessageW, reinterpret_cast<void*>(&post) }, { __imp_ReleaseCapture, reinterpret_cast<void*>(&release_capture) },
+			{ __imp_RemovePropA, reinterpret_cast<void*>(&remove_prop) }, { __imp_SetCapture, reinterpret_cast<void*>(&set_capture) }, { __imp_SetPropA, reinterpret_cast<void*>(&set_prop) },
+			{ __imp_SetWindowLongPtrW, reinterpret_cast<void*>(&set_long) },
+		};
+	};
+}
+
+FGUI_TEST(input_event_capture_calls) {
+	{
+		c_unreal_window unreal;
+		c_input target;
+		target.begin_frame();
+		c_win32_input source(unreal.m_handle, target);
+		FGUI_CHECK(source.capture_input(true) && !unreal.untouched());
+
+		// switched off it does not even ask who has the mouse
+		unreal.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		unreal.send(WM_LBUTTONUP);
+		FGUI_CHECK(!unreal.m_asked && !unreal.m_taken && !unreal.m_released);
+
+		source.set_mouse_capture(true);
+		unreal.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		FGUI_CHECK(unreal.m_taken == 1 && unreal.m_holder == unreal.m_handle);
+		unreal.send(WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON);
+		unreal.send(WM_LBUTTONUP, MK_RBUTTON);
+		FGUI_CHECK(unreal.m_taken == 1 && !unreal.m_released);
+		unreal.send(WM_RBUTTONUP);
+		FGUI_CHECK(unreal.m_released == 1 && !unreal.m_holder);
+
+		// switched off during a drag
+		unreal.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		source.set_mouse_capture(false);
+		unreal.send(WM_LBUTTONUP);
+		FGUI_CHECK(unreal.m_taken == 2 && unreal.m_released == 2 && !unreal.m_holder);
+		source.set_mouse_capture(true);
+
+		// the host takes the mouse in its down, which comes after ours, and lets go of it in its up
+		unreal.m_host = [&](UINT msg) {
+			if (msg == WM_LBUTTONDOWN)
+				SetCapture(unreal.m_handle);
+			else if (msg == WM_LBUTTONUP)
+				FGUI_CHECK(unreal.m_holder == unreal.m_handle && ReleaseCapture());
+		};
+		unreal.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		FGUI_CHECK(unreal.m_taken == 4 && unreal.m_holder == unreal.m_handle);
+		unreal.send(WM_LBUTTONUP);
+		FGUI_CHECK(unreal.m_released == 3 && !unreal.m_holder);
+		unreal.m_host = nullptr;
+
+		// a down that the host does not get to see
+		source.block_input(true, false);
+		unreal.m_host_saw.clear();
+		unreal.send(WM_LBUTTONDOWN, MK_LBUTTON);
+		FGUI_CHECK(unreal.m_taken == 5 && unreal.m_holder == unreal.m_handle && unreal.m_host_saw.empty());
+		unreal.send(WM_LBUTTONUP);
+		FGUI_CHECK(unreal.m_released == 4 && !unreal.m_holder && unreal.m_posted.empty());
+	}
+	// it ends while a button is held: by its destructor or before, on the thread of the window or on another one
+	for (const bool elsewhere : { false, true })
+		for (const bool destroyed : { false, true })
+			for (const bool held : { true, false }) {
+				c_unreal_window unreal;
+				c_input target;
+				target.begin_frame();
+				auto source = std::make_unique<c_win32_input>(unreal.m_handle, target);
+				source->set_mouse_capture(true);
+				bool ended = source->capture_input(true);
+				const auto end = [&] {
+					if (destroyed)
+						source.reset();
+					else
+						ended &= source->capture_input(false);
+				};
+				const auto run = [&] {
+					if (elsewhere)
+						std::thread(end).join();
+					else
+						end();
+				};
+				if (held)
+					unreal.send(WM_LBUTTONDOWN, MK_LBUTTON);
+				run();
+				FGUI_CHECK(ended && unreal.untouched() && unreal.m_taken == (held ? 1 : 0) && unreal.m_released == (held && !elsewhere ? 1 : 0));
+				FGUI_CHECK(unreal.m_posted == (held && elsewhere ? std::vector<UINT>{ WM_CANCELMODE } : std::vector<UINT>{}));
+				unreal.deliver();
+				FGUI_CHECK(!unreal.m_holder);
+				if (source) { // once is enough
+					ended &= source->capture_input(true);
+					run();
+					FGUI_CHECK(ended && unreal.m_posted.empty() && unreal.m_released == (held && !elsewhere ? 1 : 0));
+				}
+			}
+
+	// somebody else has the mouse, and what lies over our procedure kept that to itself
+	c_unreal_window unreal;
+	c_input target;
+	target.begin_frame();
+	c_win32_input source(unreal.m_handle, target);
+	source.set_mouse_capture(true);
+	FGUI_CHECK(source.capture_input(true));
+	unreal.send(WM_LBUTTONDOWN, MK_LBUTTON);
+	unreal.m_holder = reinterpret_cast<HWND>(0x20);
+	FGUI_CHECK(source.capture_input(false) && !unreal.m_released && unreal.m_posted.empty());
 }
 
 FGUI_TEST(input_event_pointer) {

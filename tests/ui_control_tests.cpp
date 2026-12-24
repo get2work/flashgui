@@ -681,6 +681,58 @@ FGUI_TEST(ui_cut_tips) {
 	FGUI_CHECK(over(nowhere).empty());
 }
 
+// a program that fills a theme role by role, and does not know the later ones
+FGUI_TEST(ui_theme_unfilled) {
+	c_ui_fixture fixture;
+	auto& ui = fixture.m_ui;
+	const auto same = [](const s_color& a, const s_color& b) { return a.m_r == b.m_r && a.m_g == b.m_g && a.m_b == b.m_b && a.m_a == b.m_a; };
+	auto style = ui.style();
+	style.m_theme = {};
+	constexpr size_t known = static_cast<size_t>(ui_color::status_info) + 1;
+	for (size_t i = 0; i < known; ++i)
+		style.m_theme.m_colors[i] = s_color::from_rgba8(static_cast<uint8_t>(i + 1), 0, 0);
+	ui.set_style(style);
+	fixture.frame([] {});
+	const std::pair<ui_color, ui_color> older[] = {
+		{ ui_color::surface_header_hot_top, ui_color::surface_control_top }, { ui_color::surface_header_hot_bottom, ui_color::surface_control_bottom }, { ui_color::surface_header_glint, ui_color::surface_header_top },
+		{ ui_color::surface_edit, ui_color::surface_inset }, { ui_color::border_button, ui_color::border_strong }, { ui_color::border_check, ui_color::border_control },
+		{ ui_color::border_check_hot, ui_color::text_secondary }, { ui_color::text_header, ui_color::text_primary }
+	};
+	FGUI_CHECK(std::size(older) == static_cast<size_t>(ui_color::count) - known);
+	for (const auto& [role, other] : older)
+		FGUI_CHECK(same(ui.color(role), style.m_theme[other]) && same(ui.style().m_theme[role], style.m_theme[other]));
+
+	// white can be meant, and so can a clear one
+	style.m_theme[ui_color::text_header] = {};
+	style.m_theme[ui_color::border_check] = { 0.f, 0.f, 0.f, 0.f };
+	ui.set_style(style);
+	fixture.frame([] {});
+	FGUI_CHECK(same(ui.color(ui_color::text_header), s_color{}) && ui.color(ui_color::border_check).m_a == 0.f);
+}
+
+// the title of a group has a role of its own
+FGUI_TEST(ui_group_title) {
+	c_ui_fixture fixture;
+	auto& ui = fixture.m_ui;
+	s_panel panel{ fixture };
+	const auto title = s_color::from_rgba8(1, 200, 3), text = s_color::from_rgba8(200, 1, 3);
+	const auto draw = [&] {
+		panel([&] {
+			auto first = ui.override_color(ui_color::text_header, title);
+			auto second = ui.override_color(ui_color::text_primary, text);
+			if (auto group = ui.group("g", "Title"))
+				ui.label("text");
+		});
+	};
+	fixture.settle(draw);
+	const auto header = fixture.part(ui_part::group).m_inner;
+	int right = 0, wrong = 0;
+	for (const auto& shape : fixture.m_backend->m_list.instances)
+		if (shape.shape_type == text_quad && header.contains({ shape.pos.x + shape.size.x * 0.5f, shape.pos.y + shape.size.y * 0.5f }))
+			++(shape.clr.x == title.m_r && shape.clr.y == title.m_g && shape.clr.z == title.m_b ? right : wrong);
+	FGUI_CHECK(right == 5 && !wrong);
+}
+
 // colours and motion are no reason to measure the texts again
 FGUI_TEST(ui_style_quiet) {
 	c_ui_fixture fixture;

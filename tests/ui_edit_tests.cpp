@@ -619,6 +619,8 @@ FGUI_TEST(ui_field_swap) {
 	stage.type("c");
 	fixture.frame(draw);
 	check({ "one", "twob", "three", "four" });
+	FGUI_CHECK(traces[1].is(1, 1, 0));
+	fixture.frame(draw);
 	FGUI_CHECK(traces[1].is(1, 1, 0) && stage.edit() && stage.edit()->m_line.m_text == "c");
 	stage.type("d");
 	fixture.click(stage.box(1));
@@ -654,7 +656,7 @@ FGUI_TEST(ui_field_swap) {
 			values[i] = std::to_string(i + 10);
 	}
 
-	// pressed, drawn over and typed in one frame. the release waits for the next one and must not select anything any more
+	// pressed, drawn over and typed in one frame: that selects the text, and then replaces it
 	backwards = false;
 	fixture.settle(draw);
 	fixture.click(stage.box(0));
@@ -665,7 +667,7 @@ FGUI_TEST(ui_field_swap) {
 	stage.type("0");
 	fixture.frame(draw);
 	fixture.frame(draw);
-	FGUI_CHECK(stage.selected().empty() && stage.edit()->m_line.m_text == "011");
+	FGUI_CHECK(stage.selected().empty() && stage.edit()->m_line.m_text == "0");
 	fixture.key(VK_ESCAPE);
 	fixture.frame(draw);
 
@@ -882,7 +884,19 @@ FGUI_TEST(ui_field_look) {
 
 		// the caret blinks behind the text, on whole pixels and as wide as the finest line
 		const auto ink = ui.color(ui_color::text_primary);
+		const auto hint_has = [&](ui_color role) {
+			const auto area = pixels(field);
+			const auto& color = ui.color(role);
+			int right = 0, wrong = 0;
+			for (const auto& shape : fixture.m_backend->m_list.instances)
+				if (shape.shape_type == text_quad && area.contains({ shape.pos.x + shape.size.x * 0.5f, shape.pos.y + shape.size.y * 0.5f }))
+					++(shape.clr.x == color.m_r && shape.clr.y == color.m_g && shape.clr.z == color.m_b ? right : wrong);
+			return right == 4 && !wrong;
+		};
+		FGUI_CHECK(hint_has(ui_color::text_muted));
 		fixture.click(fixture.middle(field));
+		fixture.frame(draw);
+		FGUI_CHECK(hint_has(ui_color::text_secondary)); // muted text cannot be read on the fill of a field with a caret
 		stage.type("H");
 		fixture.frame(draw);
 		FGUI_CHECK(glyphs(fixture, pixels(field)) == 1);
@@ -1024,8 +1038,10 @@ FGUI_TEST(ui_typed_values) {
 	fixture.key(VK_HOME);
 	fixture.key(VK_RETURN);
 	fixture.frame(draw);
-	FGUI_CHECK(value == -7.5f && wide == -1e9f);
+	FGUI_CHECK(value == -7.5f && wide != -1e9f); // the second one keeps its turn
 	fixture.frame(draw);
+	FGUI_CHECK(value == 6.f && wide == -1e9f);
+	fixture.frame(draw); // Home was an edit of its own
 	FGUI_CHECK(value == 6.f && wide == -1e9f && stage.selected() == "-1000000000.00");
 	fixture.key(VK_ESCAPE);
 	fixture.frame(draw);
@@ -1161,7 +1177,7 @@ FGUI_TEST(ui_one_stop) {
 	FGUI_CHECK(a == 50.f && focused == 1 && quiet());
 	type("51");
 	press(VK_TAB, modifier_shift);
-	FGUI_CHECK(b == 51.f && focused == 0 && quiet());
+	FGUI_CHECK(b == 51.f && focused == 0 && frame() && focused == 0 && quiet());
 
 	// a press into the box types at once, afterwards the slider has the focus
 	fixture.click(stage.box(1));
