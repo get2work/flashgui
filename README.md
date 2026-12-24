@@ -139,7 +139,7 @@ FlashGUI is in development. Much of it is tested without a window or on WARP, Mi
 [what has and has not run](docs/testing.md#ui-cases).
 
 - Optional UI: tried by hand once in a real window on a graphics card; most checks use a recording backend.
-- Newer window features (own title bar, transparency, fullscreen, pacing): one hidden run without a graphics device so far.
+- Newer window features (own title bar, transparency, fullscreen, pacing): hidden windows on WARP only, not on a graphics card.
 - Draw batches and image parts have only run on a recording backend: no pixel of theirs has been checked.
 - Hosted rendering: mainly WARP, short offscreen runs on one graphics card. No performance figures.
 - Text covers U+0020 to U+00FF; other characters show as `?`. No shaping or wrapping in the renderer's `draw_text`.
