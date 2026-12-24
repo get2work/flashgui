@@ -481,6 +481,410 @@ FGUI_TEST(ui_popup_edit) {
 	FGUI_CHECK(!ui.output().m_wants_text && losses == 0);
 }
 
+// a drag in a popup that closes counts as well, and the press that comes next is another control's
+FGUI_TEST(ui_popup_drag) {
+	enum class by { button, button_and_press, program };
+	for (const bool outside_first : { true, false })
+		for (const bool stepper : { false, true })
+			for (const auto how : { by::button, by::button_and_press, by::program }) {
+				s_stage stage;
+				auto& fixture = stage.m_fixture;
+				auto& ui = stage.ui();
+				float outside = 5.f, inner = 5.f;
+				bool opens = false, closes = false;
+				int lost = 0;
+				s_ui_trace out, in;
+				stage.m_draw = [&] {
+					if (outside_first)
+						out.add(ui.slider("out", {}, outside, { 0.f, 100.f }));
+					if (std::exchange(opens, false))
+						ui.open_popup("p");
+					if (auto popup = ui.popup("p")) {
+						if (std::exchange(closes, false))
+							ui.close_popup();
+						in.add(stepper ? ui.stepper("in", {}, inner, { 0.f, 100.f }) : ui.slider("in", {}, inner, { 0.f, 100.f }));
+					}
+					if (!outside_first)
+						out.add(ui.slider("out", {}, outside, { 0.f, 100.f }));
+				};
+				const auto frame = [&](int count = 1) {
+					for (int i = 0; i < count; ++i) {
+						stage.frame();
+						lost += ui.output().m_lost_id != 0;
+					}
+				};
+				stage.settle();
+				const auto on = [](const s_rectf& r, float share) { return s_pointf(r.m_left + share * static_cast<float>(r.width()), mid(r).m_y); };
+				const auto track = fixture.part(ui_part::track).m_bounds;
+				opens = true;
+				frame(3);
+				const uint64_t in_id = id_of({ "w", "p", "in" });
+				const auto place = stage.bounds_of(in_id);
+				fixture.down(stepper ? s_pointf(place.m_right - 6.f, mid(place).m_y) : on(place, 0.4f));
+				frame();
+				const float dragged = inner;
+				FGUI_CHECK((dragged != 5.f) == !stepper && stage.state().m_drag.m_id == in_id && !in.m_cancelled);
+				if (how == by::program) {
+					closes = true;
+				} else {
+					fixture.down(on(track, 0.2f), 1);
+					fixture.up(on(track, 0.2f), 1);
+					fixture.up(on(track, 0.2f));
+					if (how == by::button_and_press)
+						fixture.down(on(track, 0.8f));
+				}
+				frame();
+				FGUI_CHECK(inner == dragged && in.is(!stepper, !stepper, 0) && !stage.open());
+				if (how == by::button_and_press) {
+					FGUI_CHECK(outside > 70.f && out.is(1, 0, 0) && stage.state().m_drag.m_id == id_of({ "w", "out" }));
+					fixture.move(on(track, 0.4f));
+					frame();
+					FGUI_CHECK(outside > 30.f && outside < 50.f && out.is(2, 0, 0));
+				}
+				fixture.up(on(track, 0.4f));
+				frame(3);
+				FGUI_CHECK(!lost && inner == dragged && in.is(!stepper, !stepper, 0) && !stage.state().m_drag.m_id);
+				FGUI_CHECK(out.is(how == by::button_and_press ? 2 : 0, how == by::button_and_press, 0));
+			}
+}
+
+// the release waits behind a key that is let go of in a later slider: the last movement still counts
+FGUI_TEST(ui_drag_release_waits) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.ui();
+	float values[2] = { 5.f, 5.f };
+	s_ui_trace traces[2];
+	stage.m_draw = [&] {
+		for (size_t i = 0; i < 2; ++i)
+			traces[i].add(ui.slider(i, {}, values[i], { 0.f, 100.f }));
+	};
+	stage.settle();
+	const auto on = [&](size_t index, float share) {
+		const auto track = fixture.part(ui_part::track, index).m_bounds;
+		return s_pointf(track.m_left + share * static_cast<float>(track.width()), mid(track).m_y);
+	};
+	stage.click(on(1, 0.5f));
+	fixture.key_down(VK_RIGHT);
+	stage.frame();
+	fixture.down(on(0, 0.5f));
+	stage.frame(2);
+	FGUI_CHECK(stage.state().m_drag.m_id && !traces[0].m_committed);
+	fixture.key_up(VK_RIGHT);
+	fixture.move(on(0, 0.9f));
+	fixture.up(on(0, 0.9f));
+	stage.frame(3);
+	FGUI_CHECK(values[0] > 85.f && traces[0].m_committed == 1 && !traces[0].m_cancelled && !ui.output().m_lost_id);
+}
+
+// the same, and a third one is pressed in that frame: its press waits as well, so the two drags never meet
+FGUI_TEST(ui_drag_beside) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.ui();
+	float values[3] = { 5.f, 5.f, 5.f };
+	s_ui_trace traces[3];
+	int lost = 0;
+	stage.m_draw = [&] {
+		for (size_t i = 0; i < 3; ++i)
+			traces[i].add(ui.slider(i, {}, values[i], { 0.f, 100.f }));
+	};
+	const auto frame = [&](int count = 1) {
+		for (int i = 0; i < count; ++i) {
+			stage.frame();
+			lost += ui.output().m_lost_id != 0;
+		}
+	};
+	stage.settle();
+	const auto on = [&](size_t index, float share) {
+		const auto track = fixture.part(ui_part::track, index).m_bounds;
+		return s_pointf(track.m_left + share * static_cast<float>(track.width()), mid(track).m_y);
+	};
+	stage.click(on(1, 0.5f));
+	fixture.key_down(VK_RIGHT);
+	frame();
+	fixture.down(on(0, 0.5f));
+	frame(2);
+	fixture.key_up(VK_RIGHT);
+	fixture.up(on(0, 0.9f));
+	fixture.down(on(2, 0.8f));
+	frame();
+	fixture.move(on(2, 0.4f));
+	frame(2);
+	const float moved = values[2];
+	fixture.up(on(2, 0.4f));
+	frame(3);
+	FGUI_CHECK(values[0] > 85.f && moved > 30.f && moved < 50.f && !lost);
+	FGUI_CHECK(traces[0].m_committed == 1 && !traces[0].m_cancelled && traces[2].m_committed == 1 && !traces[2].m_cancelled);
+}
+
+// closed and opened again within a frame: a press that was still held was meant for the old one. a whole click counts
+FGUI_TEST(ui_popup_reopened) {
+	enum class by { press, right_too, held, beside, waiting, on_list, on_button, stays_open };
+	for (const auto how : { by::press, by::right_too, by::held, by::beside, by::waiting, by::on_list, by::on_button, by::stays_open }) {
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		auto& ui = stage.ui();
+		float outside = 5.f, inner = 5.f;
+		int row = 0, clicks = 0, lost = 0;
+		bool opens = false;
+		std::string text;
+		s_ui_trace out, in;
+		const std::string rows[] = { "one", "two", "three" };
+		stage.m_draw = [&] {
+			out.add(ui.slider("out", {}, outside, { 0.f, 100.f }));
+			if (ui.button("open", "Open").m_activated || opens)
+				ui.open_popup("p");
+			if (auto popup = ui.popup("p")) {
+				in.add(ui.slider("in", "A long label for it", inner, { 0.f, 100.f }));
+				ui.list_box("l", row, rows, 3);
+				clicks += ui.button("b", "B").m_activated;
+				ui.text_field("t", {}, text);
+			}
+		};
+		const auto frame = [&](int count = 1) {
+			for (int i = 0; i < count; ++i) {
+				stage.frame();
+				lost += ui.output().m_lost_id != 0;
+			}
+		};
+		stage.settle();
+		const auto on = [](const s_rectf& r, float share) { return s_pointf(r.m_left + share * static_cast<float>(r.width()), mid(r).m_y); };
+		const auto track = fixture.part(ui_part::track).m_bounds;
+		stage.click(fixture.middle(ui_part::button, 0));
+		frame(3);
+		FGUI_CHECK(stage.open() == 1);
+		const auto at_in = on(fixture.part(ui_part::track, 1).m_bounds, 0.8f);
+		const auto list = stage.bounds_of(id_of({ "w", "p", "l" }));
+		const auto button = mid(stage.bounds_of(id_of({ "w", "p", "b" })));
+		if (how == by::waiting) {
+			stage.click(mid(stage.bounds_of(id_of({ "w", "p", "t" }))));
+			fixture.m_input.add_text(L"x");
+			frame();
+		}
+
+		if (how == by::on_list)
+			fixture.click(mid(list));
+		else if (how == by::on_button)
+			fixture.click(button);
+		else
+			fixture.down(at_in);
+		if (how == by::right_too) {
+			fixture.down(at_in, 1);
+			fixture.up(at_in, 1);
+		}
+		if (how == by::held)
+			frame();
+		const float dragged = inner;
+		opens = how == by::waiting || how == by::stays_open;
+		if (how != by::stays_open) {
+			fixture.down(nowhere, 1);
+			fixture.up(nowhere, 1);
+			if (how == by::beside)
+				fixture.up(nowhere);
+			if (!opens)
+				fixture.key(VK_SPACE);
+			if (how == by::beside)
+				fixture.down(on(track, 0.8f));
+		}
+		frame();
+		opens = how == by::stays_open;
+		frame(3);
+		FGUI_CHECK(stage.open() == 1 && !lost && ui.stats().m_problem_count == 0 && row == (how == by::on_list) && clicks == (how == by::on_button));
+		FGUI_CHECK(text == (how == by::waiting ? "x" : ""));
+		if (how == by::stays_open) {
+			FGUI_CHECK(inner > 70.f && in.is(1, 0, 0) && stage.state().m_drag.m_id == id_of({ "w", "p", "in" }));
+			continue;
+		}
+		FGUI_CHECK(inner == dragged && (inner > 70.f) == (how == by::held) && in.is(how == by::held, how == by::held, 0));
+		FGUI_CHECK((outside > 70.f) == (how == by::beside) && stage.state().m_drag.m_id == (how == by::beside ? id_of({ "w", "out" }) : 0));
+		fixture.move(on(track, 0.4f));
+		fixture.up(on(track, 0.4f));
+		frame(3);
+		FGUI_CHECK(inner == dragged && in.is(how == by::held, how == by::held, 0) && out.m_committed == (how == by::beside) && !lost);
+	}
+}
+
+// an arrow is held in a popup that closes: told once, and its repeats and its release do nothing more
+FGUI_TEST(ui_popup_step) {
+	enum class kind { slider, range, stepper };
+	enum class by { button, program, reopened };
+	for (const auto what : { kind::slider, kind::range, kind::stepper })
+		for (const auto how : { by::button, by::program, by::reopened })
+			for (const bool changes : { true, false }) {
+				s_stage stage;
+				auto& fixture = stage.m_fixture;
+				auto& ui = stage.ui();
+				float value = 50.f, high = 100.f;
+				bool opens = true, closes = false;
+				int lost = 0;
+				s_ui_trace trace;
+				stage.m_draw = [&] {
+					if (std::exchange(opens, false))
+						ui.open_popup("p");
+					if (auto popup = ui.popup("p")) {
+						if (std::exchange(closes, false))
+							ui.close_popup();
+						ui.button("first", "First"); // or the number is typed in at once
+						const s_ui_range range(0.f, 100.f, 1.f);
+						trace.add(what == kind::slider ? ui.slider("in", {}, value, range) : what == kind::range ? ui.range_slider("in", {}, value, high, range) : ui.stepper("in", {}, value, range));
+					}
+				};
+				const auto frame = [&](int count = 1) {
+					for (int i = 0; i < count; ++i) {
+						stage.frame();
+						lost += ui.output().m_lost_id != 0;
+					}
+				};
+				const auto focus = [&] { // a press on the blade, or on a sign
+					const uint64_t id = id_of({ "w", "p", "in" });
+					if (what == kind::stepper) {
+						const auto place = stage.bounds_of(id);
+						stage.click({ place.m_right - 6.f, mid(place).m_y });
+					} else {
+						const auto track = fixture.part(ui_part::track).m_bounds;
+						stage.click({ track.m_left + 2.f + value * 0.01f * (static_cast<float>(track.width()) - 4.f), mid(track).m_y });
+					}
+					FGUI_CHECK(stage.state().m_focus == id && !stage.state().m_exclusive.m_id);
+				};
+				frame(4);
+				focus();
+				if (!changes)
+					stage.press(what == kind::range ? VK_HOME : VK_END);
+				const uint8_t key = changes || what != kind::range ? VK_RIGHT : VK_LEFT, other = key == VK_RIGHT ? VK_UP : VK_DOWN;
+				const float before = value;
+				trace = {};
+				fixture.key_down(key);
+				fixture.key_down(other);
+				frame();
+				const float stepped = value;
+				FGUI_CHECK((stepped != before) == changes && trace.is(changes, 0, 0) && stage.state().m_step.m_id);
+				if (how == by::program) {
+					closes = true;
+				} else {
+					fixture.down(nowhere, 1);
+					fixture.up(nowhere, 1);
+				}
+				opens = how == by::reopened;
+				frame();
+				FGUI_CHECK(value == stepped && trace.is(changes, changes, 0) && !stage.state().m_step.m_id && stage.open() == (how == by::reopened));
+				frame(2);
+				if (how == by::reopened) {
+					focus();
+					frame();
+				}
+				const float after = value;
+				const int commits = trace.m_committed, changed = trace.m_changed;
+				for (const uint8_t held : { key, other })
+					fixture.key_down(held, 0, true);
+				frame();
+				FGUI_CHECK(ui.event_used(0) && ui.event_used(1));
+				fixture.key_up(key);
+				fixture.key_up(other);
+				frame(3);
+				FGUI_CHECK(value == after && trace.is(changed, commits, 0) && !lost && ui.stats().m_problem_count == 0 && (what == kind::stepper || value == stepped));
+			}
+}
+
+// the arrow key that was held in the popup does nothing where the focus goes, until it is pressed again
+FGUI_TEST(ui_popup_step_ends) {
+	enum class by { press, program, escape };
+	for (const auto how : { by::press, by::program, by::escape })
+		for (const bool two : { false, true }) {
+			s_stage stage;
+			auto& fixture = stage.m_fixture;
+			auto& ui = stage.ui();
+			float value = 50.f;
+			bool closes = false;
+			stage.m_draw = [&] {
+				for (int i = 0; i < 6; ++i)
+					if (ui.tree_row(i, "Row").m_activated)
+						ui.open_popup("p");
+				if (auto popup = ui.popup("p")) {
+					if (std::exchange(closes, false))
+						ui.close_popup();
+					ui.button("first", "First");
+					ui.slider("in", {}, value, { 0.f, 100.f, 1.f });
+				}
+			};
+			const auto focused = [&](int row) { return stage.state().m_focus == id_of({ "w", row }); };
+			const auto repeat = [&] {
+				fixture.key_down(VK_DOWN, 0, true);
+				stage.frame();
+				FGUI_CHECK(ui.event_used(0));
+			};
+			stage.frame(4);
+			stage.click(mid(stage.bounds_of(id_of({ "w", 2 }))));
+			stage.frame(4);
+			FGUI_CHECK(stage.open());
+			const auto track = fixture.part(ui_part::track).m_bounds;
+			stage.click(mid(track)); // on the blade
+			FGUI_CHECK(value == 50.f && stage.state().m_focus == id_of({ "w", "p", "in" }) && !stage.state().m_exclusive.m_id);
+			if (two)
+				fixture.key_down(VK_LEFT);
+			fixture.key_down(VK_DOWN);
+			stage.frame();
+			repeat();
+			FGUI_CHECK(value < 49.f);
+
+			if (how == by::press) {
+				fixture.down(nowhere);
+				fixture.up(nowhere);
+			} else if (how == by::program) {
+				closes = true;
+			} else {
+				stage.press(VK_ESCAPE); // gives the value back
+				FGUI_CHECK(value == 50.f && stage.open());
+				stage.press(VK_ESCAPE);
+			}
+			stage.frame(3);
+			const float after = value;
+			FGUI_CHECK(!stage.open() && focused(2));
+			for (int i = 0; i < 4; ++i) {
+				repeat();
+				FGUI_CHECK(focused(2));
+			}
+			fixture.key_up(VK_DOWN);
+			stage.frame();
+			FGUI_CHECK(ui.event_used(0) && focused(2));
+
+			// pressed again it walks, and goes on
+			fixture.key_down(VK_DOWN);
+			stage.frame();
+			FGUI_CHECK(focused(3));
+			repeat();
+			FGUI_CHECK(focused(4) && value == after);
+		}
+}
+
+// the release of the arrow waits behind what is typed in a later slider: it is told in its turn
+FGUI_TEST(ui_step_release_waits) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.ui();
+	float values[2] = { 5.f, 5.f };
+	s_ui_trace traces[2];
+	stage.m_draw = [&] {
+		for (size_t i = 0; i < 2; ++i)
+			traces[i].add(ui.slider(i, {}, values[i], { 0.f, 100.f }));
+	};
+	stage.settle();
+	stage.click(mid(fixture.part(ui_part::track, 0).m_bounds));
+	fixture.key_down(VK_RIGHT);
+	stage.frame();
+	stage.click(fixture.middle(ui_part::field, 1));
+	fixture.m_input.add_text(L"7");
+	stage.frame();
+	traces[0] = {};
+	const float stepped = values[0];
+	fixture.key(VK_RETURN);
+	fixture.key_up(VK_RIGHT);
+	stage.frame();
+	FGUI_CHECK(!stage.state().m_delayed.empty() && traces[0].is(0, 0, 0) && traces[1].m_committed == 1);
+	stage.frame(2);
+	FGUI_CHECK(values[0] == stepped && traces[0].is(0, 1, 0) && !ui.output().m_lost_id && !stage.state().m_step.m_id);
+}
+
 // the call can stand above the button that opens it (M4)
 FGUI_TEST(ui_popup_early) {
 	s_stage stage;

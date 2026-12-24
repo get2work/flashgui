@@ -1282,6 +1282,9 @@ namespace {
 		const auto place = draw(make_item(ui_item_look::navigation, row, true));
 		const int gap = to_pixel(1, scale);
 		FGUI_CHECK((place->extent(panel) == std::array<int, 4>{ left, top + gap, right - 1, bottom - 1 - gap }));
+		const auto &plain = style.m_theme[ui_color::nav_selected], &strong = style.m_theme[ui_color::accent];
+		const auto rim = [](float from, float to) { return from + (to - from) * 0.6f; };
+		expect("rim of the chosen page", scale, place->at(x, top + gap), to_rgba({ rim(plain.m_r, strong.m_r), rim(plain.m_g, strong.m_g), rim(plain.m_b, strong.m_b) }), 1);
 		const auto m = find_mark(place->m_view, left + border, top + gap, left + border + bar, bottom - gap, accent);
 		FGUI_CHECK(m.m_left == 0 && m.m_right == 0 && m.m_top == m.m_bottom && m.m_top > border);
 
@@ -1368,6 +1371,23 @@ namespace {
 			expect("empty part of a slider", scale, draw(slider, rest)->at(end, low), role(ui_color::surface_edit), 1);
 			const auto off = draw(slider, disabled)->at(inside, low);
 			FGUI_CHECK(distance(off, role(ui_color::surface_edit)) > 12 && distance(off, draw(slider, rest)->at(inside, low)) > 24);
+
+			for (const auto now : { rest, disabled })
+				expect("well of a slider", scale, draw(slider, now)->at(left + border, to_pixel(17, scale)), role(ui_color::surface_window), 1);
+
+			// the mark of a disabled control is a paler accent, and so is its rim
+			const auto &accent = style.m_theme[ui_color::accent], &field = style.m_theme[ui_color::surface_inset];
+			const auto pale = [](float from, float to) { return from + (to - from) * 0.62f; };
+			const auto faded = to_rgba({ pale(accent.m_r, field.m_r), pale(accent.m_g, field.m_g), pale(accent.m_b, field.m_b) });
+			const auto ticked = draw(make(ui_part::check, square, 1.f), disabled), mixed = draw(make(ui_part::check, square, 0.5f), disabled), dotted = draw(make(ui_part::radio, square, 1.f), disabled);
+			expect("rim of a disabled check box", scale, ticked->at(left, y), faded, 1);
+			expect("disabled check box in between", scale, mixed->at(y, y), faded, 1);
+			expect("disabled radio button that is chosen", scale, dotted->at(y, y), faded, 1);
+			int closest = 255;
+			for (int py = left + 2 * border; py < to_pixel(32, scale) - 2 * border; ++py)
+				for (int px = left + 2 * border; px < to_pixel(32, scale) - 2 * border; ++px)
+					closest = std::min(closest, static_cast<int>(distance(ticked->at(px, py), faded)));
+			FGUI_CHECK(closest <= 2);
 
 			// the glint is in the middle of the header, and only where the preset has one
 			const auto header = [&](state now) { return draw(with_inner(make(ui_part::group, box(8, 4, 72, 36), 1.f), box(8, 4, 72, 26)), now); };
@@ -1571,6 +1591,52 @@ FGUI_TEST(ui_style_light) {
 	FGUI_CHECK(to_hex(theme[ui_color::text_header]) == 0x1A1D23);
 	for (const auto preset : presets)
 		FGUI_CHECK(to_hex(make_theme(make_palette(preset))[ui_color::text_header]) == (preset == ui_preset::azure ? 0xE2E8F0u : 0xFFFFFFu));
+}
+
+// whatever the palette: if its ink can be read on its canvas, the title of a group can be read in every state
+FGUI_TEST(ui_style_titles) {
+	constexpr ui_color planes[] = { ui_color::surface_header_top, ui_color::surface_header_bottom, ui_color::surface_header_glint, ui_color::surface_header_hot_top, ui_color::surface_header_hot_bottom, ui_color::surface_control_down };
+	const auto color = [](uint32_t rgb) { return s_color::from_rgba8(static_cast<uint8_t>(rgb >> 16), static_cast<uint8_t>(rgb >> 8), static_cast<uint8_t>(rgb)); };
+	const auto palette_of = [&](uint32_t canvas, uint32_t sidebar, uint32_t surface, uint32_t raised, uint32_t ink) {
+		return s_ui_palette{ color(canvas), color(sidebar), color(surface), color(raised), color(ink), color(0x2563EB), color(0xFFFFFF), color(0xB4236C) };
+	};
+	int judged = 0;
+	const auto check = [&](s_ui_palette palette) {
+		if (contrast(palette.m_ink, palette.m_canvas) < 4.5)
+			return;
+		for (const bool lifted : { false, true }) {
+			palette.m_lifted = lifted;
+			const auto theme = make_theme(palette);
+			for (const auto plane : planes) {
+				const double ratio = contrast(theme[ui_color::text_header], theme[plane]);
+				if (ratio < 4.499)
+					std::printf("ink %06X on canvas %06X, lifted %d: the title has %.2f on role %d\n", to_hex(palette.m_ink), to_hex(palette.m_canvas), lifted, ratio, int(plane));
+				FGUI_CHECK(ratio >= 4.499);
+			}
+		}
+		++judged;
+	};
+	const auto soft = palette_of(0xF4F5F7, 0xECEEF1, 0xFFFFFF, 0xE6E8EC, 0x4A5058);
+	check(soft);
+	check(palette_of(0xF4F5F7, 0xECEEF1, 0xFFFFFF, 0xE6E8EC, 0x6C7076)); // hardly on the canvas itself
+	check(palette_of(0x8A8A8A, 0x7E7E7E, 0x969696, 0x747474, 0x101010));
+	check(palette_of(0x00FF00, 0x00E000, 0x20FF20, 0x00C000, 0x0000FF)); // the sum of the channels says nothing about what is lighter
+	FGUI_CHECK(judged == 4);
+	uint32_t next = 1;
+	const auto any = [&] { return (next = next * 1664525u + 1013904223u) >> 8; };
+	for (int i = 0; i < 4000; ++i) {
+		const uint32_t canvas = any(), sidebar = any(), surface = any(), raised = any();
+		check(palette_of(canvas, sidebar, surface, raised, any()));
+	}
+	FGUI_CHECK(judged > 300);
+
+	// the pointer can still be seen, and one that can be read keeps its colors
+	const auto theme = make_theme(soft);
+	FGUI_CHECK(to_hex(theme[ui_color::text_header]) == 0x4A5058 && contrast(theme[ui_color::surface_header_top], theme[ui_color::surface_header_hot_top]) >= 1.05);
+	const auto light = make_theme(palette_of(0xF4F5F7, 0xECEEF1, 0xFFFFFF, 0xE6E8EC, 0x1A1D23));
+	constexpr uint32_t kept[] = { 0xACAFB2, 0xB5B7B8, 0xACAFB2, 0x9DA1A5, 0xA9ACAF, 0xB9BABD };
+	for (size_t i = 0; i < std::size(planes); ++i)
+		FGUI_CHECK(to_hex(light[planes[i]]) == kept[i]);
 }
 
 FGUI_TEST(ui_style_contrast) {

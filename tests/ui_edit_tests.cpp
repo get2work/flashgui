@@ -1946,3 +1946,56 @@ FGUI_DX12_TEST(ui_pixels_edit_dx12) {
 	hosted.shutdown();
 	finish(host);
 }
+
+// a repeat that waits for the edit of a second Enter
+FGUI_TEST(ui_seed_110088) {
+	for (const bool repeats : { false, true }) {
+		c_ui_fixture fixture;
+		auto& ui = fixture.m_ui;
+		std::string value = "c", saved = value;
+		s_rectf bounds = s_rectf::from_edges(10.f, 10.f, 400.f, 300.f);
+		const auto frame = [&] {
+			fixture.begin();
+			s_ui_window_desc desc;
+			desc.m_placement = &bounds;
+			if (auto opened = ui.window("w", "Window", desc)) {
+				s_ui_text_field_desc live;
+				live.m_live = true;
+				if (ui.text_field("live", "Live", value, live).m_committed)
+					saved = value;
+			}
+			ui.end_frame();
+			fixture.m_renderer->end_frame();
+		};
+		const auto tap = [&](uint8_t key) {
+			fixture.key_down(key, 0, false);
+			fixture.key_up(key);
+		};
+		frame();
+		frame();
+		tap(VK_TAB);
+		frame();
+		tap(VK_RETURN);
+		frame();
+		tap(VK_END);
+		s_input_event text;
+		text.m_type = input_event_type::text;
+		text.m_codepoint = '-';
+		fixture.m_input.push(text);
+		frame();
+		FGUI_CHECK(value == "c-");
+		fixture.key_down(VK_BACK, 0, false);
+		tap(VK_RETURN);
+		if (repeats)
+			fixture.key_down(VK_BACK, 0, true);
+		tap(VK_RETURN);
+		frame();
+		frame();
+		frame();
+		fixture.key_up(VK_BACK);
+		tap(VK_RETURN);
+		for (int i = 0; i < 4; ++i)
+			frame();
+		FGUI_CHECK(value == saved);
+	}
+}

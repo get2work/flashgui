@@ -945,6 +945,133 @@ FGUI_TEST(ui_color_moved_press) {
 	}
 }
 
+// closed and opened again within a frame: the new picker has nothing of the old one, and the slider that is pressed meanwhile keeps its drag
+FGUI_TEST(ui_color_reopened) {
+	for (const bool slider_first : { true, false })
+		for (const int how : { 0, 1, 2, 3, 4, 5, 6 }) { // on the square: held after a key, held, waits behind what is typed, new, released, an arrow. and typed
+			s_color_stage stage;
+			auto& fixture = stage.m_fixture;
+			float number = 5.f;
+			s_ui_trace slider;
+			stage.m_draw = [&] {
+				if (slider_first)
+					slider.add(stage.m_ui.slider("s", {}, number, { 0.f, 100.f }));
+				const auto result = stage.m_ui.color_field("c", "Color", stage.m_value);
+				FGUI_CHECK(!(result.m_committed && result.m_cancelled));
+				stage.m_trace.add(result);
+				if (!slider_first)
+					slider.add(stage.m_ui.slider("s", {}, number, { 0.f, 100.f }));
+			};
+			if (!slider_first)
+				stage.m_bounds = s_rectf::from_edges(40.f, 360.f, 440.f, 560.f); // it opens above, or it would cover the slider
+			stage.frame(3);
+			const auto track = stage.part(ui_part::track);
+			stage.click(mid(stage.part(ui_part::field, slider_first ? 1 : 0))); // the other one is the value of the slider
+			stage.frame();
+			FGUI_CHECK(stage.open() == 1 && fixture.count(ui_part::picker_square) == 1);
+			const auto on_square = inside(stage.square(), 0.3f, 0.7f);
+			const auto hex = [&] {
+				for (const auto& record : stage.m_state.m_last)
+					if (record.m_id == stage.id(4))
+						return mid(record.m_bounds);
+				return nowhere;
+			}();
+			if (how == 0)
+				fixture.key(VK_UP);
+			if (how == 2 || how == 5) {
+				stage.click(hex);
+				stage.frame();
+				stage.replace("018803");
+				if (how == 2)
+					stage.frame();
+			}
+			stage.m_trace = {};
+			if (how == 6)
+				fixture.key_down(VK_UP);
+			else if (how != 5)
+				fixture.down(on_square);
+			if (how < 2 || how == 4)
+				stage.frame(1 + (how == 0));
+			if (how == 4) {
+				fixture.move(inside(stage.square(), 0.9f, 0.1f));
+				fixture.up(inside(stage.square(), 0.9f, 0.1f));
+			}
+			auto wanted = stage.m_value;
+			const int before = stage.m_trace.m_committed;
+			fixture.down(nowhere, 1); // closes it
+			fixture.up(nowhere, 1);
+			fixture.up(nowhere);
+			fixture.key(VK_SPACE);
+			fixture.down(inside(track, 0.8f, 0.5f));
+			stage.frame();
+			if (how == 2 || how == 5) {
+				FGUI_CHECK(is_rgb(stage.m_value, 1, 136, 3));
+				wanted = stage.m_value;
+				stage.frame();
+			}
+			if (how == 4) {
+				FGUI_CHECK(near_to(stage.hsv().m_saturation, 0.9) && near_to(stage.hsv().m_value, 0.9));
+				wanted = stage.m_value;
+				stage.frame(); // what comes after a release waits
+			}
+			if (how == 6) {
+				FGUI_CHECK(!same(stage.m_value, wanted));
+				wanted = stage.m_value;
+			}
+			const int commits = before + (how != 3);
+			FGUI_CHECK(same(stage.m_value, wanted) && stage.m_trace.m_committed == commits && !stage.m_trace.m_cancelled && stage.open() == 1);
+			FGUI_CHECK(number > 70.f && slider.is(1, 0, 0) && stage.m_state.m_drag.m_id && stage.m_state.m_drag.m_id == stage.m_state.m_press);
+			fixture.move(inside(track, 0.4f, 0.5f));
+			stage.frame();
+			FGUI_CHECK(number > 30.f && number < 50.f && slider.is(2, 0, 0));
+			fixture.up(inside(track, 0.4f, 0.5f));
+			stage.frame(3);
+			FGUI_CHECK(slider.is(2, 1, 0) && same(stage.m_value, wanted) && stage.m_trace.m_committed == commits && !stage.m_lost && !stage.m_state.m_drag.m_id);
+		}
+}
+
+// a press after a cancel in the same frame is the next change: with m_cancelled comes the old color
+FGUI_TEST(ui_color_cancel_final) {
+	for (const bool key : { false, true }) {
+		s_color_stage stage;
+		auto& fixture = stage.m_fixture;
+		stage.open_picker();
+		const auto start = stage.m_value;
+		if (key)
+			fixture.key_down(VK_DOWN);
+		fixture.down(inside(stage.square(), 0.4f, 0.6f));
+		stage.frame();
+		FGUI_CHECK(!same(stage.m_value, start) && stage.m_trace.is(1, 0, 0, stage.m_trace.m_activated));
+		fixture.m_input.cancel(input_cancel::capture_loss);
+		fixture.down(inside(stage.square(), 0.9f, 0.1f));
+		stage.frame();
+		FGUI_CHECK(same(stage.m_value, start) && stage.m_trace.m_cancelled == 1 && !stage.m_trace.m_committed && stage.m_ui.output().m_redraw_after == 0.f);
+		stage.frame();
+		fixture.up(inside(stage.square(), 0.9f, 0.1f));
+		stage.frame();
+		FGUI_CHECK(near_to(stage.hsv().m_saturation, 0.9) && near_to(stage.hsv().m_value, 0.9) && stage.m_trace.m_cancelled == 1 && stage.m_trace.m_committed == 1 && !stage.m_lost);
+	}
+}
+
+// the release of the square waits behind a key that is let go of in a channel: where it was counts, not where the frame before ended
+FGUI_TEST(ui_color_release_waits) {
+	s_color_stage stage;
+	auto& fixture = stage.m_fixture;
+	stage.open_picker();
+	stage.click(mid(stage.part(ui_part::field, 2)));
+	stage.press(VK_RETURN);
+	fixture.key_down(VK_UP);
+	stage.frame();
+	fixture.down(inside(stage.square(), 0.5f, 0.5f));
+	stage.frame(2);
+	stage.m_trace = {};
+	fixture.key_up(VK_UP);
+	fixture.move(inside(stage.square(), 0.9f, 0.1f));
+	fixture.up(inside(stage.square(), 0.9f, 0.1f));
+	stage.frame(3);
+	FGUI_CHECK(near_to(stage.hsv().m_saturation, 0.9) && near_to(stage.hsv().m_value, 0.9) && stage.m_trace.m_committed == 1 && !stage.m_trace.m_cancelled && !stage.m_lost);
+}
+
 // alpha is switched off under a change of it: back to before, and told
 FGUI_TEST(ui_color_alpha_off) {
 	const s_color start{ 0.7001f, 0.3003f, 0.2002f, 0.5005f };
@@ -2454,7 +2581,7 @@ FGUI_TEST(ui_shortcut_modifier) {
 
 		// the key was there before: only its repeats come
 		fixture.key_down('J');
-		FGUI_CHECK(tap([&] { fixture.key_down('J', 0, true); }) == 1);
+		FGUI_CHECK(tap([&] { fixture.key_down('J', 0, true); }) == 0);
 		fixture.key_up('J');
 		stage.frame();
 
@@ -2533,6 +2660,77 @@ FGUI_TEST(ui_shortcut_modifier) {
 	fixture.end();
 }
 
+// a drag, a camera or a key to walk with is held all the time: what a modifier does beside it is not its own shortcut
+FGUI_TEST(ui_shortcut_held) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	int fired = 0;
+	stage.m_draw = [&] { fired += stage.m_ui.shortcut_pressed({ VK_CONTROL, 0 }); };
+	fixture.settle(stage);
+	const auto tap = [&](uint8_t key = VK_CONTROL) {
+		fixture.key_down(key);
+		stage.frame();
+		fixture.key_up(key);
+		stage.frame();
+		return std::exchange(fired, 0);
+	};
+	const s_pointf title(240.f, 30.f);
+	for (const auto& at : { nowhere, title })
+		for (uint8_t button = 0; button < 5; ++button) {
+			fixture.down(at, button);
+			stage.frame();
+			FGUI_CHECK(tap() == 0 && tap(VK_RCONTROL) == 0);
+			// let go of before the modifier is
+			fixture.key_down(VK_CONTROL);
+			stage.frame();
+			fixture.up(at, button);
+			fixture.key_up(VK_CONTROL);
+			stage.frame();
+			FGUI_CHECK(!std::exchange(fired, 0) && tap() == 1);
+		}
+
+	fixture.key_down('W');
+	stage.frame();
+	FGUI_CHECK(tap() == 0 && tap() == 0);
+	fixture.key_down('E');
+	fixture.key_up('W');
+	stage.frame();
+	FGUI_CHECK(tap() == 0);
+	fixture.key_up('E');
+	stage.frame();
+	FGUI_CHECK(tap() == 1);
+
+	// its release does not come after the focus was lost
+	fixture.key_down('W');
+	stage.frame();
+	fixture.m_input.clear_for(input_cancel::focus_loss);
+	stage.frame();
+	FGUI_CHECK(tap() == 1);
+
+	// its press was in a frame that the ui did not see
+	fixture.key_down('W');
+	fixture.frame_without_ui();
+	fixture.key_down(VK_CONTROL);
+	stage.frame();
+	fixture.key_down('W', 0, true);
+	stage.frame();
+	fixture.key_up(VK_CONTROL);
+	stage.frame();
+	FGUI_CHECK(!std::exchange(fired, 0));
+	fixture.key_up('W');
+	stage.frame();
+
+	// both of one modifier are one press
+	fixture.key_down(VK_LCONTROL);
+	fixture.key_down(VK_RCONTROL);
+	stage.frame();
+	fixture.key_up(VK_LCONTROL);
+	stage.frame();
+	fixture.key_up(VK_RCONTROL);
+	stage.frame();
+	FGUI_CHECK(fired == 1);
+}
+
 // a program that asks for the state of all keys gets the left one beside the one that stands for both
 FGUI_TEST(ui_shortcut_polled) {
 	s_stage stage;
@@ -2554,6 +2752,7 @@ FGUI_TEST(ui_shortcut_polled) {
 	FGUI_CHECK(poll({ VK_SHIFT, VK_LSHIFT }) == 0 && poll({ VK_SHIFT, VK_LSHIFT }) == 0 && poll({}) == 1 && poll({}) == 0);
 	FGUI_CHECK(poll({ VK_CONTROL, VK_RCONTROL }) == 0 && poll({}) == 1);
 	// with a key in the same call, whose number lies between theirs
+	FGUI_CHECK(poll({ 'W' }) == 0 && poll({ 'W', VK_CONTROL, VK_LCONTROL }) == 0 && poll({ 'W' }) == 0 && poll({}) == 0);
 	FGUI_CHECK(poll({ VK_CONTROL, VK_LCONTROL, 'C' }) == 0 && poll({ VK_CONTROL, VK_LCONTROL }) == 0 && poll({}) == 0);
 	// from the left one over to the right one, that is one press
 	FGUI_CHECK(poll({ VK_SHIFT, VK_LSHIFT }) == 0 && poll({ VK_SHIFT, VK_RSHIFT }) == 0 && poll({}) == 1);

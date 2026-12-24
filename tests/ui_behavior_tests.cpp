@@ -2198,6 +2198,542 @@ FGUI_TEST(ui_key_waited) {
 	FGUI_CHECK(!bench.m_ui.event_used(0) && !bench.m_ui.event_used(1));
 }
 
+namespace {
+	enum class ui_rows { list, radio, navigation, tabs, count };
+
+	s_ui_result show_rows(c_ui_context& ui, ui_rows kind, const char* key, int& index, const std::vector<std::string>& items) {
+		if (kind == ui_rows::list)
+			return ui.list_box(key, index, items, 5);
+		if (kind == ui_rows::radio)
+			return ui.radio(key, index, items);
+		if (kind == ui_rows::tabs)
+			return ui.tabs(key, index, items);
+		std::vector<s_ui_nav_item> entries;
+		for (const auto& item : items)
+			entries.push_back({ item });
+		return ui.nav_list(key, index, entries.data(), entries.size());
+	}
+
+	const s_ui_record* record_of(const s_bench& bench, uint64_t id, size_t index = 0) {
+		for (const auto& record : bench.m_state.m_last)
+			if (record.m_id == id && !index--)
+				return &record;
+		return nullptr;
+	}
+}
+
+// what moves the picture acts at once, and a click that waits still chooses the row that it was aimed at
+FGUI_TEST(ui_click_keeps_row) {
+	enum { wheel, tab, back_tab, page, arrow, row_comes, row_comes_later, count };
+	for (int kind = 0; kind < static_cast<int>(ui_rows::count); ++kind)
+		for (int what = 0; what < count; ++what)
+			for (const bool typed : { false, true }) {
+				s_bench bench;
+				auto& fixture = bench.m_fixture;
+				auto& ui = bench.m_ui;
+				const std::vector<std::string> names{ "a", "b", "c", "d", "e", "f", "g", "h" };
+				int index = 0;
+				bool above = false;
+				float number = 20.f;
+				std::vector<int> chosen;
+				s_saver saver{ 20. };
+				bench.m_draw = [&] {
+					if (auto area = ui.scroll_area("area", 260.f)) {
+						ui.button("top", "Top");
+						if (above)
+							ui.button("above", "Above");
+						for (int i = 0; i < 4; ++i)
+							ui.label("x");
+						if (show_rows(ui, static_cast<ui_rows>(kind), "rows", index, names).m_changed)
+							chosen.push_back(index);
+						for (int i = 0; i < 30; ++i)
+							ui.label("x");
+						for (int i = 0; i < 3; ++i)
+							ui.tree_row(i, "Row");
+					}
+					saver.see(ui.slider("number", "Number", number, hundred), number);
+				};
+				bench.settle();
+				const auto part = kind == static_cast<int>(ui_rows::radio) ? ui_part::radio : ui_part::item;
+				// the button at the top is out of view
+				fixture.wheel(fixture.middle(ui_part::button), -0.5f);
+				bench.frame(2);
+				const auto row = [&](size_t i) { return fixture.middle(part, i); };
+				const s_pointf places[] = { row(1), row(3) };
+
+				if (typed) {
+					fixture.click(fixture.middle(ui_part::field, fixture.count(ui_part::field) - 1));
+					bench.frame();
+					bench.type("77");
+				} else {
+					fixture.click(places[0]);
+				}
+				fixture.click(places[1]);
+				if (what == wheel) {
+					fixture.wheel(places[1], -0.2f);
+				} else if (what == back_tab) {
+					fixture.key(VK_TAB, modifier_shift);
+				} else if (what < row_comes) {
+					fixture.key(VK_TAB);
+					if (what > tab)
+						fixture.key(what == page ? VK_PRIOR : VK_DOWN);
+				} else {
+					above = what == row_comes;
+				}
+				const auto offset = [&](uint64_t id) { return bench.m_state.find(id)->m_values[0]; };
+				std::vector<std::pair<uint64_t, float>> before; // of the area, and of the list in it
+				for (const auto& record : bench.m_state.m_last)
+					if (record.m_role == ui_role::scroll_area)
+						before.emplace_back(record.m_id, offset(record.m_id));
+				bench.frame();
+				FGUI_CHECK(!bench.m_state.m_delayed.empty() && (typed ? chosen.empty() && number == 77.f && saver.m_saves == 1 : chosen == std::vector<int>{ 1 }));
+				const bool moved = std::any_of(before.begin(), before.end(), [&](const auto& known) { return offset(known.first) != known.second; });
+				FGUI_CHECK(moved == (what < row_comes));
+				above = what >= row_comes;
+				bench.frame();
+				const auto expected = typed ? std::vector<int>{ 3 } : std::vector<int>{ 1, 3 };
+				if (chosen != expected)
+					std::printf("rows %d, what %d, typed %d: %d\n", kind, what, typed, index);
+				FGUI_CHECK(chosen == expected);
+				bench.frame(2); // Tab can have opened the box below
+				FGUI_CHECK(chosen == expected && number == (typed ? 77.f : 20.f) && bench.m_state.m_delayed.empty() && !bench.m_state.m_press);
+			}
+
+	// what waits behind a control that goes on with its keys
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	int first = 0, second = 0;
+	bench.m_draw = [&] {
+		if (auto area = bench.m_ui.scroll_area("area", 300.f)) {
+			bench.m_ui.radio("first", first, { "a", "b", "c", "d" });
+			bench.m_ui.radio("second", second, { "a", "b", "c", "d" });
+			for (int i = 0; i < 30; ++i)
+				bench.m_ui.label("x");
+		}
+	};
+	bench.settle();
+	const auto place = fixture.middle(ui_part::radio, 6);
+	fixture.click(fixture.middle(ui_part::radio, 1));
+	fixture.key(VK_DOWN);
+	fixture.click(place);
+	fixture.wheel(place, -0.3f);
+	bench.frame();
+	FGUI_CHECK(first == 1 && second == 0);
+	bench.frame(3);
+	FGUI_CHECK(first == 2 && second == 2 && bench.free());
+}
+
+// the rows can be other ones by the time a click acts that waited. it is for the one with the same text, or for none
+FGUI_TEST(ui_click_same_row) {
+	struct s_change {
+		std::vector<std::string> m_items;
+		int m_index; // the click is on c, and b is chosen
+	};
+	const s_change changes[] = { { { "a", "b", "c", "d" }, 2 }, { { "a", "b", "c" }, 2 }, { { "x", "a", "b", "c", "d" }, 3 }, { { "c", "d" }, 0 }, { { "a", "b", "d", "e" }, 1 }, { { "a", "b" }, 1 }, { { "c", "x", "y", "c" }, 1 },
+		{ { "c", "x", "c", "c" }, 2 }, { {}, 1 } };
+	for (int kind = 0; kind < static_cast<int>(ui_rows::count); ++kind)
+		for (const auto& change : changes) {
+			s_bench bench;
+			auto& fixture = bench.m_fixture;
+			std::vector<std::string> items = changes[0].m_items;
+			int index = 1, commits = 0;
+			float number = 20.f;
+			bench.m_draw = [&] {
+				commits += show_rows(bench.m_ui, static_cast<ui_rows>(kind), "rows", index, items).m_committed;
+				bench.m_ui.slider("number", "Number", number, hundred);
+			};
+			bench.settle();
+			const auto place = fixture.middle(kind == static_cast<int>(ui_rows::radio) ? ui_part::radio : ui_part::item, 2);
+			fixture.click(fixture.middle(ui_part::field));
+			bench.frame();
+			bench.type("77");
+			fixture.click(place);
+			bench.frame();
+			FGUI_CHECK(number == 77.f && index == 1 && !commits);
+			items = change.m_items;
+			bench.frame(3);
+			if (index != change.m_index)
+				std::printf("rows %d, %zu items: %d instead of %d\n", kind, items.size(), index, change.m_index);
+			FGUI_CHECK(index == change.m_index && commits == (index != 1) && bench.free() && bench.m_state.m_delayed.empty());
+		}
+
+	// a list that was away for a frame: nothing knows what the click was for
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	int index = 0;
+	float number = 20.f;
+	bool shown = true;
+	bench.m_draw = [&] {
+		if (shown)
+			bench.m_ui.radio("rows", index, { "a", "b", "c" });
+		bench.m_ui.slider("number", "Number", number, hundred);
+	};
+	bench.settle();
+	const auto place = fixture.middle(ui_part::radio, 2);
+	fixture.click(fixture.middle(ui_part::field));
+	bench.frame();
+	bench.type("77");
+	fixture.click(place);
+	shown = false;
+	bench.frame();
+	shown = true;
+	bench.frame(3);
+	FGUI_CHECK(index == 0 && number == 77.f && bench.free() && bench.m_state.m_delayed.empty());
+}
+
+namespace {
+	// rows, two fields and a button in an area, and a number below that has to be written first
+	struct s_order {
+		s_bench m_bench;
+		int m_index = 0, m_clicks = 0, m_lost = 0;
+		std::string m_texts[2]{ "one", "two" };
+		float m_number = 20.f;
+
+		s_order() {
+			m_bench.m_draw = [this] {
+				auto& ui = m_bench.m_ui;
+				if (auto area = ui.scroll_area("area", 260.f)) {
+					ui.radio("rows", m_index, { "a", "b", "c", "d" });
+					ui.text_field("one", {}, m_texts[0]);
+					for (int i = 0; i < 12; ++i)
+						ui.label("x");
+					ui.text_field("two", {}, m_texts[1]);
+					m_clicks += ui.button("button", "Button").m_activated;
+				}
+				ui.slider("number", "Number", m_number, hundred);
+			};
+			m_bench.settle();
+		}
+		void frame(int count) {
+			for (int i = 0; i < count; ++i) {
+				m_bench.frame();
+				m_lost += m_bench.m_ui.output().m_lost_id != 0;
+			}
+		}
+		// where it is now. nothing: out of view
+		s_pointf row(int i) const {
+			const auto* const record = record_of(m_bench, id_of({ "w", "area", "rows" }));
+			const float part = static_cast<float>(record->m_bounds.height()) / 4.f, y = record->m_bounds.m_top + (static_cast<float>(i) + 0.5f) * part;
+			return record->m_hit.m_top + 2.f < y && record->m_hit.m_bottom - 2.f > y ? s_pointf(record->m_bounds.m_left + 20.f, y) : s_pointf{};
+		}
+		s_pointf middle(const s_ui_record* record) const {
+			return record && record->m_hit.height() > 4. ? c_ui_fixture::middle(record->m_hit) : s_pointf{};
+		}
+		void type() {
+			m_bench.m_fixture.click(middle(record_of(m_bench, id_of({ "w", "number" }), 1)));
+			frame(1);
+			FGUI_CHECK(m_bench.editing());
+			m_bench.type("77");
+		}
+		std::string text() const {
+			return std::to_string(m_index) + " '" + m_texts[0] + "' '" + m_texts[1] + "' " + std::to_string(m_clicks) + " " + std::to_string(m_number) + " lost " + std::to_string(m_lost);
+		}
+	};
+}
+
+// Tab moves the focus at once also behind a click that waits, and what is typed next goes where it would go with an input in each frame
+FGUI_TEST(ui_tab_in_order) {
+	for (const bool enter : { false, true }) {
+		s_order order;
+		auto& bench = order.m_bench;
+		order.type();
+		bench.m_fixture.click(order.middle(record_of(bench, id_of({ "w", "area", "one" }))));
+		bench.m_fixture.key(VK_TAB);
+		bench.type("x");
+		if (enter)
+			bench.m_fixture.key(VK_RETURN);
+		order.frame(1);
+		FGUI_CHECK(order.m_number == 77.f && order.m_texts[0] == "one" && order.m_texts[1] == "two");
+		order.frame(4);
+		FGUI_CHECK(order.m_texts[0] == "one" && order.m_texts[1] == (enter ? "x" : "two") && bench.editing() != enter && bench.m_state.m_focus == id_of({ "w", "area", "two" }));
+		bench.m_fixture.key(VK_RETURN);
+		order.frame(1);
+		FGUI_CHECK(order.m_texts[0] == "one" && order.m_texts[1] == "x" && !order.m_lost);
+	}
+
+	uint32_t seed = 20261225;
+	const auto below = [&seed](uint32_t count) {
+		seed ^= seed << 13;
+		seed ^= seed >> 17;
+		seed ^= seed << 5;
+		return seed % count;
+	};
+	enum { row_0, row_3 = 3, one, two, button, tab, back_tab, sign, digit, enter, escape, down, page, wheel, wheel_back, focus_loss, count };
+	int compared = 0;
+	for (int round = 0; round < 600; ++round) {
+		std::vector<uint32_t> inputs(1 + below(7));
+		for (auto& what : inputs)
+			what = below(count);
+		s_order together, apart;
+		bool seen = true;
+		for (auto* order : { &together, &apart }) {
+			auto& bench = order->m_bench;
+			auto& fixture = bench.m_fixture;
+			order->type();
+			for (const uint32_t what : inputs) {
+				const auto place = what <= row_3 ? order->row(static_cast<int>(what)) : what > button ? s_pointf(1.f, 1.f) : order->middle(record_of(bench, id_of({ "w", "area", what == one ? "one" : what == two ? "two" : "button" })));
+				if (place.m_x == 0.f) {
+					seen = false;
+					break;
+				}
+				switch (what) {
+				case tab: fixture.key(VK_TAB); break;
+				case back_tab: fixture.key(VK_TAB, modifier_shift); break;
+				case sign: bench.type("x"); break;
+				case digit: bench.type("5"); break;
+				case enter: fixture.key(VK_RETURN); break;
+				case escape: fixture.key(VK_ESCAPE); break;
+				case down: fixture.key(VK_DOWN); break;
+				case page: fixture.key(VK_NEXT); break;
+				case wheel: fixture.wheel({ 200.f, 150.f }, -0.3f); break;
+				case wheel_back: fixture.wheel({ 200.f, 150.f }, 0.3f); break;
+				case focus_loss: fixture.m_input.clear_for(input_cancel::focus_loss); break;
+				default: fixture.click(place); break;
+				}
+				if (order == &apart)
+					order->frame(3);
+			}
+			order->frame(16);
+			fixture.key(VK_RETURN);
+			order->frame(2);
+			fixture.key(VK_ESCAPE);
+			order->frame(3);
+			FGUI_CHECK(bench.free() && bench.m_state.m_delayed.empty());
+		}
+		if (!seen)
+			continue;
+		++compared;
+		if (together.text() != apart.text()) {
+			std::printf("round %d:", round);
+			for (const uint32_t what : inputs)
+				std::printf(" %u", what);
+			std::printf("\n  one frame:   %s\n  each its own: %s\n", together.text().c_str(), apart.text().c_str());
+			FGUI_CHECK(false);
+		}
+	}
+	FGUI_CHECK(compared > 200);
+}
+
+// Escape, a press outside and the loss of the window close a popup at once. a click in it that waits comes before that
+FGUI_TEST(ui_click_before_close) {
+	enum { nothing, escape, outside, focus_loss, ways };
+	for (int way = 0; way < ways; ++way)
+		for (const bool twice : { false, true }) {
+			s_bench bench;
+			auto& fixture = bench.m_fixture;
+			auto& ui = bench.m_ui;
+			int index = 0;
+			float number = 20.f;
+			std::vector<int> chosen;
+			s_saver saver{ 20. };
+			bench.m_draw = [&] {
+				if (ui.button("open", "Open").m_activated)
+					ui.open_popup("popup");
+				if (auto popup = ui.popup("popup")) {
+					if (ui.radio("rows", index, { "a", "b", "c", "d" }).m_changed)
+						chosen.push_back(index);
+					saver.see(ui.slider("number", "Number", number, hundred), number);
+				}
+			};
+			bench.settle();
+			fixture.click(fixture.middle(ui_part::button));
+			bench.frame(4);
+			const s_pointf rows[] = { fixture.middle(ui_part::radio, 1), fixture.middle(ui_part::radio, 2) };
+			fixture.click(fixture.middle(ui_part::field));
+			bench.frame();
+			bench.type("77");
+			fixture.click(rows[0]);
+			if (twice)
+				fixture.click(rows[1]);
+			if (way == escape)
+				fixture.key(VK_ESCAPE);
+			else if (way == outside)
+				fixture.click(nowhere);
+			else if (way == focus_loss)
+				fixture.m_input.clear_for(input_cancel::focus_loss);
+			bench.frame();
+			FGUI_CHECK(number == 77.f && saver.m_saves == 1 && chosen.empty() && !bench.editing());
+			bench.frame(3);
+			if (chosen.size() != (twice ? 2u : 1u))
+				std::printf("way %d, twice %d: %zu chosen\n", way, twice, chosen.size());
+			FGUI_CHECK(chosen == (twice ? std::vector<int>{ 1, 2 } : std::vector<int>{ 1 }) && saver.m_saves == 1 && !saver.m_cancels);
+			FGUI_CHECK(bench.m_state.m_popups.m_count == (way ? 0u : 1u) && fixture.count(ui_part::popup) == (way ? 0u : 1u) && bench.free() && bench.m_state.m_delayed.empty() && !ui.output().m_lost_id);
+		}
+}
+
+// a control that moves in the frame of a press still gets it where it was aimed, also when it acts a frame later. a box that was missed was
+// a press beside the end of the track
+FGUI_TEST(ui_press_moved) {
+	enum { row_goes, wheel, sideways, ways };
+	enum { box, low_box, high_box, plus, track, targets };
+	for (const bool waits : { false, true })
+		for (int way = 0; way < ways; ++way)
+			for (int what = 0; what < targets; ++what) {
+				s_bench bench;
+				auto& fixture = bench.m_fixture;
+				auto& ui = bench.m_ui;
+				float value = 20.f, low = 20.f, high = 80.f, number = 20.f;
+				int steps = 5;
+				bool above = true;
+				bench.m_draw = [&] {
+					if (auto area = ui.scroll_area("area", 300.f)) {
+						if (above)
+							ui.button("above", "Above");
+						ui.slider("slider", "Slider", value, hundred);
+						ui.range_slider("range", "Range", low, high, hundred);
+						ui.stepper("steps", "Steps", steps, { -50, 50 });
+						for (int i = 0; i < 30; ++i)
+							ui.label("x");
+					}
+					ui.slider("number", "Number", number, hundred);
+				};
+				bench.settle();
+				const auto& face = fixture.part(ui_part::field, 3).m_bounds;
+				const auto place = what < plus ? fixture.middle(ui_part::field, what) : what == track ? on_track(fixture, 0.9f) : s_pointf(face.m_right - 5.f, c_ui_fixture::middle(face).m_y);
+				if (waits) {
+					fixture.click(fixture.middle(ui_part::field, 4));
+					bench.frame();
+					bench.type("77");
+				}
+				fixture.click(place);
+				if (way == wheel)
+					fixture.wheel(place, -0.4f);
+				else if (way == sideways)
+					bench.m_bounds = s_rectf::from_edges(137.f, 20.f, 557.f, 590.f);
+				else
+					above = false;
+				bench.frame();
+				if (waits) {
+					FGUI_CHECK(number == 77.f && value == 20.f && steps == 5 && !bench.m_state.m_delayed.empty());
+					bench.frame();
+				}
+				if (value != (what == track ? 90.f : 20.f) || steps != (what == plus ? 6 : 5) || bench.editing() != (what < plus))
+					std::printf("waits %d, way %d, what %d: value %g, steps %d, editing %d\n", waits, way, what, value, steps, bench.editing());
+				FGUI_CHECK(value == (what == track ? 90.f : 20.f) && low == 20.f && high == 80.f && steps == (what == plus ? 6 : 5) && bench.editing() == (what < plus));
+				if (what < plus) {
+					bench.type("50");
+					bench.press(VK_RETURN);
+				}
+				FGUI_CHECK(value == (what == box ? 50.f : what == track ? 90.f : 20.f) && low == (what == low_box ? 50.f : 20.f) && high == (what == high_box ? 50.f : 80.f) && bench.free());
+			}
+
+	// one that waits for two frames, and a drag that goes on after it
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	int steps = 5;
+	float value = 20.f, number = 20.f;
+	bench.m_draw = [&] {
+		bench.m_ui.stepper("steps", "Steps", steps, { -50, 50 });
+		bench.m_ui.slider("slider", "Slider", value, hundred);
+		bench.m_ui.slider("number", "Number", number, hundred);
+	};
+	bench.settle();
+	const auto& face = fixture.part(ui_part::field, 0).m_bounds;
+	const s_pointf plus_sign(face.m_right - 5.f, c_ui_fixture::middle(face).m_y);
+	for (int i = 0; i < 3; ++i)
+		fixture.click(plus_sign);
+	for (const float left : { 140.f, 180.f, 180.f }) {
+		bench.m_bounds = s_rectf::from_edges(left, 20.f, left + 420.f, 590.f);
+		bench.frame();
+	}
+	FGUI_CHECK(steps == 8 && bench.free());
+
+	fixture.click(fixture.middle(ui_part::field, 2));
+	bench.frame();
+	bench.type("77");
+	const auto place = on_track(fixture, 0.5f);
+	fixture.down(place);
+	bench.m_bounds = s_rectf::from_edges(140.f, 20.f, 560.f, 590.f);
+	bench.frame(2);
+	FGUI_CHECK(value == 50.f && number == 77.f);
+	bench.frame(2);
+	FGUI_CHECK(value == 50.f);
+	fixture.up({ place.m_x + on_track(fixture, 0.8f).m_x - on_track(fixture, 0.5f).m_x, place.m_y });
+	bench.frame();
+	FGUI_CHECK(value == 80.f && bench.free());
+}
+
+// input that waits while the window comes to another monitor. what was typed is kept, and a press does what it was aimed at or nothing
+FGUI_TEST(ui_wait_rescaled) {
+	enum { list, track, box, minus, plus, blade, button, count };
+	for (const float scale : { 0.75f, 1.1f, 1.25f, 1.5f, 1.75f, 2.f })
+		for (int what = 0; what < count; ++what) {
+			s_bench bench;
+			auto& fixture = bench.m_fixture;
+			auto& ui = bench.m_ui;
+			int index = 1, steps = 5, clicks = 0;
+			float value = 20.f, low = 20.f, high = 80.f, number = 20.f;
+			s_saver saver{ 20. };
+			s_ui_trace others;
+			bench.m_draw = [&] {
+				others.add(ui.list_box("list", index, { "a", "b", "c", "d" }, 4));
+				others.add(ui.slider("slider", "Slider", value, hundred));
+				others.add(ui.stepper("steps", "Steps", steps, { -50, 50 }));
+				others.add(ui.range_slider("range", "Range", low, high, hundred));
+				clicks += ui.button("button", "Button").m_activated;
+				saver.see(ui.slider("number", "Number", number, hundred), number);
+			};
+			bench.settle();
+			const auto stepper = [&](float share) {
+				const auto& face = fixture.part(ui_part::field, 1).m_bounds;
+				return s_pointf(share < 0.5f ? face.m_left + 5.f : face.m_right - 5.f, c_ui_fixture::middle(face).m_y);
+			};
+			const s_pointf places[count] = { fixture.middle(ui_part::item, 3), on_track(fixture, 0.9f), fixture.middle(ui_part::field, 0), stepper(0.f), stepper(1.f), on_track(fixture, 0.8f, 1), fixture.middle(ui_part::button) };
+			const size_t boxes = fixture.count(ui_part::field);
+			fixture.click(fixture.middle(ui_part::field, boxes - 1));
+			bench.frame();
+			bench.type("77");
+			const auto place = places[what];
+			fixture.down(place);
+			if (what != blade)
+				fixture.up(place);
+			bench.frame();
+			FGUI_CHECK(number == 77.f && saver.m_saves == 1 && !bench.m_state.m_delayed.empty());
+
+			fixture.set_scale(scale);
+			bench.frame();
+			FGUI_CHECK(bench.m_state.m_delayed.empty() && !ui.output().m_lost_id);
+			if (what == blade) { // ten units on, that is the upper one
+				fixture.move({ place.m_x / scale + 20.f, place.m_y / scale });
+				bench.frame();
+				FGUI_CHECK(low == 20.f && high > 85.f);
+				fixture.up({ place.m_x / scale + 20.f, place.m_y / scale });
+				bench.frame();
+				high = 80.f;
+			}
+			const bool as_aimed = steps == (what == minus ? 4 : what == plus ? 6 : 5) && clicks == (what == button ? 1 : 0) && bench.editing() == (what == box);
+			if (!as_aimed || index != (what == list ? 3 : 1) || value != 20.f)
+				std::printf("scale %g, what %d: index %d, value %g, steps %d, clicks %d, editing %d\n", scale, what, index, value, steps, clicks, bench.editing());
+			FGUI_CHECK(as_aimed && index == (what == list ? 3 : 1) && value == 20.f && low == 20.f && high == 80.f && others.m_committed == (what == track || what == box || what == button ? 0 : 1));
+			fixture.key(VK_ESCAPE);
+			bench.frame(2);
+			FGUI_CHECK(number == 77.f && saver.m_saves == 1 && !saver.m_cancels && bench.free());
+		}
+
+	// a box that is all of its control. its owner has put the press there already
+	for (const float scale : { 1.25f, 1.5f, 1.75f }) {
+		s_bench bench;
+		auto& fixture = bench.m_fixture;
+		s_color color = s_color::from_rgba8(200, 100, 50);
+		bench.m_draw = [&] { bench.m_ui.color_field("c", "Color", color); };
+		bench.settle();
+		fixture.click(fixture.middle(ui_part::field));
+		bench.frame(4);
+		const auto green = fixture.middle(ui_part::field, 2);
+		fixture.click(fixture.middle(ui_part::field, 1));
+		bench.frame();
+		bench.type("136");
+		fixture.click(green);
+		fixture.set_scale(scale);
+		bench.frame(2);
+		FGUI_CHECK(bench.editing());
+		bench.type("7");
+		fixture.key(VK_RETURN);
+		bench.frame(2);
+		FGUI_CHECK(std::lround(color.m_g * 255.f) == 7 && std::lround(color.m_r * 255.f) == 136);
+	}
+}
+
 // a menu for m_context is about the row that index names
 FGUI_TEST(ui_list_menu) {
 	s_bench bench;

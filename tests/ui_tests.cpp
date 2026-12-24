@@ -3056,7 +3056,7 @@ FGUI_TEST(ui_rescale_drag) {
 		FGUI_CHECK(value == 75.f && trace.is(0, 0, 0));
 	}
 
-	// a release that waits for the next frame, because its press ended an edit, waits in pixels
+	// a click that ended an edit, and then another scale. for one that still waits then see ui_wait_rescaled
 	field_first = true; // so that the press does not
 	restore();
 	fixture.click(fixture.middle(field.m_bounds));
