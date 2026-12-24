@@ -40,7 +40,7 @@ s_ui_result c_ui_context::tabs(c_ui_key key, int& index, const c_ui_items& items
 	const uint64_t id = key.hash(state.m_scope_id);
 	const bool first = !state.called(id); // a second one with this key does not react
 	int at = index;
-	const bool picked = first && read_choice(state, id, { count }, at, [&](s_pointf place) { return entry_at(place.m_x); });
+	const bool picked = first && read_choice(state, id, { count }, at, [&](s_pointf place) { return entry_at(place.m_x); }, [&](int tab) { return items[static_cast<size_t>(tab)]; });
 	auto hit = bounds;
 	hit.m_right = (std::min)(bounds.m_right, bounds.m_left + wanted);
 	const auto item = state.add_item(key, ui_role::tab_list, bounds, hit);
@@ -106,7 +106,7 @@ s_ui_result c_ui_context::nav_list(c_ui_key key, int& index, const s_ui_nav_item
 	const uint64_t id = key.hash(state.m_scope_id);
 	const bool first = !state.called(id); // a second one with this key does not react
 	int at = index;
-	const bool picked = first && read_choice(state, id, { count }, at, [&](s_pointf place) { return entry_at(place.m_y); });
+	const bool picked = first && read_choice(state, id, { count }, at, [&](s_pointf place) { return entry_at(place.m_y); }, [&](int row) { return items[row].m_label; });
 	const auto item = state.add_item(key, ui_role::nav_list, bounds, bounds);
 	auto result = state.look_at(item);
 	result.m_activated = picked;

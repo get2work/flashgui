@@ -87,8 +87,10 @@ void fgui::close_popups(s_ui_state& state, uint32_t depth) noexcept {
 	for (uint64_t* const held : { &state.m_press, &state.m_right_press })
 		if (*held && closes(*held))
 			*held = 0;
-	if (state.m_held_key && closes(state.m_key_owners[state.m_held_key]))
-		state.m_held_key = 0;
+	if (state.m_held_key && closes(state.m_key_owners[state.m_held_key])) {
+		// nor does anybody get the release of the keys
+		state.silence_keys(state.m_key_owners[std::exchange(state.m_held_key, uint8_t(0))]);
+	}
 
 	// a press outside has ended what was typed already. closed by the program it ends the same way, in the next call of its field
 	const bool ends = state.m_exclusive.m_id && !state.m_exclusive.m_capture && closes(state.m_exclusive.m_id);
@@ -128,9 +130,16 @@ void fgui::settle_popups(s_ui_state& state) {
 			state.report(ui_problem::popup_not_drawn, popup.m_id, popup.m_key);
 		close_popups(state, i);
 	}
+	// it stays for what was typed or clicked in it before it closed, until that has had its turn. not for a shortcut box, that closes
+	// popups by an Escape of its own, and would do it a second time
+	const auto awaited = [&state](uint64_t popup) {
+		return std::any_of(state.m_records.begin(), state.m_records.end(), [&](const s_ui_record& record) {
+			return record.m_surface == popup && record.m_role != ui_role::keybind && waits(state, record.m_id);
+		});
+	};
 	const uint32_t live = popups.live();
 	uint32_t kept = live;
-	while (kept < popups.m_count && std::exchange(popups.m_open[kept].m_ends, false))
+	while (kept < popups.m_count && (std::exchange(popups.m_open[kept].m_ends, false) || awaited(popups.m_open[kept].m_id)))
 		++kept;
 	popups.m_count = kept;
 	if (!live)
@@ -151,6 +160,21 @@ void fgui::settle_popups(s_ui_state& state) {
 		state.m_exclusive = { stop->m_id };
 }
 
+// one that was still held when this popup closed. opened again it has the same ids, maybe at another place. a whole click still counts
+static void forget_press(s_ui_state& state, uint64_t popup) {
+	s_ui_event* last = nullptr;
+	for (auto* const events : { &state.m_events, &state.m_delayed })
+		for (auto& event : *events) {
+			const auto& input = event.m_input;
+			if (input.m_button || (input.m_type != input_event_type::mouse_down && input.m_type != input_event_type::mouse_up))
+				continue;
+			if (std::any_of(state.m_last.begin(), state.m_last.end(), [&](const s_ui_record& record) { return record.m_id == event.m_owner && record.m_surface == popup; }))
+				last = &event;
+		}
+	if (last && last->m_input.m_type == input_event_type::mouse_down)
+		last->m_owner = ui_used;
+}
+
 void fgui::open_popup(s_ui_state& state, uint64_t id, const c_ui_key& key, const s_rectf& anchor) {
 	auto& popups = state.m_popups;
 	// inside of the popup around the call, but not of one that is about to go
@@ -166,6 +190,8 @@ void fgui::open_popup(s_ui_state& state, uint64_t id, const c_ui_key& key, const
 		close_popups(state, depth + 1);
 		return;
 	}
+
+	forget_press(state, id); // the old one can be gone from the list already
 
 	// first, so that it inherits who had the focus before that one
 	close_popups(state, depth);

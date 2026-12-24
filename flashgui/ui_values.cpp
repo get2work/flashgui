@@ -91,6 +91,13 @@ void fgui::hold_back(s_ui_state& state, s_ui_event& event, bool ends_now) {
 		return;
 	}
 
+	if (owned && event.m_from.empty())
+		for (const auto& record : state.m_last)
+			if (record.m_id == event.m_owner) {
+				event.m_from = record.m_bounds;
+				event.m_aim = event.m_position;
+				break;
+			}
 	auto& without = ends_now ? delayed.emplace_back(event) : (delayed.push_back(event), event);
 	without.m_ended = 0;
 	without.m_ending = ui_ending::none;
@@ -205,7 +212,7 @@ void c_ui_number_typing::take(const s_ui_event& event, s_ui_numbers& numbers, c_
 	const bool mine = event.m_owner == id;
 	const bool pressed = mine && input.m_type == input_event_type::mouse_down && !input.m_button;
 	const bool enter = (event.m_ended == id || event.m_opened == id) && input.m_type == input_event_type::key_down && input.m_key == VK_RETURN;
-	const uint8_t place = pressed ? box_at(event.m_position) : no_box;
+	const uint8_t place = pressed ? box_at(drag.aimed(event)) : no_box;
 
 	const bool typing = m_editor.edit() != nullptr;
 	if (typing) {

@@ -158,6 +158,26 @@ uint8_t c_ui_number_drag::older_key(const s_ui_event& event) const noexcept {
 	return 0;
 }
 
+// a wheel turn, a row that went away or a new scale can have moved it since. the same pixel is on another sign or blade then, or beside a box
+s_pointf c_ui_number_drag::aimed(const s_ui_event& event) const noexcept {
+	if (m_places.m_track.empty() && m_places.m_minus.empty()) // only a box, and all of it is that
+		return event.m_position;
+	auto from = event.m_from;
+	auto at = event.m_aim;
+	if (from.empty()) {
+		const auto& last = m_state.m_last;
+		const auto drawn = std::find_if(last.begin(), last.end(), [this](const s_ui_record& r) { return r.m_id == m_item.m_id; });
+		if (drawn == last.end() || drawn->m_bounds.empty())
+			return event.m_position;
+		from = drawn->m_bounds;
+		at = event.m_position;
+	}
+	const auto& to = m_item.m_bounds;
+	// as a shift, so that one that did not move keeps the last bit
+	return { at.m_x + (to.m_left - from.m_left) + static_cast<float>((at.m_x - from.m_left) * (to.width() - from.width()) / from.width()),
+		at.m_y + (to.m_top - from.m_top) + static_cast<float>((at.m_y - from.m_top) * (to.height() - from.height()) / from.height()) };
+}
+
 uint8_t c_ui_number_drag::sign_at(s_pointf position) const noexcept {
 	return m_places.m_minus.contains(position) ? sign_minus : m_places.m_plus.contains(position) ? sign_plus : either_blade;
 }
@@ -198,7 +218,7 @@ void c_ui_number_drag::follow(float x) {
 	m_numbers.m_values[blade] = limited;
 }
 
-bool c_ui_number_drag::press(s_pointf position) {
+bool c_ui_number_drag::press(const s_ui_event& event) {
 	auto& drag = m_drag;
 	if (!m_places.m_minus.empty()) {
 		// each click is an edit of its own
@@ -207,20 +227,20 @@ bool c_ui_number_drag::press(s_pointf position) {
 			return false;
 		drag = {};
 		drag.m_id = m_item.m_id;
-		drag.m_key = sign_at(position);
+		drag.m_key = sign_at(aimed(event));
 		return true;
 	}
 
 	const auto& track = m_places.m_track;
-	const float x = position.m_x, half = m_state.m_style.m_metrics.m_blade_width * 0.5f;
+	const float x = event.m_position.m_x, aim = aimed(event).m_x, half = m_state.m_style.m_metrics.m_blade_width * 0.5f;
 	const auto place = [&](uint8_t blade) { return place_of(share(m_numbers.rounded(on_grid(m_numbers.m_values[blade], m_range)), m_range), track); };
 	uint8_t blade = 0;
 	if (m_numbers.m_count > 1) {
-		const float low = std::abs(x - place(0)), high = std::abs(x - place(1));
+		const float low = std::abs(aim - place(0)), high = std::abs(aim - place(1));
 		if (std::abs(place(0) - place(1)) > 0.5f)
 			blade = high < low;
 		else
-			blade = low <= half || m_state.m_rescaled ? either_blade : x > place(0);
+			blade = low <= half || m_state.m_rescaled ? either_blade : aim > place(0);
 	}
 	// a key that is still held belongs to the same edit from here on, but not one for the other blade
 	if (m_step.m_id && blade_of(m_step) != blade) {
@@ -247,9 +267,9 @@ bool c_ui_number_drag::press(s_pointf position) {
 	drag.m_share = share(m_numbers.rounded(on_grid(value, m_range)), m_range);
 	drag.m_grab = x - place_of(drag.m_share, track);
 	// the press was aimed at the track of the last frame, on another one it says nothing about a value
-	if (!m_state.m_rescaled && std::abs(drag.m_grab) > half) {
-		drag.m_grab = 0.f;
-		drag.m_share = share_at(x, track);
+	if (!m_state.m_rescaled && std::abs(aim - place_of(drag.m_share, track)) > half) {
+		drag.m_grab = x - aim;
+		drag.m_share = share_at(aim, track);
 		value = m_numbers.limited(held, m_numbers.rounded(value_at(drag.m_share, m_range)));
 	}
 	return true;
@@ -289,7 +309,7 @@ void c_ui_number_drag::take(const s_ui_event& routed) {
 
 	switch (event.m_type) {
 	case input_event_type::mouse_down:
-		if (!press(routed.m_position))
+		if (!press(routed))
 			postpone(m_state, m_item.m_id, &routed);
 		break;
 	case input_event_type::mouse_up:
@@ -300,7 +320,7 @@ void c_ui_number_drag::take(const s_ui_event& routed) {
 			commit(m_drag);
 			break;
 		}
-		if (m_drag.m_key != either_blade && routed.m_inside && sign_at(routed.m_position) == m_drag.m_key) {
+		if (m_drag.m_key != either_blade && routed.m_inside && sign_at(aimed(routed)) == m_drag.m_key) {
 			m_drag.m_start = m_numbers.m_values[0];
 			m_numbers.m_values[0] = m_numbers.rounded(stepped(m_drag.m_start, m_drag.m_key == sign_plus ? VK_RIGHT : VK_LEFT, m_range));
 			commit(m_drag);
@@ -334,15 +354,23 @@ void c_ui_number_drag::take(const s_ui_event& routed) {
 }
 
 void c_ui_number_drag::finish() {
-	if (m_drag.m_id && m_places.m_minus.empty() && m_state.m_press == m_item.m_id)
-		follow(m_state.m_pointer.m_x);
+	if (m_drag.m_id && m_state.m_press == m_item.m_id) {
+		if (m_places.m_minus.empty())
+			follow(m_state.m_pointer.m_x);
+	} else if (m_drag.m_id && !waits(m_state, m_item.m_id)) {
+		// its popup has closed and nobody will tell of the release. the press can be another one's by now, and so is m_next_drag
+		if (m_places.m_minus.empty())
+			commit(m_drag);
+		m_drag = {};
+	}
 	if (m_drag.m_id)
 		m_state.m_next_drag = m_drag;
-	if (m_step.m_id) {
+	if (m_step.m_id && m_state.m_key_owners[m_step.m_key] == m_item.m_id)
+		m_state.m_held_key = m_step.m_key; // so that Escape finds it, also one that began with a repeat
+	else if (m_step.m_id && !waits(m_state, m_item.m_id))
+		end_step(); // its popup has closed as well
+	if (m_step.m_id)
 		m_state.m_next_step = m_step;
-		if (m_state.m_key_owners[m_step.m_key] == m_item.m_id) // or its release waits
-			m_state.m_held_key = m_step.m_key; // so that Escape finds it, also one that began with a repeat
-	}
 }
 
 s_ui_result fgui::number_row(s_ui_state& state, const c_ui_key& key, std::string_view label, s_ui_numbers& numbers, const s_ui_range& range) {

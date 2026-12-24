@@ -1,5 +1,6 @@
 #pragma once
 #include "include/flashgui/ui.h"
+#include <bitset>
 
 namespace fgui {
 	// 0 to 1. grey has no hue and black no saturation, so a color alone does not tell where it was picked
@@ -49,7 +50,8 @@ namespace fgui {
 		uint8_t m_shortcut_key = 0; // the last key that it told of. its repeats do nothing, also those of Tab
 
 		uint8_t m_down_modifiers = 0; // whose press was seen
-		uint8_t m_alone_modifier = 0; // the one of them since whose press nothing else was pressed
+		uint8_t m_alone_modifier = 0; // the one of them beside which nothing else was held or pressed
+		std::bitset<256> m_down_keys; // the other keys
 
 		// what the keyboard layout writes on its keys. 0: not asked yet
 		uint16_t m_signs[256]{};

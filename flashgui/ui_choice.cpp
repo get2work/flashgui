@@ -61,7 +61,7 @@ namespace {
 		const bool picked = read_choice(state, list.m_id, choice, at, [&](s_pointf place) {
 			const float row = std::floor((place.m_y + (area ? area->m_scrolled : 0.f)) / list.m_pitch);
 			return row >= 0.f && row < static_cast<float>(list.m_count) ? static_cast<int>(row) : -1;
-		});
+		}, [&](int row) { return list.m_items[static_cast<size_t>(row)]; });
 		if (at != before)
 			if (s_ui_entry* const entry = state.find(list.m_area))
 				entry->m_values[0] = offset_for(list, at, entry->m_values[0]);
@@ -230,7 +230,7 @@ s_ui_result c_ui_context::radio(c_ui_key key, int& index, const c_ui_items& item
 	};
 	const uint64_t id = key.hash(state.m_scope_id);
 	const bool first = !state.called(id); // a second one with this key does not react
-	const bool picked = first && read_choice(state, id, { count, 0, true }, at, [&](s_pointf place) { return entry_at(place.m_y); });
+	const bool picked = first && read_choice(state, id, { count, 0, true }, at, [&](s_pointf place) { return entry_at(place.m_y); }, [&](int row) { return items[static_cast<size_t>(row)]; });
 	const auto item = state.add_item(key, ui_role::radio_group, bounds, bounds);
 	auto result = state.look_at(item);
 	result.m_activated = picked;

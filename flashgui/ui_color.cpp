@@ -270,7 +270,7 @@ namespace {
 			m_result.m_committed |= now != start && now == now;
 	}
 
-	// what follows a commit within a frame is the next change, and begins with the next frame
+	// what follows a commit or a cancel within a frame is the next change, and begins with the next frame
 	void c_picker::postpone(s_ui_event& event) {
 		// the router can have put something there
 		auto& delayed = m_state.m_delayed;
@@ -514,17 +514,20 @@ namespace {
 				waits |= event.m_ended || is_box(event.m_owner);
 				if (event.m_input.m_type == input_event_type::cancel)
 					forget_postponed();
-				else if ((waits || m_result.m_committed) && part_of(event.m_owner) != picker_part::none) {
+				else if ((waits || reported(m_result)) && part_of(event.m_owner) != picker_part::none) {
 					postpone(event);
 					continue;
 				}
 				take(event);
 			}
 		}
-		if (m_dragged != picker_part::none && m_state.m_press == id(m_dragged))
+		// without the press it was closed and opened again since then, and m_next_drag can be another one's
+		const bool pressed = m_dragged != picker_part::none && m_state.m_press == id(m_dragged);
+		const bool ended = m_dragged != picker_part::none && !pressed && !waits(m_state, id(m_dragged));
+		if (pressed)
 			follow(m_state.m_pointer);
 
-		if (closing || (m_dragged == picker_part::none && m_stepped != picker_part::none && left(id(m_stepped))))
+		if (closing || ended || (m_dragged == picker_part::none && m_stepped != picker_part::none && left(id(m_stepped))))
 			let_go();
 		if (m_dragged != picker_part::none)
 			m_state.m_next_drag.m_id = id(m_dragged);

@@ -128,7 +128,7 @@ bool c_ui_editor::opened(const s_ui_event& event) const noexcept {
 
 // the focus can come into a popup without an event
 bool c_ui_editor::opened_before() const noexcept {
-	return !m_edit && m_item.m_id && m_item.m_enabled && m_state.m_exclusive.m_id == m_item.m_id;
+	return !m_edit && m_item.m_id && m_item.m_enabled && m_state.m_exclusive.m_id == m_item.m_id && !waits(m_state, m_item.m_id);
 }
 
 bool c_ui_editor::comes_later(const s_ui_event& event, bool told) {

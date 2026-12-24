@@ -158,12 +158,13 @@ namespace fgui {
 		void escape(const s_ui_event& event); // what the router does for one that has not got the whole keyboard
 		uint8_t used() const noexcept; // the blade that a key moves
 		void use(uint8_t blade) noexcept;
+		s_pointf aimed(const s_ui_event& event) const noexcept; // where a press or release was on the control when it was drawn
 
 	private:
 		uint8_t blade_of(const s_ui_change& change) const noexcept;
 		uint8_t sign_at(s_pointf position) const noexcept;
 		uint8_t older_key(const s_ui_event& event) const noexcept;
-		bool press(s_pointf position); // false: that ended something, so it has to come again
+		bool press(const s_ui_event& event); // false: that ended something, so it has to come again
 		void follow(float x);
 		void key(uint8_t key);
 		void end_step();

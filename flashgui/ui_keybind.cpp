@@ -528,12 +528,20 @@ void s_ui_state::watch_modifiers(s_ui_event& event) noexcept {
 	const uint8_t bit = modifier_of(plain_key(raw.m_key));
 	switch (raw.m_type) {
 	case input_event_type::key_down:
+		if (!bit) {
+			// also by a repeat, its press can lie in a frame that the ui did not see
+			m_capture.m_down_keys.set(raw.m_key);
+			alone = 0;
+			break;
+		}
 		if (raw.m_repeat || (down & bit)) // polled keys have the left one beside the one that stands for both
 			break;
 		down |= bit;
-		alone = raw.m_modifiers & ~bit ? 0 : bit;
+		alone = (raw.m_modifiers & ~bit) || raw.m_buttons || m_capture.m_down_keys.any() ? 0 : bit;
 		break;
 	case input_event_type::key_up:
+		if (!bit)
+			m_capture.m_down_keys.reset(raw.m_key);
 		if (!bit || (raw.m_modifiers & bit)) // the other one is still held
 			break;
 		event.m_alone = (alone & bit) && !m_exclusive.m_id && !m_popups.modal();

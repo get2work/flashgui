@@ -83,7 +83,7 @@ namespace fgui {
 	constexpr ui_preset default_ui_preset = ui_preset::azure;
 
 	s_ui_palette make_palette(ui_preset preset) noexcept;
-	s_ui_theme make_theme(const s_ui_palette& palette) noexcept;
+	s_ui_theme make_theme(const s_ui_palette& palette) noexcept; // titles of groups have 4.5:1 in every state if the ink has it on the canvas
 
 	/*
 	* @brief Logical units, 1/96 inch. Only floats, so override_metric can name any of them.

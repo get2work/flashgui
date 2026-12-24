@@ -27,23 +27,44 @@ namespace fgui {
 	/*
 	* @param at - the entry before and after.
 	* @param entry_at - entry under a place, that is relative to the control as it was drawn. -1: none.
+	* @param text_of - of an entry. a click that waits finds the one that it was aimed at by it, or does nothing.
 	* @return true: it was clicked, or space or enter was pressed on it. what follows in this frame waits for the next one.
 	* @brief Goes through the events of the control. Call it before add_item, a list has to scroll first, and before look_at.
 	*/
-	template <typename fn>
-	bool read_choice(s_ui_state& state, uint64_t id, const s_ui_choice& choice, int& at, fn&& entry_at) {
+	template <typename fn, typename text_fn>
+	bool read_choice(s_ui_state& state, uint64_t id, const s_ui_choice& choice, int& at, fn&& entry_at, text_fn&& text_of) {
 		s_ui_entry* const entry = state.m_has_owned && !state.m_disabled ? state.find(id) : nullptr;
 		const auto* const drawn = entry ? last_record(state, id) : nullptr;
 		if (!drawn)
 			return false;
 
+		// now, because what waits comes when the entries can have other places. not what is older and was not asked for in its own frame.
+		// a press in the frame of a new scale was aimed at the picture before it
+		const auto name_of = [&](int row) { return c_ui_key(std::string_view(text_of(row))).hash(0); };
+		for (auto* const events : { &state.m_events, &state.m_delayed })
+			for (auto& event : *events) {
+				if (event.m_owner != id || event.m_input.m_order < state.m_input->events().m_first_order)
+					continue;
+				event.m_row = state.m_rescaled ? -1 : entry_at(s_pointf(event.m_position.m_x - drawn->m_bounds.m_left, event.m_position.m_y - drawn->m_bounds.m_top));
+				if (event.m_row >= 0)
+					event.m_row_name = name_of(event.m_row);
+			}
+
 		float& pressed = entry->m_values[0]; // plus one
 		for (const auto& event : state.m_events) {
 			if (event.m_owner != id)
 				continue;
-			// a press in the frame of a new scale was aimed at the picture before it
 			const auto under = [&] {
-				return state.m_rescaled ? -1 : entry_at(s_pointf(event.m_position.m_x - drawn->m_bounds.m_left, event.m_position.m_y - drawn->m_bounds.m_top));
+				if (event.m_row < 0 || (event.m_row < choice.m_count && name_of(event.m_row) == event.m_row_name))
+					return event.m_row;
+				int moved = -1;
+				for (int i = 0; i < choice.m_count; ++i)
+					if (name_of(i) == event.m_row_name) {
+						if (moved >= 0) // nobody knows which
+							return -1;
+						moved = i;
+					}
+				return moved;
 			};
 			const bool menu_key = event.m_input.m_type == input_event_type::key_down && event.m_input.m_key == VK_APPS;
 			if (event.m_input.m_button || menu_key) {

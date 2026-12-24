@@ -350,12 +350,13 @@ namespace {
 		if (!event.m_input.m_repeat) {
 			if (shortcut == event.m_input.m_key)
 				shortcut = 0;
+			state.m_silent_keys.reset(event.m_input.m_key);
 			owner = first_key_down(event);
 			if (owner == ui_nobody && state.m_popups.modal())
 				owner = ui_used;
 			return owner;
 		}
-		if (shortcut == event.m_input.m_key)
+		if (shortcut == event.m_input.m_key || (owner == ui_used && state.m_silent_keys[event.m_input.m_key]))
 			return ui_used;
 
 		// what ended a mode or lost its control stays silent until it is released. a held Tab walks on
@@ -395,7 +396,7 @@ namespace {
 			if (const uint8_t held = std::exchange(state.m_held_key, uint8_t(0))) {
 				// so are the repeats and releases of all the keys that step it
 				const uint64_t owner = state.m_key_owners[held];
-				std::replace(std::begin(state.m_key_owners), std::end(state.m_key_owners), owner, ui_used);
+				state.silence_keys(owner);
 				return owner;
 			}
 			if (const uint32_t depth = state.m_popups.live()) {
@@ -670,6 +671,7 @@ void s_ui_state::forget_keys() noexcept {
 	std::fill(std::begin(m_key_owners), std::end(m_key_owners), ui_nobody);
 	m_held_key = 0;
 	m_capture.m_down_modifiers = m_capture.m_alone_modifier = 0;
+	m_capture.m_down_keys.reset();
 }
 
 void s_ui_state::end_exclusive(s_ui_event& event, ui_ending ending) noexcept {
@@ -809,6 +811,14 @@ uint8_t s_ui_state::held_key(uint64_t id) const noexcept {
 			if (m_key_owners[key] == id)
 				return key;
 	return 0;
+}
+
+void s_ui_state::silence_keys(uint64_t id) noexcept {
+	for (size_t key = 0; key < std::size(m_key_owners); ++key)
+		if (m_key_owners[key] == id) {
+			m_key_owners[key] = ui_used;
+			m_silent_keys.set(key);
+		}
 }
 
 // the next one of the last order that is still there, from the front again after the last

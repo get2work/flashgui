@@ -9,6 +9,7 @@
 #include "ui_paint.h"
 #include "ui_popup_state.h"
 
+#include <bitset>
 #include <cfloat>
 #include <exception>
 #include <vector>
@@ -109,6 +110,12 @@ namespace fgui {
 		ui_ending m_ending = ui_ending::none;
 		bool m_inside = false; // mouse_up: over its owner
 		bool m_alone = false;  // key_up: of a modifier, and nothing else was pressed since its press
+
+		// a press or release that waits still means what it was aimed at, wherever that is by then
+		s_rectf m_from{};      // its owner as it was drawn, see hold_back
+		s_pointf m_aim{};      // and the place on it
+		int m_row = -1;        // of a list and its like, with the hash of its text. -1: none. see read_choice
+		uint64_t m_row_name = 0;
 	};
 
 	// one change of a value, from the press or the first key to its end. see s_ui_state::take
@@ -284,6 +291,7 @@ namespace fgui {
 		// nobody took is lost at the end of the frame
 		s_ui_change take(s_ui_change& change, uint64_t id) noexcept;
 		uint8_t held_key(uint64_t id) const noexcept; // an arrow, page, home or end key that belongs to it, or 0
+		void silence_keys(uint64_t id) noexcept;      // those that belong to it
 
 		// where something that is dragged by origin belongs, false if nobody holds it
 		bool dragged(uint64_t id, s_pointf origin, s_pointf& out) noexcept;
@@ -396,6 +404,7 @@ namespace fgui {
 		bool m_touched = false;      // the last press was on the ui. until then page keys without a focus are the host's
 		s_ui_exclusive m_exclusive{};
 		uint64_t m_key_owners[256]{}; // from the down to the up
+		std::bitset<256> m_silent_keys; // whose control lost them. the repeats do nothing, a list with the focus does not walk
 		uint8_t m_held_key = 0;       // the newest that can change a value, for Escape. 0: none
 
 		s_ui_window m_windows[ui_window_limit]{}; // the last one on the screen is active. in this order from back to front, but filled ones

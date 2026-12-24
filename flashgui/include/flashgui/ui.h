@@ -443,8 +443,8 @@ namespace fgui {
 
 		/*
 		* @return true once per press, with exactly these modifiers. The press counts as used then, so asking again gives false.
-		* A modifier alone counts when it is let go of, if nothing else was pressed since its press, as keybind records it: never with
-		* Ctrl + C. It does not count as used. False for a key or button that the ui has: something is typed or recorded, what has the
+		* A modifier alone counts when it is let go of, if no other key or button was held or pressed meanwhile: never with Ctrl + C or
+		* during a drag. It does not count as used. False for a key or button that the ui has: something is typed or recorded, what has the
 		* focus is typed into next, a dialog is open, the pointer is over the ui.
 		* @brief Ask after keybind, between begin_frame and end_frame. Only frames with begin_frame see a press, so a hidden ui needs
 		* them too. AltGr is Ctrl + Alt, also where it writes a letter.

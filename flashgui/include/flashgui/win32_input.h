@@ -55,6 +55,7 @@ namespace fgui {
 		* own way. Needs capture_input(true), any thread can call it.
 		* Called on another thread than that of the window while the mouse is held, capture_input(false) and the destructor post
 		* WM_CANCELMODE to it: DefWindowProc gives the mouse back, a window that does not pass the message on keeps it.
+		* The message comes later, so it can also end a capture that the window took itself in the meantime.
 		*/
 		void set_mouse_capture(bool enabled) noexcept { m_capture_mouse = enabled; }
 

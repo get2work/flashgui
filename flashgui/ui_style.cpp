@@ -30,6 +30,16 @@ namespace {
 		return { channel(a.m_r, b.m_r), channel(a.m_g, b.m_g), channel(a.m_b, b.m_b) };
 	}
 
+	double luminance(const s_shade& shade) {
+		const auto linear = [](int v) { return v <= 10 ? v / 255. / 12.92 : std::pow((v / 255. + 0.055) / 1.055, 2.4); };
+		return 0.2126 * linear(shade.m_r) + 0.7152 * linear(shade.m_g) + 0.0722 * linear(shade.m_b);
+	}
+
+	bool readable(const s_shade& text, const s_shade& plane) {
+		const double a = luminance(text), b = luminance(plane);
+		return (std::max)(a, b) + 0.05 >= 4.5 * ((std::min)(a, b) + 0.05);
+	}
+
 	// a fifth of the way to grey, then darker
 	s_shade to_surface(const s_shade& shade) {
 		const int middle = (2 * (shade.m_r + shade.m_g + shade.m_b) + 3) / 6;
@@ -87,7 +97,7 @@ s_ui_theme fgui::make_theme(const s_ui_palette& palette) noexcept {
 	const auto window = surface(canvas), inset = surface(to_shade(palette.m_sidebar)), group = surface(to_shade(palette.m_surface)), hover = surface(raised);
 	const auto panel = mix(window, group, share(1., 0.42));
 	// a light palette of the program's own. darker headers would take the contrast from its titles
-	const bool dark_ink = ink.m_r + ink.m_g + ink.m_b < canvas.m_r + canvas.m_g + canvas.m_b;
+	const bool dark_ink = luminance(ink) < luminance(canvas);
 	const auto below_header = lifted ? panel : dark_ink ? window : mix(window, black, 0.2), header = lifted ? light_slate : navy;
 	const auto border = lifted ? mix(window, grey, 0.18) : mix(window, ink, 0.15), strong = mix(window, ink, 0.23);
 	const auto control_top = mix(hover, ink, 0.045), control_bottom = mix(hover, inset, share(0.15, 0.05));
@@ -128,7 +138,8 @@ s_ui_theme fgui::make_theme(const s_ui_palette& palette) noexcept {
 	set(ui_color::text_secondary, mix(canvas, ink, share(0.66, 0.62)));
 	set(ui_color::text_muted, mix(canvas, ink, share(0.59, 0.56)));
 	set(ui_color::text_disabled, mix(ink, inset, share(0.58, 0.62)));
-	set(ui_color::text_header, lifted || dark_ink ? ink : white);
+	const auto& title = lifted || dark_ink ? ink : white;
+	set(ui_color::text_header, title);
 	set(ui_color::text_on_accent, to_shade(palette.m_accent_ink));
 
 	set(ui_color::accent, accent);
@@ -141,6 +152,24 @@ s_ui_theme fgui::make_theme(const s_ui_palette& palette) noexcept {
 	set(ui_color::popup_hover, hover);
 	set(ui_color::primary_top, mix(hover, accent, 0.38));
 	set(ui_color::primary_bottom, mix(hover, accent, 0.26));
+
+	// where a title could be read on the canvas but not here, what lies below it goes back to the canvas as far as it has to.
+	// all states of a header by the same share, so that they still differ
+	const auto clear_up = [&](std::initializer_list<ui_color> planes) {
+		constexpr int steps = 16;
+		for (int i = 0; i <= steps; ++i) {
+			const auto moved = [&](ui_color role) { return mix(to_shade(theme[role]), canvas, static_cast<double>(i) / steps); };
+			if (!std::all_of(planes.begin(), planes.end(), [&](ui_color role) { return readable(title, moved(role)); }))
+				continue;
+			for (const auto role : planes)
+				set(role, moved(role));
+			return;
+		}
+	};
+	if (readable(title, canvas)) {
+		clear_up({ ui_color::surface_header_top, ui_color::surface_header_bottom, ui_color::surface_header_glint, ui_color::surface_header_hot_top, ui_color::surface_header_hot_bottom });
+		clear_up({ ui_color::surface_control_down });
+	}
 
 	// the same in every preset
 	theme[ui_color::blade] = {};
