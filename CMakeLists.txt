@@ -50,6 +50,7 @@ add_library(flashgui STATIC
     flashgui/ui_nav.cpp
     flashgui/ui_notice.cpp
     flashgui/ui_paint.cpp
+    flashgui/ui_plot.cpp
     flashgui/ui_popup.cpp
     flashgui/ui_route.cpp
     flashgui/ui_slider.cpp

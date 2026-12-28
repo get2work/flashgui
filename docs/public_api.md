@@ -1114,7 +1114,8 @@ Everything that `ui.h` declares is built.
 | --- | --- | --- |
 | Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `shortcut_pressed`, `stats`, `problem` | |
 | Containers | `window`, `group`, `row`, `check_row`, `columns`, `scroll_area`, `popup`, `open_popup`, `close_popup`, `push_id`, `disabled` | |
-| Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper`, `range_slider` (`float`, `int`), `text_field`, `color_field`, `keybind`, `space` | |
+| Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `table`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper`, `range_slider` (`float`, `int`), `text_field`, `color_field`, `keybind`, `space` | |
+| Display | `plot(key, samples, count, desc = {})` returns `s_ui_plot_result` | [Read-only line or bars](ui.md#plots), CPU recording only so far |
 | Notices | `tooltip`, `notify`, `shortcut_text` | |
 | Look | `set_style`, `override_color`, `override_metric`, nine presets in two densities (`ui_style.h`) | |
 | Your own controls | `item`, `button_behavior`, `slider_behavior`, `draw_text`, `measure`, `paint`, `paint_default` | |
@@ -1140,6 +1141,15 @@ Everything that `ui.h` declares is built.
 Call `open_popup("menu")` when it should open and `popup("menu")` in **every** frame, in the same scope. A press outside closes it and does nothing else, Escape
 closes the innermost. `m_modal` makes a dialog: centered, everything else is dimmed, a press outside does not close it, and while it is open every key press belongs to the UI, also `Ctrl + S`. Up to 8 in each other. A popup lies
 over all windows, whatever is called later. After it closes the focus goes back to the control that opened it.
+
+### Fixed-height tables
+
+`table(key, uint64_t& selected, const s_ui_table_source&, const s_ui_table_desc&)` returns an `s_ui_table_result`:
+`s_ui_result` for the body plus `m_request` (`s_ui_table_sort`, column -1 when absent). Header actions request a sort,
+never change the model. Supply the actual sort in `m_sort`. Data, callbacks and the array of `s_ui_table_column` are
+borrowed for the call only. Each cell text is consumed before another callback. Use zero-based `int` indices, nonzero
+stable row keys and an inverse lookup. Zero selected means no selection. See [keyed tables](ui.md#keyed-tables) for
+limits, keyboard commands, scroll anchoring, invalidation and the example. Recording backend only so far.
 
 ### Values and text
 

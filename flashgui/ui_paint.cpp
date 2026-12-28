@@ -810,6 +810,10 @@ namespace {
 		case ui_part::picker_bar: picker_bar(); break;
 		case ui_part::picker_marker: picker_marker(); break;
 		case ui_part::separator: separator(); break;
+		case ui_part::sort_mark:
+			triangle(m_bounds, m_paint.m_value > 0.5f ? direction::down : direction::up,
+				color(m_paint.m_enabled ? ui_color::text_primary : ui_color::text_disabled));
+			break;
 		}
 	}
 

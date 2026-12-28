@@ -3,6 +3,7 @@
 #include "../flashgui/ui_state.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -3291,4 +3292,330 @@ FGUI_TEST(ui_fade) {
 	fixture.move(fixture.middle(own.m_bounds));
 	frame(step);
 	FGUI_CHECK(own.m_hover == 1.f && ui.output().m_redraw_after < 0.f);
+}
+
+namespace {
+	constexpr float gap_sample = std::numeric_limits<float>::quiet_NaN();
+	constexpr float infinity_sample = std::numeric_limits<float>::infinity();
+	constexpr float large_sample = (std::numeric_limits<float>::max)();
+
+	struct s_chart {
+		c_ui_fixture m_fixture;
+		s_panel m_panel{ m_fixture };
+		s_ui_plot_desc m_desc;
+		s_ui_plot_result m_result;
+		std::vector<float> m_data;
+		float m_width = 0.f;
+		bool m_off = false, m_open = false, m_scroll = false;
+
+		void draw() {
+			auto& ui = m_fixture.m_ui;
+			m_panel([&] {
+				if (std::exchange(m_open, false))
+					ui.open_popup("confirm");
+				if (auto modal = ui.popup("confirm", { 160.f, false, true }))
+					ui.button("close", "Close");
+				const auto chart = [&] {
+					auto off = ui.disabled(m_off);
+					m_result = ui.plot("chart", m_data.data(), m_data.size(), m_desc);
+				};
+				if (m_scroll) {
+					if (auto area = ui.scroll_area("view", 80.f)) {
+						chart();
+						ui.space(400.f);
+					}
+				} else if (m_width > 0.f) {
+					if (auto row = ui.row("size", { s_ui_track::fixed(m_width), s_ui_track::flex() })) {
+						chart();
+						ui.button("next", "Next");
+					}
+				} else {
+					chart();
+				}
+			});
+		}
+		void frame() { m_fixture.frame([&] { draw(); }); }
+		void settle() { m_fixture.settle([&] { draw(); }); }
+		s_rectf area() const { return m_fixture.part(ui_part::list).m_inner; }
+		s_rect pixels(float scale = 1.f) const {
+			const auto edge = [scale](float x) { return static_cast<int>(std::lround(x * scale)); };
+			const auto r = area();
+			return { edge(r.m_left), edge(r.m_top), edge(r.m_right), edge(r.m_bottom) };
+		}
+		std::vector<s_shape_instance> ink(float scale = 1.f) const {
+			const auto& list = m_fixture.m_backend->m_list;
+			std::vector<s_shape_instance> result;
+			for (const auto& cmd : list.cmds)
+				if (cmd.scissor == pixels(scale))
+					for (uint32_t i = 0; i < cmd.instance_count; ++i)
+						result.push_back(list.instances[cmd.first_instance + i]);
+			return result;
+		}
+	};
+}
+
+FGUI_TEST(ui_plot_ranges) {
+	s_chart chart;
+	auto& ui = chart.m_fixture.m_ui;
+	const auto& result = chart.m_result;
+	chart.settle();
+	FGUI_CHECK(!result.m_has_data && chart.ink().empty());
+	chart.m_data = { gap_sample, infinity_sample, -infinity_sample };
+	chart.frame();
+	FGUI_CHECK(!result.m_has_data && !result.m_hovered && chart.ink().empty());
+	chart.m_data = { -large_sample, large_sample };
+	chart.frame();
+	FGUI_CHECK(result.m_has_data && result.m_range.m_min == -large_sample && result.m_range.m_max == large_sample);
+	const auto box = chart.area();
+	const auto middle = chart.m_fixture.middle(box);
+	chart.m_data = { large_sample, large_sample, large_sample };
+	chart.frame();
+	FGUI_CHECK(result.m_range.m_min == large_sample && result.m_range.m_max == large_sample && chart.ink().size() == 2);
+	for (const auto& shape : chart.ink())
+		FGUI_CHECK(shape.shape_type == 4 && close_to(shape.params.y, middle.m_y) && close_to(shape.params.w, middle.m_y));
+	chart.m_data = { -7.f };
+	chart.frame();
+	FGUI_CHECK(chart.ink().size() == 1 && close_to(chart.ink()[0].params.x, middle.m_x));
+	chart.m_data = { -2.f, 2.f };
+	chart.m_desc.m_range = s_ui_plot_range{ -1.f, 1.f };
+	chart.frame();
+	const auto clipped = chart.ink();
+	FGUI_CHECK(result.m_range.m_min == -1.f && result.m_range.m_max == 1.f && !clipped.empty());
+	const auto ends = clipped.back().params;
+	FGUI_CHECK(clipped.back().shape_type == 4 && close_to(ends.x, box.m_left + 0.25f * float(box.width()), 1.f));
+	FGUI_CHECK(close_to(ends.z, box.m_right - 0.25f * float(box.width()), 1.f) && ends.y > ends.w);
+	chart.m_data = { -large_sample, large_sample };
+	chart.frame();
+	const auto extremes = chart.ink();
+	FGUI_CHECK(!extremes.empty() && extremes.back().shape_type == 4);
+	const auto crossing = extremes.back().params;
+	FGUI_CHECK(close_to(crossing.x, middle.m_x) && close_to(crossing.z, middle.m_x) && crossing.y > crossing.w);
+	chart.m_data = { 2.f, 4.f };
+	chart.frame();
+	for (const auto& shape : chart.ink())
+		FGUI_CHECK(shape.shape_type != 4);
+	for (const s_ui_plot_range range : { s_ui_plot_range{ 2.f, 1.f }, { 0.f, 0.f }, { gap_sample, 1.f }, { 0.f, infinity_sample } }) {
+		chart.m_desc.m_range = range;
+		chart.frame();
+		FGUI_CHECK(!result.m_has_data && !result.m_hovered && ui.problem(0).m_problem == ui_problem::bad_range);
+	}
+	chart.m_fixture.frame([&] {
+		chart.m_panel([&] {
+			FGUI_CHECK(!ui.plot("null", nullptr, 3).m_has_data);
+			FGUI_CHECK(!ui.plot("overflow", chart.m_data.data(), SIZE_MAX).m_has_data);
+		});
+	});
+	chart.m_desc.m_range.reset();
+	for (const float height : { -1.f, infinity_sample, gap_sample, large_sample }) {
+		chart.m_desc.m_height = height;
+		chart.frame();
+		const auto size = chart.m_fixture.part(ui_part::list).m_bounds.height();
+		FGUI_CHECK(size >= ui.metrics().m_row && size <= 4096. && !ui.stats().m_problem_count);
+	}
+}
+
+FGUI_TEST(ui_plot_bars) {
+	s_chart chart;
+	chart.m_desc.m_kind = ui_plot_kind::bars;
+	chart.m_data = { -8.f, -4.f, gap_sample, -2.f };
+	chart.settle();
+	const auto& result = chart.m_result;
+	FGUI_CHECK(result.m_has_data && result.m_range.m_min == -8.f && result.m_range.m_max == 0.f);
+	const auto box = chart.area();
+	const auto middle = chart.m_fixture.middle(box);
+	const auto bars = chart.ink();
+	FGUI_CHECK(bars.size() == 3 && bars[0].size.y > bars[1].size.y && bars[1].size.y > bars[2].size.y);
+	FGUI_CHECK(bars[0].pos.y == bars[2].pos.y && bars[2].pos.x - bars[1].pos.x > bars[1].pos.x - bars[0].pos.x);
+	chart.m_fixture.move(at(middle, 2.f));
+	chart.frame();
+	FGUI_CHECK(!result.m_hovered);
+	chart.m_fixture.move(at(middle, -2.f));
+	chart.frame();
+	FGUI_CHECK(result.m_hovered && result.m_index == 1 && result.m_value == -4.f);
+	chart.m_fixture.move(nowhere);
+	chart.m_data = { -large_sample, large_sample };
+	chart.frame();
+	const auto mixed = chart.ink();
+	FGUI_CHECK(mixed.size() == 3 && mixed[1].pos.y == middle.m_y && mixed[2].pos.y == box.m_top);
+	FGUI_CHECK(mixed[1].size.y == mixed[2].size.y && mixed[1].pos.y + mixed[1].size.y == box.m_bottom);
+	chart.m_desc.m_range = s_ui_plot_range{ 1.f, 3.f };
+	chart.frame();
+	FGUI_CHECK(chart.ink().size() == 1 && chart.ink()[0].size.y == box.height());
+	chart.m_data = { 0.f, 0.f };
+	chart.m_desc.m_range.reset();
+	chart.frame();
+	FGUI_CHECK(result.m_has_data && chart.ink().size() == 1 && chart.ink()[0].pos.y == middle.m_y);
+}
+
+FGUI_TEST(ui_plot_pointer) {
+	s_chart chart;
+	auto& f = chart.m_fixture;
+	const auto& result = chart.m_result;
+	chart.m_data = { 2.f, gap_sample, 4.f, infinity_sample, 8.f };
+	for (const float scale : { 1.f, 1.25f, 1.5f, 2.f }) {
+		f.set_scale(scale);
+		chart.m_width = 51.f;
+		chart.settle();
+		const auto box = chart.area();
+		const auto middle = f.middle(box);
+		f.move(nowhere);
+		chart.frame();
+		const auto marks = chart.ink(scale);
+		FGUI_CHECK(marks.size() == 3);
+		for (const auto& shape : marks)
+			FGUI_CHECK(shape.shape_type == 4 && shape.params.x == shape.params.z && shape.params.y == shape.params.w);
+		for (size_t i = 0; i < 5; ++i) {
+			const float x = box.m_left + (float(box.width()) - 1.f / scale) * float(i) / 4.f;
+			f.move({ x, middle.m_y });
+			chart.frame();
+			FGUI_CHECK(result.m_hovered == (i % 2 == 0));
+			if (result.m_hovered)
+				FGUI_CHECK(result.m_index == i && result.m_value == chart.m_data[i] && chart.ink(scale).size() <= marks.size() + 2);
+		}
+		f.move({ box.m_right, middle.m_y });
+		chart.frame();
+		FGUI_CHECK(!result.m_hovered);
+		f.move(middle);
+		chart.frame();
+		FGUI_CHECK(result.m_hovered && result.m_index == 2);
+		f.down(middle);
+		chart.frame();
+		FGUI_CHECK(!s_ui_access::state(f.m_ui).m_press && !result.m_hovered);
+		f.up(middle);
+		chart.m_off = true;
+		chart.frame();
+		FGUI_CHECK(!result.m_hovered && !f.part(ui_part::list).m_enabled && chart.ink(scale).size() == 3);
+		chart.m_off = false;
+		chart.m_width = 2.f;
+		chart.frame();
+		FGUI_CHECK(!result.m_hovered && f.count(ui_part::button) == 1);
+	}
+	chart.m_width = 0.f;
+	chart.settle();
+	f.move(f.middle(chart.area()));
+	chart.frame();
+	FGUI_CHECK(result.m_hovered);
+	chart.m_open = true;
+	chart.frame();
+	FGUI_CHECK(!result.m_hovered);
+	chart.settle();
+	FGUI_CHECK(!result.m_hovered && f.count(ui_part::shade) == 1);
+}
+
+FGUI_TEST(ui_plot_scroll) {
+	s_chart chart;
+	auto& f = chart.m_fixture;
+	chart.m_scroll = true;
+	chart.m_desc.m_height = 160.f;
+	chart.m_data = { 2.f, 5.f, 2.f };
+	chart.settle();
+	const auto box = chart.area();
+	const auto mid = f.middle(box);
+	f.move(at(mid, 0.f, 20.f));
+	chart.frame();
+	FGUI_CHECK(!chart.m_result.m_hovered);
+	const auto inside = at(mid, 0.f, -40.f);
+	f.move(inside);
+	chart.frame();
+	FGUI_CHECK(chart.m_result.m_hovered);
+	bool clipped = false;
+	for (const auto& cmd : f.m_backend->m_list.cmds)
+		if (cmd.scissor.left == box.m_left && cmd.scissor.right == box.m_right)
+			clipped |= cmd.scissor.top == box.m_top && cmd.scissor.bottom <= mid.m_y;
+	FGUI_CHECK(clipped);
+	f.wheel(inside, -4.f);
+	chart.settle();
+	FGUI_CHECK(!chart.m_result.m_hovered && !chart.m_result.m_has_data && !f.count(ui_part::list));
+}
+
+FGUI_TEST(ui_plot_dense) {
+	s_chart chart;
+	auto& f = chart.m_fixture;
+	chart.m_width = 64.f;
+	chart.m_data.resize(1000000, 5.f);
+	auto& data = chart.m_data;
+	data[42] = 9.f;
+	data[43] = gap_sample;
+	data[44] = 1.f;
+	chart.settle();
+	const auto box = chart.area();
+	const auto mid = f.middle(box);
+	const auto ink = chart.ink();
+	FGUI_CHECK(ink.size() <= box.width() * 4);
+	bool low = false, high = false;
+	for (const auto& shape : ink) {
+		const auto& p = shape.params;
+		FGUI_CHECK(shape.shape_type == 4 && p.x <= p.z && std::abs(p.y - p.w) <= box.height() / 2.);
+		low |= close_to(p.y, box.m_bottom, 1.f) || close_to(p.w, box.m_bottom, 1.f);
+		high |= close_to(p.y, box.m_top, 1.f) || close_to(p.w, box.m_top, 1.f);
+	}
+	FGUI_CHECK(low && high);
+	f.move(mid);
+	chart.frame();
+	FGUI_CHECK(chart.m_result.m_hovered && chart.m_result.m_index > 400000 && chart.m_result.m_index < 600000);
+	data[chart.m_result.m_index] = 6.f;
+	chart.frame();
+	FGUI_CHECK(chart.m_result.m_value == 6.f);
+	f.move(nowhere);
+	chart.m_desc.m_kind = ui_plot_kind::bars;
+	chart.frame();
+	const auto bars = chart.ink();
+	FGUI_CHECK(bars.size() <= 2 * box.width() && bars.size() >= 2 && bars[0].pos.x == bars[1].pos.x);
+	FGUI_CHECK(bars[0].size.y + bars[1].size.y == box.height() && (std::min)(bars[0].size.y, bars[1].size.y) > 0.f);
+	for (size_t i = 0; i < data.size(); i += 2)
+		data[i] = gap_sample;
+	chart.m_desc.m_kind = ui_plot_kind::line;
+	chart.frame();
+	const auto broken = chart.ink();
+	FGUI_CHECK(!broken.empty() && broken.size() <= box.width() * 4);
+	for (const auto& mark : broken)
+		FGUI_CHECK(mark.params.x == mark.params.z && mark.params.y == mark.params.w);
+
+	chart.m_width = 0.f;
+	chart.m_panel.m_bounds = s_rectf::from_edges(10, 10, 780, 400);
+	f.set_scale(4.f);
+	data.resize(50000);
+	for (size_t i = 0; i < data.size(); ++i)
+		data[i] = float(i % 7);
+	chart.settle();
+	FGUI_CHECK(chart.area().width() * 4 > 2048 && chart.ink(4.f).size() <= 4 * 2048);
+	chart.m_desc.m_kind = ui_plot_kind::bars;
+	chart.frame();
+	// the old pointer in client pixels is over the much wider plot after rescaling
+	FGUI_CHECK(chart.m_result.m_hovered && chart.ink(4.f).size() == 2048 + 2);
+	f.move(nowhere);
+	chart.frame();
+	FGUI_CHECK(!chart.m_result.m_hovered && chart.ink(4.f).size() == 2048);
+}
+
+FGUI_TEST(ui_plot_cost) {
+	s_chart chart;
+	auto& f = chart.m_fixture;
+	using clock = std::chrono::steady_clock;
+	for (const size_t count : { 256u, 1000000u }) {
+		chart.m_data.resize(count);
+		for (size_t i = 0; i < count; ++i)
+			chart.m_data[i] = float(i % 79);
+		for (const auto kind : { ui_plot_kind::line, ui_plot_kind::bars }) {
+			chart.m_desc.m_kind = kind;
+			chart.settle();
+			f.move(f.middle(chart.area()));
+			chart.settle();
+			const auto instances = chart.ink().size();
+			FGUI_CHECK(instances && instances <= 4 * chart.area().width() + 2);
+			const auto entries = f.m_ui.stats().m_entries;
+			const auto start = clock::now();
+			const auto before = allocations;
+			constexpr int frames = 12;
+			for (int i = 0; i < frames; ++i) {
+				chart.frame();
+				FGUI_CHECK(chart.m_result.m_hovered && f.m_ui.stats().m_entries == entries);
+				FGUI_CHECK(!f.m_ui.stats().m_measured && allocations == before);
+			}
+			const auto elapsed = std::chrono::duration<double, std::micro>(clock::now() - start).count();
+			FGUI_CHECK(f.m_ui.output().m_redraw_after < 0.f);
+			std::printf("%s %zu samples, %.0f px, %zu instances, %.1f us/frame including recording\n",
+				kind == ui_plot_kind::line ? "line" : "bars", count, chart.area().width(), instances, elapsed / frames);
+		}
+	}
 }

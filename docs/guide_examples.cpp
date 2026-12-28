@@ -223,6 +223,22 @@ void draw_display(fgui::c_ui_context& ui, float fraction) {
 	//@end
 }
 
+void draw_plots(fgui::c_ui_context& ui) {
+	//@plots
+	const float readings[]{ -2.f, 5.f, 1.f, -4.f };
+	ui.plot("trend", readings, std::size(readings));
+	fgui::s_ui_plot_desc bars;
+	bars.m_kind = fgui::ui_plot_kind::bars;
+	bars.m_range = fgui::s_ui_plot_range{ -8.f, 8.f };
+	const auto sample = ui.plot("changes", readings, std::size(readings), bars);
+	if (sample.m_hovered) {
+		char text[48];
+		std::snprintf(text, sizeof(text), "Reading %zu: %g", sample.m_index + 1, sample.m_value);
+		ui.tooltip(text);
+	}
+	//@end
+}
+
 struct s_options {
 	bool m_grid = true, m_live = false;
 	fgui::ui_check m_all = fgui::ui_check::mixed;
@@ -274,6 +290,40 @@ void draw_choices(fgui::c_ui_context& ui, s_choices& choices, fgui::image_handle
 	}
 	//@end
 }
+
+//@table
+struct s_pages {
+	uint64_t m_selected = 1;
+	fgui::s_ui_table_sort m_sort{ 0, false };
+	char m_text[32]{};
+};
+
+void draw_pages(fgui::c_ui_context& ui, s_pages& pages) {
+	using namespace fgui;
+	const s_ui_table_column columns[]{ { "Page", 0.f, ui_align::start, true }, { "Side", 88.f } };
+	s_ui_table_source source{ 1000000, &pages };
+	source.m_key = [](void* data, int row) {
+		return static_cast<uint64_t>(static_cast<s_pages*>(data)->m_sort.m_descending ? 1000000 - row : row + 1);
+	};
+	source.m_find = [](void* data, uint64_t key) {
+		if (!key || key > 1000000)
+			return -1;
+		const int page = static_cast<int>(key);
+		return static_cast<s_pages*>(data)->m_sort.m_descending ? 1000000 - page : page - 1;
+	};
+	source.m_cell = [](void* data, int row, int column) -> std::string_view {
+		auto& book = *static_cast<s_pages*>(data);
+		const int page = book.m_sort.m_descending ? 1000000 - row : row + 1;
+		if (column)
+			return page % 2 ? "Front" : "Back";
+		std::snprintf(book.m_text, sizeof(book.m_text), "Page %d", page);
+		return book.m_text;
+	};
+	const auto result = ui.table("pages", pages.m_selected, source, { columns, 2, 5, pages.m_sort });
+	if (result.m_request.m_column == 0)
+		pages.m_sort = result.m_request; // the new order starts in the next frame
+}
+//@end
 
 struct s_values {
 	float m_gain = 0.f, m_near = 5.f, m_far = 40.f;

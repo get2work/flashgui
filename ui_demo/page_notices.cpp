@@ -1,5 +1,6 @@
 // notifications and tooltips
 #include "gallery.h"
+#include <cstdio>
 
 using namespace fgui;
 
@@ -63,9 +64,35 @@ static void draw_tooltips(c_ui_context& ui, s_gallery& gallery) {
 	ui.tooltip("Sends the picture to the server.");
 }
 
+static void draw_plots(c_ui_context& ui) {
+	s_ui_group_desc second;
+	second.m_column = 1;
+	auto group = ui.group("plots", "Transfer times", second);
+	if (!group)
+		return;
+
+	constexpr float times[]{ 18, 22, 21, 28, 23, 19, 16, 17, 24, 38, 26, 21 };
+	float changes[std::size(times)];
+	for (size_t i = 0; i < std::size(times); ++i)
+		changes[i] = times[i] - 24.f;
+	ui.section("Duration (ms)");
+	const auto line = ui.plot("duration", times, std::size(times));
+	ui.section("Difference from 24 ms");
+	const auto bars = ui.plot("difference", changes, std::size(changes), { ui_plot_kind::bars, 64.f, s_ui_plot_range{ -15.f, 15.f } });
+	const auto& hit = line.m_hovered ? line : bars;
+	if (hit.m_hovered) {
+		char text[64];
+		std::snprintf(text, sizeof(text), "Transfer %zu: %.0f ms (%+.0f ms)", hit.m_index + 1, times[hit.m_index], changes[hit.m_index]);
+		ui.label(text);
+	} else {
+		ui.label("Point at a transfer to see its time.", { ui_color::text_muted });
+	}
+}
+
 void draw_notices(c_ui_context& ui, s_gallery& gallery) {
 	auto columns = ui.columns(2);
 	draw_levels(ui, gallery);
 	draw_own_notice(ui, gallery);
 	draw_tooltips(ui, gallery);
+	draw_plots(ui);
 }

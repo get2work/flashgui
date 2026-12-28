@@ -2,7 +2,7 @@
 
 **Baseline: 2026-12-21 · `master` · HEAD `5886689` plus local changes.** The audit started with seven modified files (README and integration/support sources). Evidence concerns that working tree, not a clean checkout. “Exists today” describes this snapshot, not a guarantee of correctness. Everything in unchecked tasks, including module names not yet in the tree, is proposed. Phase numbers are stable references, not a mandatory serial schedule.
 
-**2026-12-28 integration: independently reviewed and CPU-checked, not phase acceptance.** [Evidence and open checks](handoff.md#december-28-integration). The visible WARP results apply to `9191dd8`, not the redesigned Notes page. The attempted atlas filter change is excluded; the original image spacing limits still apply.
+**2026-12-28 integration before tables and plots: independently reviewed and CPU-checked, not phase acceptance.** [Evidence and open checks](handoff.md#december-28-integration). The visible WARP results apply to `9191dd8`, not the redesigned Notes page. The attempted atlas filter change is excluded; the original image spacing limits still apply.
 
 ## Start here
 
@@ -353,7 +353,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [ ] P11-002 Coordinate scrolling and input.
   - [ ] P11-002.a Apply scroll offsets to drawing and hit testing; intersect clips. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): windows, `scroll_area` and popups, also in each other.*
   - [ ] P11-002.b Route residual wheel movement and reveal focused descendants. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): both, and the scroll keys.*
-- [ ] P11-003 Virtualize keyed rows with visible ranges, overscan and stable anchors; define invalidation for changed heights, insertions and offscreen focus.
+- [ ] P11-003 Virtualize keyed rows with visible ranges, overscan and stable anchors; define invalidation for changed heights, insertions and offscreen focus. *2026-12-28: [fixed-height table](ui.md#keyed-tables) slice, one key of overscan per side. Recheck the anchor and selection each call. Variable heights and visual checks remain open.*
 
 **Acceptance:** Arranged bounds match interactive regions after resize, scale or scroll; fixed-height list submission scales with visible rows. **Required tests:** Conflicting constraints, empty groups, fractional DPI, nested wheel limits, keyboard reveal, insertion above viewport and large-list comparison to nonvirtual reference.
 
@@ -403,17 +403,17 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P14 — Advanced UI and visualization
 
-**Status:** In progress: windows, tabs, tree rows, menus, dialogs, tooltips and notifications are built (see P10); tables and plots are planned. **Objective:** Support complete tools with predictable navigation and bounded data work.
+**Status:** In progress: windows, tabs, tree rows, menus, dialogs, tooltips and notifications are built (see P10). Fixed-height tables and line and bar plots have separate CPU recording checks, not native verification. **Objective:** Support complete tools with predictable navigation and bounded data work.
 
-**Exists today:** Windows with z-order, popups and notices in `c_ui_context`; no tables or charts. **Required changes:** Build composable containers and data views over existing UI primitives once accepted.
+**Exists today:** Windows with z-order, popups and notices in `c_ui_context`; [keyed tables](ui.md#keyed-tables) on the Choices page and [plots](ui.md#plots) on Notices. **Required changes:** Check the combined controls and their behavior at high DPI on both backends before acceptance.
 
 **Dependencies:** P11-003, P13, P12; P06-002 for path-based charts. **Affected modules:** UI containers, navigation, tables, notifications and plots. **Responsible:** UI Framework Engineer, UI Designer, Geometry Engineer.
 
 - [ ] P14-001 Add movable/resizable windows, panels, tabs, trees, menus and modal navigation; preserve z-order, restore focus and constrain resizing.
-- [ ] P14-002 Implement virtualized tables with column sizing, sorting requests, selection by stable row key and keyboard traversal; keep model ownership external.
+- [ ] P14-002 Implement virtualized tables with column sizing, sorting requests, selection by stable row key and keyboard traversal; keep model ownership external. *2026-12-28: independent fixed-height slice, `ui_table_{million,anchor,keys,headers,reference,nested}` on the recording backend. No phase waiver. Visual review on both backends and phase gates remain open.*
 - [ ] P14-003 Add notifications, tooltips and plots.
   - [ ] P14-003.a Queue bounded dismissible notifications and tooltips without stealing focus.
-  - [ ] P14-003.b Add line/bar plots with axis ranges, clipping, hover lookup and dense-series reduction.
+  - [ ] P14-003.b Line/bar plots with axis ranges, clipping, hover lookup and dense-series reduction: implemented with lines and quads, no path dependency. `ui_plot_*` checks CPU recording. Visual inspection of Notices at high DPI on both backends remains open.
 
 **Acceptance:** Navigation cannot escape a modal, sorting preserves selection identity and plots reflect visible data. **Required tests:** Overlapping windows, removed focused tab, nested popup escape, large reordered tables, expiring notifications, empty/constant/nonfinite series and high-DPI visual inspection.
 

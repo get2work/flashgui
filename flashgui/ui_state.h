@@ -40,7 +40,7 @@ namespace fgui {
 	constexpr uint64_t scope_hash(const c_ui_key& key, uint64_t outer) noexcept { return key.hash(outer ^ 0x5bd1e9955bd1e995ull); }
 
 	// an item that was not called is dropped first when room is needed, a row after two frames, the others last
-	enum class ui_entry : uint8_t { item, row, group, scroll };
+	enum class ui_entry : uint8_t { item, row, group, scroll, table };
 
 	enum ui_entry_flag : uint8_t {
 		entry_open = 1,
@@ -76,7 +76,8 @@ namespace fgui {
 		record_chrome = 8,   // of a container, wins over its content wherever it lies. Tab into the container starts behind it
 		record_arrows = 16,  // neighbours with this flag and the same parent are one group for the arrow keys
 		record_drag = 32,    // a track or a sign takes the focus but does not open the value box
-		record_password = 64
+		record_password = 64,
+		record_table = 128 // scroll area with the exact offset in s_ui_table_view
 	};
 
 	// one or more per control, window and scroll area, in call order. only one of an id is a tab stop. events go to those of
@@ -119,7 +120,7 @@ namespace fgui {
 		s_rectf m_from{};      // its owner as it was drawn, see hold_back
 		s_pointf m_aim{};      // and the place on it
 		int m_row = -1;        // of a list and its like, with the hash of its text. -1: none. see read_choice
-		uint64_t m_row_name = 0;
+		uint64_t m_row_name = 0; // for a table: the actual row key of a click
 	};
 
 	// one change of a value, from the press or the first key to its end. see s_ui_state::take
@@ -234,6 +235,25 @@ namespace fgui {
 		uint16_t m_weight = 400;
 	};
 
+	// the hits in the last picture. a float scroll offset would lose row boundaries at the far end
+	constexpr int ui_table_rows = 64;
+	struct s_ui_table_view {
+		uint64_t m_area = 0, m_anchor = 0;
+		double m_offset = 0., m_limit = 0., m_wheel = 0.;
+		float m_pitch = 0.f, m_top = 0.f;
+		int m_first = 0; // first row after snapping, before an enclosing clip
+		float m_inset = 0.f; // hidden part of that row
+		bool m_enabled = false;
+		uint64_t m_keys[ui_table_rows + 1]{}; // including a partial row
+
+		uint64_t key_at(float y) const noexcept {
+			for (int i = 0; i <= ui_table_rows; ++i)
+				if (y < m_top + static_cast<float>(i + 1) * m_pitch)
+					return y >= m_top ? m_keys[i] : 0;
+			return 0;
+		}
+	};
+
 	struct s_ui_state {
 		s_ui_state(c_ui_context& ui, const s_ui_config& config);
 
@@ -342,7 +362,7 @@ namespace fgui {
 
 		// changes the layout to what is inside. right is the end of the content, the bar lies between it and the edge of the view.
 		// false: a duplicate or no room, it does not scroll and end_scroll gets id 0
-		bool begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& view, float padding, float right);
+		bool begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& view, float padding, float right, s_ui_table_view* table = nullptr);
 		bool overflows(const s_ui_entry& area, float height) const noexcept; // is there more than free space to scroll to
 		// what the bar needs beyond that, never more than about half of the content. it gives way by that much while there is a bar
 		float missing_lane(float room, double width = DBL_MAX) const noexcept;
@@ -382,6 +402,14 @@ namespace fgui {
 
 		std::vector<s_ui_record> m_records; // of this frame
 		std::vector<s_ui_record> m_last;    // of the last finished one
+		std::vector<s_ui_table_view> m_tables, m_last_tables; // one per table, swapped with the records
+		uint64_t m_table_press[2]{}; // row keys at left and right press
+		s_ui_table_view* last_table(uint64_t area) noexcept {
+			for (auto& table : m_last_tables)
+				if (table.m_area == area)
+					return &table;
+			return nullptr;
+		}
 		std::vector<s_ui_event> m_events;
 		size_t m_first_event = 0;  // the ones before are not from this frame's input
 		bool m_has_password_input = false;

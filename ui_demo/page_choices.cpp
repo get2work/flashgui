@@ -98,9 +98,57 @@ static void draw_tree(c_ui_context& ui, s_gallery& gallery) {
 	draw_recent(ui, gallery);
 }
 
+namespace {
+	// a thousand volumes of a thousand pages. ordering by size exchanges the two digits in base 1000
+	struct s_catalog {
+		static constexpr int count = 1000000;
+		s_ui_table_sort m_sort;
+		char m_text[32]{};
+
+		int position(int index) const {
+			if (m_sort.m_descending)
+				index = count - 1 - index;
+			return m_sort.m_column == 1 ? index % 1000 * 1000 + index / 1000 : index;
+		}
+	};
+}
+
+static void draw_catalog(c_ui_context& ui, s_gallery& gallery) {
+	auto group = ui.group("catalog", "Export archive");
+	if (!group)
+		return;
+
+	auto& page = gallery.m_choices;
+	s_catalog catalog{ page.m_sort };
+	s_ui_table_source source{ catalog.count, &catalog };
+	source.m_key = [](void* user, int row) { return static_cast<uint64_t>(static_cast<s_catalog*>(user)->position(row) + 1); };
+	source.m_find = [](void* user, uint64_t key) {
+		return key && key <= s_catalog::count ? static_cast<s_catalog*>(user)->position(static_cast<int>(key) - 1) : -1;
+	};
+	source.m_cell = [](void* user, int row, int column) -> std::string_view {
+		auto& data = *static_cast<s_catalog*>(user);
+		const int sheet = data.position(row);
+		if (!column)
+			std::snprintf(data.m_text, sizeof(data.m_text), "Sheet %06d.pdf", sheet + 1);
+		else
+			std::snprintf(data.m_text, sizeof(data.m_text), "%d KB", 20 + sheet % 1000);
+		return data.m_text;
+	};
+	const s_ui_table_column columns[]{ { "File", 0.f, ui_align::start, true }, { "Size", 84.f, ui_align::end, true } };
+	const auto result = ui.table("sheets", page.m_sheet, source, { columns, 2, 4, page.m_sort });
+	if (result.m_request.m_column >= 0)
+		page.m_sort = result.m_request;
+	note(gallery, "Export archive", result);
+
+	char summary[64];
+	std::snprintf(summary, sizeof(summary), "Selected: Sheet %d of 1,000,000", static_cast<int>(page.m_sheet));
+	ui.label(summary, { ui_color::text_secondary, ui_align::start, true });
+}
+
 void draw_choices(c_ui_context& ui, s_gallery& gallery) {
 	auto columns = ui.columns(2);
 	draw_lists(ui, gallery);
+	draw_catalog(ui, gallery);
 	draw_tabs(ui, gallery);
 	draw_tree(ui, gallery);
 }

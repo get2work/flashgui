@@ -202,7 +202,7 @@ no backend, font or resource header, and owns no GPU object.
 | [ui_color.cpp](../flashgui/ui_color.cpp), [ui_keybind.cpp](../flashgui/ui_keybind.cpp) | Color field with its picker; shortcut field and names of keys |
 | [ui_text.cpp](../flashgui/ui_text.cpp) | Label; measuring with a cache, cutting, breaking lines (tooltips and notifications use it too), drawing text |
 | [ui_window.cpp](../flashgui/ui_window.cpp), [ui_layout.cpp](../flashgui/ui_layout.cpp) | Window, group, scroll area; row, check row, columns |
-| [ui_basic.cpp](../flashgui/ui_basic.cpp), [ui_choice.cpp](../flashgui/ui_choice.cpp), [ui_nav.cpp](../flashgui/ui_nav.cpp) | Button, check box, own controls; toggle, radio, list, combo; tabs, navigation, tree |
+| [ui_basic.cpp](../flashgui/ui_basic.cpp), [ui_choice.cpp](../flashgui/ui_choice.cpp), [ui_nav.cpp](../flashgui/ui_nav.cpp) | Button, check box, own controls; toggle, radio, list, combo, keyed table; tabs, navigation, tree |
 | [ui_popup.cpp](../flashgui/ui_popup.cpp) | Popup, dialog, menu |
 | [ui_slider.cpp](../flashgui/ui_slider.cpp), [ui_values.cpp](../flashgui/ui_values.cpp) | Slider, range slider; stepper and typing into value boxes |
 | [ui_edit.cpp](../flashgui/ui_edit.cpp), [ui_text_field.cpp](../flashgui/ui_text_field.cpp) | One line of text with caret and selection; keys, mouse, clipboard, text field |

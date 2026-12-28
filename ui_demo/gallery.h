@@ -88,6 +88,8 @@ struct s_choices_page {
 		{ "Images", false, { "Photos", "Icons", "Patterns" }, { fgui::ui_check::off, fgui::ui_check::off, fgui::ui_check::off } },
 	} };
 	bool m_recent_open = true;
+	uint64_t m_sheet = 2;
+	fgui::s_ui_table_sort m_sort{ 0, false };
 };
 
 struct s_popups_page {

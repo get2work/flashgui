@@ -72,7 +72,7 @@ namespace {
 		const bool starts = record.m_role == ui_role::keybind || record.m_role == ui_role::combo;
 		const bool holds = steps_a_value(record) || record.m_role == ui_role::keybind;
 		switch (input.m_type) {
-		case input_event_type::mouse_up: return starts ? input.m_button > 1 : !input.m_button || record.m_role == ui_role::list; // where a right click chooses
+		case input_event_type::mouse_up: return starts ? input.m_button > 1 : !input.m_button || record.m_role == ui_role::list || record.m_role == ui_role::table; // where a right click chooses
 		case input_event_type::key_up: return holds;
 		case input_event_type::key_down: return (!holds && !(starts && key_group(input.m_key) == keys_activate)) || input.m_key == VK_ESCAPE;
 		case input_event_type::text: return !holds;
@@ -270,6 +270,10 @@ namespace {
 		use_window(top->m_surface);
 		// a press belongs to its first owner until it ends, also if that is nobody
 		const uint64_t owner = has(*top, record_enabled | record_press) ? top->m_id : 0;
+		if (button <= 1) {
+			const auto* table = owner && !state.m_rescaled && top->m_role == ui_role::table ? state.last_table(top->m_parent) : nullptr;
+			state.m_table_press[button] = table ? table->key_at(event.m_position.m_y) : 0;
+		}
 		if (button == 1)
 			state.m_right_press = owner;
 		if (button)
@@ -317,6 +321,13 @@ namespace {
 
 		const auto* const top = under(event.m_position);
 		event.m_inside = top && top->m_id == owner;
+		if (event.m_inside && top->m_role == ui_role::table && button <= 1) {
+			// resolve both ends against the pictures actually shown, before pass can delay the click
+			if (const auto* table = state.last_table(top->m_parent)) {
+				event.m_row_name = state.m_rescaled ? 0 : table->key_at(event.m_position.m_y);
+				event.m_inside = event.m_row_name && event.m_row_name == state.m_table_press[button];
+			}
+		}
 		return owner;
 	}
 
@@ -331,6 +342,15 @@ namespace {
 		// each area takes what it can, the one around it gets the rest
 		float rest = -event.m_input.m_wheel.y * wheel_notch;
 		for (; record && rest != 0.f; record = find_record(state.m_last, record->m_parent)) {
+			if (has(*record, record_table)) {
+				if (auto* table = state.last_table(record->m_id); table && table->m_enabled) {
+					const double offset = table->m_offset + table->m_wheel;
+					const double moved = std::clamp(offset + rest, 0., table->m_limit) - offset;
+					table->m_wheel += moved;
+					rest -= static_cast<float>(moved);
+				}
+				continue;
+			}
 			s_ui_entry* const entry = record->m_role == ui_role::scroll_area ? state.find(record->m_id) : nullptr;
 			if (!entry)
 				continue;
@@ -647,6 +667,8 @@ uint16_t fgui::keys_of(ui_role role) noexcept {
 		return keys_horizontal | keys_vertical | keys_page;
 	case ui_role::combo:
 		return keys_activate | keys_vertical;
+	case ui_role::table:
+		return keys_vertical | keys_page | keys_activate;
 	case ui_role::list:
 		return keys_vertical | keys_page | keys_letters;
 	case ui_role::text_field:

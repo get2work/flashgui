@@ -34,7 +34,8 @@ namespace fgui {
 	template <typename fn, typename text_fn>
 	bool read_choice(s_ui_state& state, uint64_t id, const s_ui_choice& choice, int& at, fn&& entry_at, text_fn&& text_of) {
 		s_ui_entry* const entry = state.m_has_owned && !state.m_disabled ? state.find(id) : nullptr;
-		const auto* const drawn = entry ? last_record(state, id) : nullptr;
+		// these controls read their input before touch can discard a former table's events
+		const auto* const drawn = entry && entry->m_kind != ui_entry::table ? last_record(state, id) : nullptr;
 		if (!drawn)
 			return false;
 

@@ -278,6 +278,7 @@
     <ClCompile Include="ui_layout.cpp" />
     <ClCompile Include="ui_notice.cpp" />
     <ClCompile Include="ui_paint.cpp" />
+    <ClCompile Include="ui_plot.cpp" />
     <ClCompile Include="ui_route.cpp" />
     <ClCompile Include="ui_slider.cpp" />
     <ClCompile Include="ui_style.cpp" />

@@ -1690,6 +1690,356 @@ FGUI_TEST(ui_list_box) {
 	FGUI_CHECK(stage.press(VK_DOWN) && index == 1 && second == 0);
 }
 
+namespace {
+	struct s_rows {
+		static constexpr uint64_t base = 0x9000000000000000ull;
+		int m_count = 1000000, m_inserted = 0;
+		bool m_reverse = false, m_duplicate = false, m_swap = false, m_bad_find = false, m_first_match = false;
+		int m_keys = 0, m_finds = 0, m_cells = 0, m_first = -1, m_last = -1;
+		char m_buffer[32]{};
+		uint64_t m_selected = 0;
+		s_ui_table_column m_columns[2]{ { "Name", 0.f, ui_align::start, true }, { "Bytes", 82.f, ui_align::end, true } };
+		s_ui_table_desc m_desc{ m_columns, 2, 5 };
+		s_ui_table_result m_result;
+
+		int swap_rows(int index) const { return m_swap && (index == 1 || index == 2) ? 3 - index : index; }
+		uint64_t key(int index) const {
+			FGUI_CHECK(index >= 0 && index < m_count);
+			if (m_duplicate && index == 2)
+				index = 1;
+			return base + (m_reverse ? m_count - 1 - index : swap_rows(index)) - m_inserted;
+		}
+		int find(uint64_t key) const {
+			if (m_bad_find)
+				return m_count;
+			const uint64_t index = key + m_inserted - base;
+			if (index >= static_cast<uint64_t>(m_count) || (m_duplicate && !m_first_match && index == 1))
+				return -1;
+			return m_reverse ? m_count - 1 - static_cast<int>(index) : swap_rows(static_cast<int>(index));
+		}
+		void draw(c_ui_context& ui) {
+			m_keys = m_finds = m_cells = 0;
+			m_first = m_last = -1;
+			s_ui_table_source source{ m_count, this };
+			source.m_key = [](void* user, int index) {
+				auto& rows = *static_cast<s_rows*>(user);
+				++rows.m_keys;
+				return rows.key(index);
+			};
+			source.m_find = [](void* user, uint64_t key) {
+				auto& rows = *static_cast<s_rows*>(user);
+				++rows.m_finds;
+				return rows.find(key);
+			};
+			source.m_cell = [](void* user, int index, int column) -> std::string_view {
+				auto& rows = *static_cast<s_rows*>(user);
+				FGUI_CHECK(index >= 0 && index < rows.m_count && column >= 0 && column < 2);
+				if (!rows.m_cells++)
+					rows.m_first = index;
+				rows.m_last = index;
+				std::snprintf(rows.m_buffer, sizeof(rows.m_buffer), column ? "%d" : "Report %d", index);
+				return rows.m_buffer;
+			};
+			m_result = ui.table("files", m_selected, source, m_desc);
+		}
+	};
+}
+
+FGUI_TEST(ui_table_million) {
+	s_stage stage;
+	s_rows rows;
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	FGUI_CHECK(rows.m_first == 0 && rows.m_last == 4 && rows.m_cells == 10 && rows.m_keys <= 10 && rows.m_finds <= 10);
+	const auto entries = stage.ui().stats().m_entries;
+	std::printf("table first: %d keys, %d finds, %d cells, %u entries\n", rows.m_keys, rows.m_finds, rows.m_cells, entries);
+	FGUI_CHECK(stage.press(VK_TAB) && stage.press(VK_TAB) && stage.press(VK_TAB) && rows.m_result.m_focused);
+	FGUI_CHECK(stage.press(VK_END) && rows.m_selected == rows.key(rows.m_count - 1) && rows.m_result.m_committed);
+	FGUI_CHECK(rows.m_first == rows.m_count - 5 && rows.m_last == rows.m_count - 1 && rows.m_cells == 10 && rows.m_keys <= 12);
+	FGUI_CHECK(stage.press(VK_PRIOR) && rows.m_selected == rows.key(rows.m_count - 5));
+	FGUI_CHECK(stage.press(VK_UP) && rows.m_first == rows.m_count - 6 && rows.m_selected == rows.key(rows.m_first));
+	FGUI_CHECK(stage.press(VK_NEXT) && stage.press(VK_DOWN) && stage.press(VK_RETURN) && rows.m_result.m_activated && !rows.m_result.m_changed);
+	stage.frame(3);
+	FGUI_CHECK(stage.ui().stats().m_entries == entries && stage.ui().stats().m_measured == 0 && stage.ui().output().m_redraw_after < 0.f);
+	std::printf("table end: %d keys, %d finds, %d cells, %u entries\n", rows.m_keys, rows.m_finds, rows.m_cells, entries);
+	FGUI_CHECK(stage.press(VK_HOME) && rows.m_selected == rows.key(0));
+	rows.m_count = INT_MAX;
+	FGUI_CHECK(stage.press(VK_END) && rows.m_selected == rows.key(INT_MAX - 1) && rows.m_first == INT_MAX - 5);
+	FGUI_CHECK(stage.press(VK_UP) && rows.m_selected == rows.key(INT_MAX - 2));
+}
+
+FGUI_TEST(ui_table_anchor) {
+	{
+		s_stage stage(1.25f);
+		s_rows rows;
+		rows.m_count = 200;
+		stage.m_draw = [&] {
+			auto height = stage.ui().override_metric(&s_ui_metrics::m_item, 27.2f);
+			rows.draw(stage.ui());
+		};
+		stage.settle();
+		auto& fixture = stage.m_fixture;
+		fixture.wheel(fixture.middle(ui_part::list), -17.f); // 2040 pixels, exactly 60 rows
+		stage.frame();
+		FGUI_CHECK(rows.m_first == 60);
+		const auto key = rows.key(rows.m_first);
+		const auto top = fixture.part(ui_part::item, 2).m_bounds.m_top;
+		rows.m_reverse = true;
+		stage.frame();
+		FGUI_CHECK(rows.m_first == 139 && rows.key(rows.m_first) == key);
+		FGUI_CHECK(near_to(fixture.part(ui_part::item, 2).m_bounds.m_top, top));
+	}
+	s_stage stage;
+	s_rows rows;
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	auto& fixture = stage.m_fixture;
+	stage.click(fixture.middle(ui_part::item, 4)); // two headers, third row
+	FGUI_CHECK(rows.m_selected == rows.key(2) && rows.m_result.m_activated);
+	fixture.wheel(fixture.middle(ui_part::list), -1.f);
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 3 && rows.m_last == 8 && rows.m_cells == 12);
+	const auto top = fixture.part(ui_part::item, 2).m_bounds.m_top;
+	const auto anchor = rows.key(3), selected = rows.m_selected;
+	rows.m_inserted = 7;
+	rows.m_count += 7;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 10 && near_to(fixture.part(ui_part::item, 2).m_bounds.m_top, top));
+	rows.m_reverse = true;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == rows.find(anchor) && rows.m_selected == selected && !rows.m_result.m_changed);
+	FGUI_CHECK(stage.press(VK_DOWN) && rows.m_selected == selected - 1);
+	FGUI_CHECK(rows.m_first == rows.find(anchor) && rows.m_first + 2 == rows.find(rows.m_selected) && fixture.part(ui_part::item, 4).m_selected);
+	rows.m_reverse = false;
+	rows.m_count = 8; // anchor and selection gone
+	stage.frame();
+	FGUI_CHECK(rows.m_last == 7 && rows.m_selected == selected - 1 && !rows.m_result.m_committed);
+	FGUI_CHECK(stage.press(VK_DOWN) && rows.m_selected == rows.key(0) && rows.m_first == 0);
+	rows.m_count = 0;
+	stage.frame();
+	FGUI_CHECK(!rows.m_keys && !rows.m_cells && !rows.m_finds && stage.press(VK_END) && !rows.m_result.m_changed);
+	FGUI_CHECK(stage.shown(ui_part::scroll_thumb, 0) && !stage.ui().stats().m_problem_count);
+}
+
+FGUI_TEST(ui_table_keys) {
+	for (const bool delayed : { false, true }) {
+		s_stage stage;
+		s_rows rows;
+		stage.m_draw = [&] { rows.draw(stage.ui()); };
+		stage.settle();
+		auto& fixture = stage.m_fixture;
+		if (delayed)
+			fixture.click(fixture.middle(ui_part::item, 2));
+		fixture.click(fixture.middle(ui_part::item, 3));
+		if (delayed) {
+			stage.frame();
+			FGUI_CHECK(rows.m_selected == rows.key(0) && !stage.state().m_delayed.empty());
+		}
+		s_ui_result result;
+		stage.m_draw = [&] { result = stage.ui().button("files", "Replace"); };
+		stage.frame();
+		FGUI_CHECK(!result.m_activated && !result.m_context);
+		stage.click(fixture.middle(ui_part::button));
+		FGUI_CHECK(result.m_activated);
+	}
+	{
+		s_stage stage;
+		s_rows rows;
+		stage.m_draw = [&] { rows.draw(stage.ui()); };
+		stage.settle();
+		stage.m_fixture.click(stage.m_fixture.middle(ui_part::item, 3));
+		int choice = 0;
+		stage.m_draw = [&] { stage.ui().list_box("files", choice, { "A", "B", "C" }, 3); };
+		stage.frame();
+		FGUI_CHECK(choice == 0);
+		stage.click(stage.m_fixture.middle(ui_part::item, 1));
+		FGUI_CHECK(choice == 1);
+	}
+	s_stage stage;
+	s_rows rows;
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	auto& fixture = stage.m_fixture;
+	const auto second = fixture.middle(ui_part::item, 3), third = fixture.middle(ui_part::item, 4);
+	fixture.down(second);
+	rows.m_swap = true;
+	stage.frame();
+	fixture.up(second);
+	stage.frame();
+	FGUI_CHECK(!rows.m_selected && !rows.m_result.m_activated);
+	fixture.down(second);
+	rows.m_swap = false;
+	stage.frame();
+	fixture.up(third); // release on the same key at its new place
+	stage.frame();
+	FGUI_CHECK(rows.m_selected == rows.key(2) && rows.m_result.m_committed);
+	fixture.click(second);
+	fixture.click(third);
+	stage.frame();
+	FGUI_CHECK(rows.m_selected == rows.key(1));
+	rows.m_swap = true;
+	stage.frame();
+	FGUI_CHECK(rows.m_selected == rows.key(1) && rows.m_result.m_activated);
+	rows.m_swap = false;
+	rows.m_duplicate = true;
+	stage.frame();
+	FGUI_CHECK(stage.ui().stats().m_problem_count && stage.ui().problem(0).m_problem == ui_problem::bad_table);
+	stage.click(second);
+	FGUI_CHECK(!rows.m_result.m_activated && !rows.m_result.m_changed);
+	rows.m_first_match = true; // even a broken inverse cannot make a visible duplicate safe
+	stage.frame();
+	stage.click(second);
+	FGUI_CHECK(!rows.m_result.m_activated && !rows.m_result.m_changed);
+	rows.m_duplicate = false;
+	rows.m_bad_find = true;
+	stage.frame();
+	FGUI_CHECK(stage.ui().stats().m_problem_count && !rows.m_result.m_changed);
+	rows.m_bad_find = false;
+	rows.m_desc.m_columns = nullptr;
+	stage.frame();
+	FGUI_CHECK(!rows.m_cells && stage.ui().problem(0).m_problem == ui_problem::bad_table);
+}
+
+FGUI_TEST(ui_table_headers) {
+	{
+		s_stage stage;
+		s_ui_item item;
+		s_ui_result result;
+		stage.m_draw = [&] {
+			item = stage.ui().item("custom", ui_role::table);
+			result = stage.ui().button_behavior(item);
+		};
+		stage.settle();
+		stage.click(mid(item.m_bounds));
+		FGUI_CHECK(result.m_activated && result.m_focused);
+		FGUI_CHECK(stage.press(VK_RETURN) && result.m_activated);
+	}
+	for (const auto scale : { 1.25f, 2.f }) {
+		s_stage stage(scale);
+		s_rows rows;
+		bool disabled = false, show = false;
+		stage.m_bounds.m_right = 340.f;
+		auto& fixture = stage.m_fixture;
+		auto& ui = stage.ui();
+		stage.m_draw = [&] {
+			if (std::exchange(show, false))
+				ui.open_popup("dialog");
+			if (auto dialog = ui.popup("dialog", modal()))
+				ui.button("x", "OK");
+			auto off = ui.disabled(disabled);
+			rows.draw(ui);
+		};
+		stage.settle();
+		FGUI_CHECK(stage.shown(ui_part::item, 7));
+		const auto a = fixture.part(ui_part::item).m_bounds, b = fixture.part(ui_part::item, 1).m_bounds;
+		FGUI_CHECK(a.m_right == b.m_left && near_to(b.width(), 82., 0.5) && a.m_left == fixture.part(ui_part::item, 2).m_bounds.m_left);
+		stage.click(mid(b));
+		FGUI_CHECK(rows.m_result.m_request.m_column == 1 && !rows.m_result.m_request.m_descending && rows.m_desc.m_sort.m_column == -1);
+		rows.m_desc.m_sort = rows.m_result.m_request;
+		FGUI_CHECK(stage.press(VK_SPACE) && rows.m_result.m_request.m_column == 1 && rows.m_result.m_request.m_descending && !rows.m_selected);
+		FGUI_CHECK(fixture.part(ui_part::sort_mark).m_value == 0.f && fixture.part(ui_part::sort_mark).m_bounds.m_left >= b.m_left);
+		rows.m_desc.m_sort = rows.m_result.m_request;
+		stage.frame();
+		FGUI_CHECK(fixture.part(ui_part::sort_mark).m_value == 1.f);
+		const auto point = fixture.middle(ui_part::item, 4);
+		stage.click(point);
+		FGUI_CHECK(rows.m_selected == rows.key(2) && rows.m_result.m_committed);
+		rows.m_selected = 0;
+		fixture.down(point);
+		stage.frame();
+		disabled = true;
+		fixture.wheel(point, -1.f);
+		stage.frame();
+		fixture.up(point);
+		fixture.wheel(point, -1.f);
+		fixture.click(mid(a));
+		stage.frame();
+		FGUI_CHECK(rows.m_first == 0 && !rows.m_selected && rows.m_result.m_request.m_column < 0);
+		disabled = false;
+		stage.frame();
+		fixture.wheel(point, -1.f);
+		fixture.click(point);
+		show = true;
+		stage.frame(3);
+		fixture.click(mid(a));
+		fixture.wheel(point, -1.f);
+		stage.frame();
+		FGUI_CHECK(!rows.m_selected && rows.m_first == 0 && rows.m_result.m_request.m_column < 0 && stage.open());
+		FGUI_CHECK(!ui.stats().m_problem_count);
+	}
+}
+
+FGUI_TEST(ui_table_reference) {
+	s_stage stage(1.25f);
+	s_rows rows;
+	rows.m_count = 10003;
+	float pitch = 29.f;
+	stage.m_draw = [&] {
+		auto height = stage.ui().override_metric(&s_ui_metrics::m_item, pitch);
+		rows.draw(stage.ui());
+	};
+	stage.settle();
+	auto& fixture = stage.m_fixture;
+	int offset = 0;
+	for (int notches : { 0, -1, -43, 17, -1200, 1, 4000 }) {
+		fixture.wheel(fixture.middle(ui_part::list), static_cast<float>(notches));
+		stage.frame();
+		offset = std::clamp(offset - 120 * notches, 0, 36 * (rows.m_count - 5));
+		int first = -1, last = -1;
+		for (int i = 0; i < rows.m_count; ++i) {
+			const int y = 36 * i - offset;
+			if (y < 180 && y + 36 > 0) {
+				if (first < 0)
+					first = i;
+				last = i;
+			}
+		}
+		FGUI_CHECK(rows.m_first == first && rows.m_last == last && rows.m_cells == 2 * (last - first + 1));
+	}
+	fixture.wheel(fixture.middle(ui_part::list), -1.f);
+	stage.frame();
+	const int anchor = rows.m_first;
+	pitch = 35.f;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == anchor);
+	const auto thumb = fixture.middle(ui_part::scroll_thumb);
+	fixture.down(thumb);
+	fixture.up(at(thumb, 0.f, 300.f));
+	stage.frame();
+	FGUI_CHECK(rows.m_first == rows.m_count - 5 && rows.m_last == rows.m_count - 1);
+	const auto point = fixture.middle(ui_part::item, 3);
+	fixture.down(point, 1);
+	fixture.up(point, 1);
+	stage.frame();
+	FGUI_CHECK(rows.m_result.m_context && !rows.m_result.m_activated && rows.m_selected == rows.key(rows.m_count - 4));
+}
+
+FGUI_TEST(ui_table_nested) {
+	s_stage stage;
+	s_rows rows;
+	rows.m_count = 7;
+	stage.m_draw = [&] {
+		if (auto area = stage.ui().scroll_area("outer", 126.f)) {
+			rows.draw(stage.ui());
+			stage.ui().space(400.f);
+		}
+	};
+	stage.settle();
+	FGUI_CHECK(rows.m_first == 0 && rows.m_last <= 3);
+	auto& fixture = stage.m_fixture;
+	const auto outer = [&] { return stage.state().find(scope_hash("outer", scope_hash("w", 0)))->m_values[0]; };
+	fixture.wheel(fixture.middle(ui_part::item, 3), -1.f);
+	stage.frame();
+	FGUI_CHECK(near_to(outer(), 40.) && rows.m_first == 2);
+	stage.click(fixture.middle(ui_part::item, fixture.count(ui_part::item) - 2));
+	FGUI_CHECK(stage.press(VK_END) && rows.m_selected == rows.key(6));
+	stage.frame();
+	FGUI_CHECK(rows.m_last == 6 && outer() > 40.f);
+	FGUI_CHECK(stage.press(VK_HOME) && rows.m_selected == rows.key(0));
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 0 && !stage.ui().stats().m_problem_count);
+}
+
 FGUI_TEST(ui_combo) {
 	s_stage stage;
 	auto& fixture = stage.m_fixture;

@@ -164,12 +164,18 @@ float s_ui_state::missing_lane(float room, double width) const noexcept {
 	return missing > 1. / 64. ? static_cast<float>((std::max)((std::min)(missing, width * 0.5), 0.)) : 0.f;
 }
 
-bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& view, float padding, float right) {
+bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& view, float padding, float right, s_ui_table_view* table) {
 	const float height = static_cast<float>(view.height());
-	s_ui_entry* entry = touch(id, ui_entry::scroll, key);
+	s_ui_entry* entry = touch(id, table ? ui_entry::table : ui_entry::scroll, key);
 	const bool owned = entry != nullptr;
+	const bool enabled = !table || table->m_enabled;
 	float offset = 0.f, limit = 0.f, content = 0.f;
-	if (entry) {
+	if (table && entry) {
+		// only the bar uses the projected floats. a table measures itself, never place it at -offset
+		offset = static_cast<float>(table->m_offset);
+		limit = static_cast<float>(table->m_limit);
+		content = limit + height;
+	} else if (entry) {
 		content = entry->m_values[1];
 		limit = overflows(*entry, height) ? content - height : 0.f;
 		offset = entry->m_values[0];
@@ -189,6 +195,8 @@ bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& v
 	area.m_bounds = area.m_hit = view;
 	area.m_role = ui_role::scroll_area;
 	area.m_flags = record_enabled;
+	if (table)
+		area.m_flags |= record_table;
 	const size_t area_index = m_records.size();
 	if (owned)
 		add_record(area);
@@ -198,29 +206,40 @@ bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& v
 	const float lane_height = static_cast<float>(lane.height());
 	const uint64_t lane_id = piece_id(id, ui_piece::lane), thumb_id = piece_id(id, ui_piece::thumb);
 	m_layout.m_thumb = {};
+	if (!enabled) {
+		discard_input(lane_id);
+		discard_input(thumb_id);
+	}
 	if (limit > 0.f && lane_height > 0.f && touch(lane_id, ui_entry::item, key) && touch(thumb_id, ui_entry::item, key)) {
 		// it can always move, and be pressed beside
 		const float least = (std::min)(shortest_thumb, lane_height * 0.5f), length = std::clamp(lane_height * height / content, least, lane_height - least);
 		const float travel = lane_height - length;
 		const auto top = [&] { return lane.m_top + travel * (std::min)(offset / limit, 1.f); };
 		s_pointf origin(lane.m_left, top());
-		if (travel > 0.f && dragged(thumb_id, origin, origin))
-			offset = std::clamp((origin.m_y - lane.m_top) / travel, 0.f, 1.f) * limit;
+		if (enabled && travel > 0.f && dragged(thumb_id, origin, origin)) {
+			const float share = std::clamp((origin.m_y - lane.m_top) / travel, 0.f, 1.f);
+			offset = share * limit;
+			if (table)
+				table->m_offset = share * table->m_limit;
+		}
 
 		// a press above or below the thumb goes on like page up and page down
 		const float page = (std::max)(height - m_style.m_metrics.m_row, m_style.m_metrics.m_row);
-		if (m_has_owned)
+		if (enabled && m_has_owned)
 			for (const auto& event : m_events)
 				if (event.m_owner == lane_id && event.m_input.m_type == input_event_type::mouse_down && !event.m_input.m_button) {
 					const float beside = event.m_position.m_y - top();
-					offset = std::clamp(offset + (beside < 0.f ? -page : beside >= length ? page : 0.f), 0.f, limit);
+					const float step = beside < 0.f ? -page : beside >= length ? page : 0.f;
+					if (table)
+						table->m_offset = std::clamp(table->m_offset + step, 0., table->m_limit);
+					offset = std::clamp(offset + step, 0.f, limit);
 				}
 
 		m_layout.m_thumb = s_rectf::from_edges(lane.m_left, top(), lane.m_right, top() + length);
 		m_layout.m_parent = id;
 		s_ui_record record;
 		record.m_flags = record_press | record_enabled | record_chrome;
-		if (least >= least_thumb)
+		if (enabled && least >= least_thumb)
 			for (const auto& [piece, bounds] : { std::pair(lane_id, lane), std::pair(thumb_id, m_layout.m_thumb) }) {
 				record.m_id = piece;
 				record.m_bounds = record.m_hit = bounds;
@@ -229,7 +248,7 @@ bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& v
 		entry = find(id);
 	}
 
-	if (entry) {
+	if (entry && !table) {
 		// what is shown never goes past the end. what is kept waits in end_scroll for a height that stays, a list that is empty
 		// for one frame must not lose its place
 		entry->m_values[0] = offset;
@@ -247,7 +266,7 @@ bool s_ui_state::begin_scroll(uint64_t id, const c_ui_key& key, const s_rectf& v
 	m_layout.m_right = (std::max)(right, m_layout.m_left);
 	m_layout.m_edge = m_layout.m_thumb.empty() ? view.m_right : m_layout.m_right;
 	m_layout.m_space_top = m_layout.m_space_end = -FLT_MAX;
-	m_layout.m_start = m_layout.m_cursor = view.m_top + padding - snap(offset);
+	m_layout.m_start = m_layout.m_cursor = view.m_top + padding - (table ? 0.f : snap(offset));
 	m_layout.m_gap = 0.f;
 	m_layout.m_limit = m_layout.m_start + height - 2.f * padding;
 	m_layout.m_padding = padding;
@@ -280,7 +299,7 @@ void s_ui_state::end_scroll(uint64_t id, const s_ui_layout& inner) noexcept {
 	}
 
 	s_ui_entry* const entry = find(id);
-	if (!entry)
+	if (!entry || entry->m_kind == ui_entry::table)
 		return;
 
 	const auto& metrics = m_style.m_metrics;

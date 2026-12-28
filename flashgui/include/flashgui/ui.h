@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -81,7 +82,7 @@ namespace fgui {
 
 	enum class ui_role : uint8_t {
 		none, button, checkbox, toggle, radio_group, slider, range_slider, stepper, combo, list, text_field, color, keybind,
-		tab_list, nav_list, tree_item, menu_item, group, window, popup, scroll_area
+		tab_list, nav_list, tree_item, menu_item, group, window, popup, scroll_area, table
 	};
 
 	/*
@@ -167,6 +168,26 @@ namespace fgui {
 		bool m_small = false;
 		bool m_semibold = false;
 		bool m_wrap = false; // otherwise one line, cut with ".." and the full text as tooltip
+	};
+
+	enum class ui_plot_kind : uint8_t { line, bars };
+
+	struct s_ui_plot_range {
+		float m_min = 0.f, m_max = 1.f;
+	};
+
+	struct s_ui_plot_desc {
+		ui_plot_kind m_kind = ui_plot_kind::line;
+		float m_height = 80.f; // logical units, at least a row
+		std::optional<s_ui_plot_range> m_range{}; // empty: finite sample limits, including zero for bars
+	};
+
+	struct s_ui_plot_result {
+		bool m_has_data = false; // visible plot with finite samples and a valid range
+		s_ui_plot_range m_range{}; // when m_has_data. equal ends: constant, drawn at the centre
+		bool m_hovered = false; // over a finite sample, by x, also when clipped by the range
+		size_t m_index = 0; // when m_hovered, in the original array
+		float m_value = 0.f;
 	};
 
 	struct s_ui_window_desc {
@@ -262,6 +283,42 @@ namespace fgui {
 		image_handle m_icon{}; // white, tinted
 	};
 
+	/*
+	* @brief Borrowed for table(). Nonzero, unique keys survive changes of order. find returns the current index or -1
+	* for missing or ambiguous keys. A cell need only live until the next callback. Do not change the model during the call.
+	*/
+	struct s_ui_table_source {
+		int m_count = 0;
+		void* m_user = nullptr;
+		uint64_t (*m_key)(void* user, int row) = nullptr;
+		int (*m_find)(void* user, uint64_t key) = nullptr;
+		std::string_view (*m_cell)(void* user, int row, int column) = nullptr;
+	};
+
+	struct s_ui_table_column {
+		std::string_view m_label{};
+		float m_width = 0.f; // logical units. zero shares the remaining width with the other zeros
+		ui_align m_align = ui_align::start;
+		bool m_sortable = false;
+	};
+
+	struct s_ui_table_sort {
+		int m_column = -1; // -1: no sort
+		bool m_descending = false;
+	};
+
+	struct s_ui_table_desc {
+		const s_ui_table_column* m_columns = nullptr;
+		int m_count = 0; // columns, 1..8. keep their order stable for this table key
+		int m_visible_rows = 6; // 1..64, each one m_item high
+		s_ui_table_sort m_sort{};
+		std::string_view m_empty = "No rows";
+	};
+
+	struct s_ui_table_result : s_ui_result {
+		s_ui_table_sort m_request{}; // a header was activated. the caller decides whether to sort
+	};
+
 	struct s_ui_tree_desc {
 		int m_depth = 0;
 		bool* m_open = nullptr;     // null: a leaf, no triangle
@@ -300,8 +357,9 @@ namespace fgui {
 		frame_misuse,    // two begin_frame in one renderer frame, a control outside a frame or window, a scope open at end_frame,
 		                 // or a renderer with another input than last time
 		popup_not_drawn, // open_popup without a popup() of that key in the same scope
-		bad_range        // minimum not below maximum, or not finite. an int takes the whole numbers in it, up to its own limits also from an
+		bad_range,       // minimum not below maximum, or not finite. an int takes the whole numbers in it, up to its own limits also from an
 		                 // infinite one, and needs two of them
+		bad_table        // invalid dimensions, missing callbacks or a row key that does not round trip
 	};
 
 	struct s_ui_problem {
@@ -426,6 +484,13 @@ namespace fgui {
 		void progress(float fraction, std::string_view label = {});
 		void badge(std::string_view text, ui_color color = ui_color::status_info);
 
+		/*
+		* @param samples - count equally spaced values, borrowed only for this call. Null or count zero: empty.
+		* @param desc - explicit limits must be finite and increasing, else bad_range and no data.
+		* @brief Read-only. Nonfinite values break the line. Dense columns keep both extremes. No Tab stop or capture.
+		*/
+		s_ui_plot_result plot(c_ui_key key, const float* samples, size_t count, const s_ui_plot_desc& desc = {});
+
 		s_ui_result button(c_ui_key key, std::string_view label, const s_ui_button_desc& desc = {});
 		s_ui_result checkbox(c_ui_key key, std::string_view label, bool& value);
 		s_ui_result checkbox(c_ui_key key, std::string_view label, ui_check& value); // mixed becomes on
@@ -436,6 +501,12 @@ namespace fgui {
 		s_ui_result combo(c_ui_key key, std::string_view label, int& index, const c_ui_items& items);
 		// a right click chooses the entry as well, so that a menu for m_context is about index
 		s_ui_result list_box(c_ui_key key, int& index, const c_ui_items& items, int visible_rows = 6);
+		/*
+		* @param selected - the row key, zero or absent for no selection. Written only by a user choice.
+		* @param source - externally indexed rows, read only for the viewport, anchor and input.
+		* @brief Fixed-height rows with a pinned header. Sorting is a request, not a change to the source or selection.
+		*/
+		s_ui_table_result table(c_ui_key key, uint64_t& selected, const s_ui_table_source& source, const s_ui_table_desc& desc);
 		s_ui_result tabs(c_ui_key key, int& index, const c_ui_items& items);
 		s_ui_result nav_list(c_ui_key key, int& index, const s_ui_nav_item* items, size_t count);
 

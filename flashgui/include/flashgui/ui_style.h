@@ -169,7 +169,8 @@ namespace fgui {
 		picker_square, // saturation to the right, brightness upwards
 		picker_bar,    // hue, or alpha
 		picker_marker, // where the color lies on them
-		separator      // a line between entries, or beside the text of a section
+		separator,     // a line between entries, or beside the text of a section
+		sort_mark      // in a table header, m_value 0 ascending, 1 descending
 	};
 
 	// s_ui_paint::m_value of a ui_part::item, which has several looks and no part of its own for them

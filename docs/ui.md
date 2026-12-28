@@ -4,7 +4,7 @@
 variables, and a program that does not include it links none of it.
 
 **Status: in development.** Tested mainly with a recording backend, on a graphics device only in part
-([what has run](testing.md#ui-cases)). Every name and signature is in the
+([what has run](testing.md#ui-cases)). The new [keyed tables](#keyed-tables) and [plots](#plots) have recording checks only. Every name and signature is in the
 [public API](public_api.md#ui) and in [ui.h](../flashgui/include/flashgui/ui.h);
 [ui_demo](../ui_demo/gallery.h) shows all controls. The examples assume C++17, a Unicode build and static linking as in
 [build](build.md). Functions such as `save` are yours.
@@ -337,6 +337,39 @@ ui.space(8.f);
 
 A label is one line, cut with `..` with the whole text as tooltip, unless `m_wrap` is set.
 
+### Plots
+
+<!--code:plots-->
+```cpp
+const float readings[]{ -2.f, 5.f, 1.f, -4.f };
+ui.plot("trend", readings, std::size(readings));
+fgui::s_ui_plot_desc bars;
+bars.m_kind = fgui::ui_plot_kind::bars;
+bars.m_range = fgui::s_ui_plot_range{ -8.f, 8.f };
+const auto sample = ui.plot("changes", readings, std::size(readings), bars);
+if (sample.m_hovered) {
+	char text[48];
+	std::snprintf(text, sizeof(text), "Reading %zu: %g", sample.m_index + 1, sample.m_value);
+	ui.tooltip(text);
+}
+```
+<!--/code-->
+
+- Pass a contiguous slice of floats, equally spaced in x. The array is yours, read only during the call.
+  `m_height` defaults to 80 logical units, at least one row and at most 4096. Use `section` for a title.
+- Automatic y limits cover the finite values and, for bars, zero. A constant line sits in the middle.
+  Explicit limits clip the drawing and must be finite and increasing (`bad_range` otherwise).
+  NaN and infinity break the line and leave a bar out. No finite samples, null pointer, invalid range or
+  no visible plotting area: `m_has_data` is false. Otherwise `m_range` gives the limits used.
+- `m_hovered` means a finite sample under the pointer by x, not a hit on the stroke. For a line this is the
+  nearest index; for bars it is the slot, including its spacing. The marker stops at the edge for a clipped
+  value. `m_index` and `m_value` are from the original data, never an average. More samples than pixels:
+  not every index can be pointed at. A plot takes neither Tab nor a drag. Disabled plots show no marker.
+- Visible plots scan the slice each frame; auto limits need another pass. No copy or per-sample state.
+  At most one column per pixel, up to 2048. A line keeps first, lowest, highest and last in index order
+  per column, not every run, and never joins runs separated by missing values. Dense bars show the span
+  between extremes in the accent, the part common to both from zero in the deeper accent.
+
 ### Buttons and on or off
 
 <!--code:buttons-->
@@ -385,6 +418,53 @@ if (choices.m_open) {
 
 `tree_row` opens and closes `*m_open` itself; you decide what to call below it, and `m_depth` indents. `nav_list` icons are
 images from `renderer.load_image`, drawn in the theme's color.
+
+### Keyed tables
+
+Use `table` for a long list with a fixed row height. One model, a million pages, no array of a million labels:
+
+<!--code:table-->
+```cpp
+struct s_pages {
+	uint64_t m_selected = 1;
+	fgui::s_ui_table_sort m_sort{ 0, false };
+	char m_text[32]{};
+};
+
+void draw_pages(fgui::c_ui_context& ui, s_pages& pages) {
+	using namespace fgui;
+	const s_ui_table_column columns[]{ { "Page", 0.f, ui_align::start, true }, { "Side", 88.f } };
+	s_ui_table_source source{ 1000000, &pages };
+	source.m_key = [](void* data, int row) {
+		return static_cast<uint64_t>(static_cast<s_pages*>(data)->m_sort.m_descending ? 1000000 - row : row + 1);
+	};
+	source.m_find = [](void* data, uint64_t key) {
+		if (!key || key > 1000000)
+			return -1;
+		const int page = static_cast<int>(key);
+		return static_cast<s_pages*>(data)->m_sort.m_descending ? 1000000 - page : page - 1;
+	};
+	source.m_cell = [](void* data, int row, int column) -> std::string_view {
+		auto& book = *static_cast<s_pages*>(data);
+		const int page = book.m_sort.m_descending ? 1000000 - row : row + 1;
+		if (column)
+			return page % 2 ? "Front" : "Back";
+		std::snprintf(book.m_text, sizeof(book.m_text), "Page %d", page);
+		return book.m_text;
+	};
+	const auto result = ui.table("pages", pages.m_selected, source, { columns, 2, 5, pages.m_sort });
+	if (result.m_request.m_column == 0)
+		pages.m_sort = result.m_request; // the new order starts in the next frame
+}
+```
+<!--/code-->
+
+- Keep `s_pages` between frames. Call `draw_pages` inside a window or group. The [Choices page](../ui_demo/page_choices.cpp) sorts on two columns.
+- **Keys, not positions.** Use unique, nonzero `uint64_t` keys. Update both lookups before calling `table`, never during it. `m_find` must return -1 for absent **or ambiguous** keys. Use an index, not a linear search. The UI checks the rows it visits, not global uniqueness. Broken mappings report `ui_problem::bad_table`. A missing selection shows none and stays yours until a new choice.
+- **Cost.** Only visible cells supply text. One extra key above and below the clipped range is checked, plus the anchor, selection and input targets. The UI keeps no callbacks, labels or cell views. One reusable buffer suffices until the next callback. Supply `m_empty` for your own message while there are no rows.
+- **Sizing.** One to eight columns, one to 64 visible rows. Width zero shares the remainder, positive widths request logical units up to 65536. When crowded all shrink together and text is cut. Each row is one `m_item` rounded to pixels. No wrapping, variable heights or resizing by drag. Keep the column order stable for this table key.
+- **Navigation.** Tab visits sortable headers, then the body as one stop. Click or Space/Enter on a header requests ascending order, or toggles the current direction. A row click chooses and activates. A right click chooses for `m_context`. Up/Down, Page Up/Down and Home/End move and reveal the selection. Enter or Space activates it. Only a release on the same displayed key counts; an input delayed by an edit keeps that key.
+- **After changes.** The first call reveals the selection. Then the top row key and fraction scrolled into it survive insertion, reorder, scale and height changes, clamped to the new range. A deleted anchor falls back to its old position. Emptying the source resets the offset. Omitting the table for a frame drops its viewport. Focus stays on the body when the chosen row scrolls away; the next navigation key starts at that key's current position. Keyboard reveal in an enclosing area can take one more frame.
 
 ### Numbers
 
@@ -842,11 +922,11 @@ bool icon_button(fgui::c_ui_context& ui, fgui::image_handle sheet, int index) {
 - If the starting click also ends a text edit, recording starts one frame later.
 - AltGr is recorded as Ctrl + Alt; Print and keys that Windows keeps (Win + L) cannot be recorded.
 
-**Capacity**: 32 windows, 8 popups in each other, 64 open scopes, 8 tracks, 4 columns, `s_ui_config::m_max_entries` (4096)
+**Capacity**: 32 windows, 8 popups in each other, 64 open scopes, 8 tracks, 4 layout columns (8 in a table), `s_ui_config::m_max_entries` (4096)
 controls. A tooltip keeps 512 bytes, a notice 512 of text and 128 of heading. The single-value `int` slider and stepper take `float` limits and steps, so
 beyond 2^24 the limits and steps can lose precision. Lists size themselves by their first 256 entries.
 
-**Not there**: accessibility interface, docking, tables, plots, virtualized lists.
+**Not there**: accessibility interface, docking, variable-height virtualized lists.
 
 ## Coming from ImGui
 
@@ -862,7 +942,7 @@ beyond 2^24 the limits and steps can lose precision. Lists size themselves by th
 | `InputFloat`, `InputInt` | `stepper`, or typing into a slider |
 | `InputText` with `char[]` | `text_field` with `std::string`, writes when the edit ends |
 | `SameLine` | `row` with tracks |
-| `Columns`, `Tables` for a form | `columns` with `group`s; there is no data table |
+| `Columns`, `Tables` for a form | `columns` with `group`s for a form; [`table`](#keyed-tables) for fixed-height data rows |
 | `CollapsingHeader` | `group` |
 | `TreeNode` / `TreePop` | `tree_row` with `m_depth`, you keep `m_open` |
 | `BeginChild` | `scroll_area` |

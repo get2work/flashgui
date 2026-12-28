@@ -197,6 +197,7 @@ that exist today.
   A click lands on what the user saw, nothing below a popup flashes, and each event has one recipient.
 - **Tradeoff and compatibility.** A control takes its first press one frame after it appeared. The UI has to run in every open renderer frame. See
   [frame order](public_api.md#ui).
+- **Keyed table (2026-12-28, CPU slice).** Resolve both ends of a click against the visible row keys in the corresponding pictures. A delayed release carries a key, not text or an index. Recheck it through the caller's inverse index. Keep the top key and a double-precision offset, not an entry per row. This requires fixed heights and an application-owned index; no full scan on reorder. See [keyed tables](ui.md#keyed-tables).
 
 ## ADR-013 — The first text field comes before shaped text
 

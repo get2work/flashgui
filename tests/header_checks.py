@@ -27,7 +27,7 @@ private = {'curves.h', 'ansi_input.h', 'backend.h', 'dx11_backend.h', 'dx11_host
 	'framework.h', 'hosted_backend.h', 'hosted_frames.h', 'hosted_uploads.h', 'image_decoder.h', 'mouse_capture.h', 'pch.h', 'resources.h', 'text_units.h', 'ui_capture_state.h', 'ui_choice.h', 'ui_edit.h', 'ui_layout_state.h', 'ui_notice_state.h', 'ui_paint.h', 'ui_popup_state.h', 'ui_state.h', 'ui_values.h', 'window_details.h', 'window_frame.h',
 	'shaders/dx11_shaders.h', 'shaders/quad_ps.h', 'shaders/quad_vs.h'}
 sources = {'curves.cpp', 'draw_batch.cpp', 'dx11_backend.cpp', 'dx11_hosted_backend.cpp', 'dx11_pipeline.cpp', 'dx12_backend.cpp', 'dx12_custody.cpp', 'dx12_hosted_backend.cpp', 'dx12_pipeline.cpp', 'flashgui.cpp', 'fonts.cpp', 'frame_pacer.cpp',
-	'hosted.cpp', 'image_decoder.cpp', 'input.cpp', 'pch.cpp', 'renderer.cpp', 'ui.cpp', 'ui_basic.cpp', 'ui_edit.cpp', 'ui_choice.cpp', 'ui_nav.cpp', 'ui_popup.cpp', 'ui_color.cpp', 'ui_keybind.cpp', 'ui_layout.cpp', 'ui_notice.cpp', 'ui_paint.cpp', 'ui_route.cpp', 'ui_slider.cpp', 'ui_style.cpp', 'ui_text.cpp', 'ui_text_field.cpp', 'ui_values.cpp', 'ui_window.cpp',
+	'hosted.cpp', 'image_decoder.cpp', 'input.cpp', 'pch.cpp', 'renderer.cpp', 'ui.cpp', 'ui_basic.cpp', 'ui_edit.cpp', 'ui_choice.cpp', 'ui_nav.cpp', 'ui_popup.cpp', 'ui_color.cpp', 'ui_keybind.cpp', 'ui_layout.cpp', 'ui_notice.cpp', 'ui_paint.cpp', 'ui_plot.cpp', 'ui_route.cpp', 'ui_slider.cpp', 'ui_style.cpp', 'ui_text.cpp', 'ui_text_field.cpp', 'ui_values.cpp', 'ui_window.cpp',
 	'win32_input.cpp', 'window.cpp', 'window_control.cpp', 'window_frame.cpp', 'shaders/quad_ps.c', 'shaders/quad_vs.c'}
 headers = private | {'include/' + name for name in public}
 platform = 'user32 advapi32 d3d11 d3d12 dxgi dxguid dcomp d3dcompiler dwrite'.split()

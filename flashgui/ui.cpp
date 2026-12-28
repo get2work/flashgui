@@ -60,6 +60,7 @@ namespace {
 		case ui_problem::entries_full: return "too many controls, windows, popups or open scopes";
 		case ui_problem::frame_misuse: return "called twice in a renderer frame, with another input, outside of a frame or window, or left open";
 		case ui_problem::popup_not_drawn: return "opened, but popup() was not called with this key in the same scope";
+		case ui_problem::bad_table: return "check the table dimensions, callbacks and unique nonzero row keys";
 		case ui_problem::bad_range: return "the minimum has to be below the maximum, and the step must not be negative";
 		default: return "";
 		}
@@ -109,6 +110,8 @@ void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
 			m_step = m_next_step;
 		m_next_drag = m_next_step = {};
 		m_grab = m_next_grab = {};
+		for (auto& table : m_last_tables)
+			table.m_wheel = 0.;
 	}
 
 	m_renderer = &renderer;
@@ -118,6 +121,7 @@ void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
 	++m_frame;
 	m_texts_swept = false;
 	m_records.clear();
+	m_tables.clear();
 	m_layout = {};
 	m_scope_id = 0;
 	m_thrown = nullptr;
@@ -182,6 +186,7 @@ void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
 			interrupt();
 			m_interrupted = true;
 			m_last.clear();
+			m_last_tables.clear();
 		}
 		route();
 	}
@@ -212,6 +217,7 @@ void s_ui_state::end_frame() {
 	m_stats.m_texts = m_text_count;
 
 	m_last.swap(m_records);
+	m_last_tables.swap(m_tables);
 	m_last_frame = m_frame;
 	m_in_frame = false;
 	auto& renderer = *std::exchange(m_renderer, nullptr);
@@ -333,6 +339,9 @@ s_ui_entry* s_ui_state::touch(uint64_t id, ui_entry kind, const c_ui_key& key) {
 	}
 
 	if (entry->m_id != id || entry->m_kind != kind) {
+		// a queued row click or a held press belongs to the table, never to its replacement
+		if (entry->m_kind == ui_entry::table)
+			discard_input(id);
 		*entry = {};
 		entry->m_id = id;
 		entry->m_kind = kind;

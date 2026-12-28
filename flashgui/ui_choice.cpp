@@ -441,3 +441,348 @@ s_ui_result c_ui_context::combo(c_ui_key key, std::string_view label, int& index
 	state.paint_focus(item, field);
 	return result;
 }
+
+namespace {
+	struct s_table_columns {
+		float m_edges[ui_cell_limit + 1]{};
+
+		bool arrange(s_ui_state& state, const s_ui_table_desc& desc, float left, float right) {
+			if (!desc.m_columns || desc.m_count < 1 || desc.m_count > static_cast<int>(ui_cell_limit))
+				return false;
+			int flexible = 0;
+			double fixed = 0.;
+			for (int i = 0; i < desc.m_count; ++i) {
+				const auto width = desc.m_columns[i].m_width;
+				if (!(width >= 0.f && width <= 65536.f))
+					return false;
+				fixed += width;
+				flexible += !width;
+			}
+
+			// leave flexible columns a share even when the fixed ones alone would fill the table
+			const double available = right - left;
+			const double each = flexible ? (std::max)((available - fixed) / flexible, 48.) : 0.;
+			const double ratio = (std::min)(available / (fixed + flexible * each), 1.);
+			double end = left;
+			m_edges[0] = left;
+			for (int i = 0; i < desc.m_count; ++i) {
+				const auto width = desc.m_columns[i].m_width;
+				end += (width ? width : each) * ratio;
+				m_edges[i + 1] = std::clamp(state.snap(static_cast<float>(end)), m_edges[i], right);
+			}
+			return true;
+		}
+
+		s_rectf cell(const s_rectf& row, int column, float padding) const {
+			return s_rectf::from_edges(m_edges[column] + padding, row.m_top, m_edges[column + 1] - padding, row.m_bottom);
+		}
+	};
+
+	void table_header(s_ui_state& state, const c_ui_key& key, uint64_t id, const s_ui_table_desc& desc, const s_table_columns& columns,
+		const s_rectf& row, bool blocked, s_ui_table_result& result) {
+		const auto& metrics = state.m_style.m_metrics;
+		const s_ui_font font{ metrics.m_text_small, 600 };
+		for (int i = 0; i < desc.m_count; ++i) {
+			const auto& column = desc.m_columns[i];
+			const auto bounds = columns.cell(row, i, 0.f);
+			const uint64_t header = c_ui_key(i).hash(piece_id(id, ui_piece::title));
+			const bool owned = id && column.m_sortable && !bounds.empty() && state.touch(header, ui_entry::item, key);
+			if (owned && blocked)
+				state.discard_input(header);
+			const auto item = state.add_item(owned ? header : 0, ui_role::button, bounds, bounds);
+			const bool sorted = desc.m_sort.m_column == i;
+			if (!blocked && state.activations(item)) {
+				result.m_request = { i, sorted && !desc.m_sort.m_descending };
+				state.redraw_after(0.f);
+			}
+			if (!item.m_visible)
+				continue;
+
+			s_ui_paint face;
+			face.m_part = ui_part::item;
+			face.m_value = static_cast<float>(ui_item_look::tab);
+			face.m_bounds = bounds;
+			face.m_inner = columns.cell(state.centred(bounds, static_cast<float>(bounds.height()) - 2.f * metrics.m_focus), i, metrics.m_focus);
+			face.m_enabled = item.m_enabled;
+			face.m_selected = sorted;
+			face.m_hover = item.m_hover;
+			face.m_press = item.m_press;
+			state.paint(face);
+			auto text = columns.cell(bounds, i, metrics.m_control_padding);
+			const auto ink = !item.m_enabled ? ui_color::text_disabled : sorted || item.m_hovered ? ui_color::text_primary : ui_color::text_secondary;
+			if (sorted && metrics.m_icon >= 10.f && text.width() >= metrics.m_icon) {
+				auto mark = text;
+				if (column.m_align == ui_align::end)
+					mark.m_right = text.m_left += metrics.m_icon;
+				else
+					mark.m_left = text.m_right -= metrics.m_icon;
+				s_ui_paint arrow;
+				arrow.m_part = ui_part::sort_mark;
+				arrow.m_bounds = mark;
+				arrow.m_value = desc.m_sort.m_descending ? 1.f : 0.f;
+				arrow.m_enabled = item.m_enabled;
+				state.paint(arrow);
+			}
+			state.draw_text(item.m_id, text, column.m_label, font, ink, column.m_align);
+			state.paint_focus(item, face.m_inner);
+		}
+	}
+
+	// check the inverse as well. a deleted key or a stale lookup is never permission to choose its replacement
+	struct s_table_rows {
+		const s_ui_table_source& m_source;
+		bool m_bad = false;
+
+		int find(uint64_t key) {
+			if (!key || !m_source.m_count)
+				return -1;
+			const int index = m_source.m_find(m_source.m_user, key);
+			if (index == -1 || (index >= 0 && index < m_source.m_count && m_source.m_key(m_source.m_user, index) == key))
+				return index;
+			m_bad = true;
+			return -1;
+		}
+
+		uint64_t key(int index) {
+			const auto value = m_source.m_key(m_source.m_user, index);
+			if (value && m_source.m_find(m_source.m_user, value) == index)
+				return value;
+			m_bad = true;
+			return 0;
+		}
+	};
+
+	bool read_table(s_ui_state& state, uint64_t id, s_table_rows& rows, int visible, int& index, s_ui_table_result& result) {
+		const s_ui_choice choice{ rows.m_source.m_count, (std::max)(visible - 1, 1) };
+		bool reveal = false;
+		for (const auto& event : state.m_events) {
+			if (event.m_owner != id)
+				continue;
+			const auto& input = event.m_input;
+			if (input.m_type == input_event_type::mouse_up && event.m_inside && event.m_row_name) {
+				const int under = rows.find(event.m_row_name);
+				if (under < 0)
+					continue;
+				index = under;
+				result.m_context = input.m_button == 1;
+				result.m_activated = !result.m_context;
+			} else if (input.m_type == input_event_type::key_down) {
+				if (input.m_key == VK_RETURN || input.m_key == VK_SPACE || input.m_key == VK_APPS) {
+					if (input.m_repeat || index < 0)
+						continue;
+					result.m_context = input.m_key == VK_APPS;
+					result.m_activated = !result.m_context;
+				} else {
+					if (input.m_key != VK_ESCAPE) {
+						index = stepped_entry(choice, index, input.m_key);
+						reveal = index >= 0;
+					}
+					continue;
+				}
+			} else {
+				continue;
+			}
+			postpone(state, id, &event + 1, true);
+			return true;
+		}
+		return reveal;
+	}
+
+	void draw_table(s_ui_state& state, const s_ui_item& item, s_ui_table_view& table, const s_table_columns& columns,
+		s_table_rows& rows, const s_ui_table_desc& desc, uint64_t selected) {
+		const auto& source = rows.m_source;
+		const auto& metrics = state.m_style.m_metrics;
+		const auto& view = item.m_bounds;
+		const s_ui_font font{ metrics.m_text };
+		if (!source.m_count) {
+			if (item.m_visible)
+				state.draw_text(0, view, desc.m_empty, font, item.m_enabled ? ui_color::text_muted : ui_color::text_disabled, ui_align::center);
+			return;
+		}
+
+		int start = static_cast<int>(table.m_offset / table.m_pitch);
+		table.m_inset = state.snap(static_cast<float>(table.m_offset - static_cast<double>(start) * table.m_pitch));
+		// a subpixel sliver snapped out of view cannot anchor the next picture
+		if (table.m_inset >= table.m_pitch) {
+			++start;
+			table.m_inset = 0.f;
+		}
+		table.m_first = start;
+		table.m_top = view.m_top - table.m_inset;
+		const int count = (std::min)(source.m_count - start, desc.m_visible_rows + 1);
+		const auto y = [&](int i) { return table.m_top + static_cast<float>(i) * table.m_pitch; };
+		const auto& clip = state.m_layout.m_clip;
+		int begin = 0, end = count;
+		while (begin < end && y(begin + 1) <= clip.m_top)
+			++begin;
+		while (end > begin && y(end - 1) >= clip.m_bottom)
+			--end;
+		table.m_anchor = rows.key(start);
+		if (!item.m_visible || begin == end)
+			return;
+
+		// one key beyond either edge catches ambiguous hits at the boundary. no text outside the clip
+		const int first = (std::max)(start + begin - 1, 0), after = start + end;
+		const int last = after < source.m_count ? after : after - 1;
+		for (int i = first; i <= last; ++i) {
+			const auto key = i == start ? table.m_anchor : rows.key(i);
+			if (i >= start + begin && i < after)
+				table.m_keys[i - start] = key;
+		}
+		// a broken inverse can return the first of two equal keys. neither is a safe target
+		if (rows.m_bad)
+			std::fill(std::begin(table.m_keys), std::end(table.m_keys), 0);
+		for (int i = begin; i < end; ++i) {
+			const auto key = table.m_keys[i];
+			const auto row = s_rectf::from_edges(view.m_left, y(i), view.m_right, y(i + 1));
+			const bool under = item.m_hovered && row.contains(state.m_pointer);
+			s_ui_paint face;
+			face.m_part = ui_part::item;
+			face.m_bounds = row;
+			face.m_enabled = item.m_enabled && key;
+			face.m_selected = key && key == selected;
+			face.m_hover = under && key ? 1.f : 0.f;
+			face.m_press = under && key && item.m_active && state.m_table_press[0] == key ? 1.f : 0.f;
+			state.paint(face);
+			const auto ink = !face.m_enabled ? ui_color::text_disabled : face.m_selected || under ? ui_color::text_primary : ui_color::text_secondary;
+			for (int j = 0; j < desc.m_count; ++j) {
+				const auto text = columns.cell(row, j, metrics.m_control_padding);
+				if (state.visible(text))
+					state.draw_text(0, text, source.m_cell(source.m_user, start + i, j), font, ink, desc.m_columns[j].m_align);
+			}
+		}
+	}
+}
+
+s_ui_table_result c_ui_context::table(c_ui_key key, uint64_t& selected, const s_ui_table_source& source, const s_ui_table_desc& desc) {
+	auto& state = *m_state;
+	if (!state.ready(key))
+		return {};
+	const uint64_t id = key.hash(state.m_scope_id), area = piece_id(id, ui_piece::body);
+	const auto& metrics = state.m_style.m_metrics;
+	const float pitch = state.snap(metrics.m_item);
+	if (desc.m_visible_rows < 1 || desc.m_visible_rows > ui_table_rows || !(pitch > 0.f && pitch <= 65536.f) ||
+		source.m_count < 0 || (source.m_count && (!source.m_key || !source.m_find || !source.m_cell))) {
+		state.report(ui_problem::bad_table, id, key);
+		return {};
+	}
+
+	const float inset = state.snap(metrics.m_border + list_padding);
+	const float height = pitch * static_cast<float>(desc.m_visible_rows + 1) + 2.f * inset;
+	const auto bounds = state.centred(state.place(height + 2.f * metrics.m_focus), height);
+	const float left = state.snap(bounds.m_left + inset), right = (std::max)(left, state.snap(bounds.m_right - inset));
+	const float top = state.snap(bounds.m_top + inset);
+	const auto header = s_rectf::from_edges(left, top, right, top + pitch);
+	const auto view = s_rectf::from_edges(left, header.m_bottom, right, header.m_bottom + pitch * static_cast<float>(desc.m_visible_rows));
+	const float lane = (std::min)(state.snap(metrics.m_scrollbar + 4.f), (right - left) * 0.5f);
+	s_table_columns columns;
+	if (!columns.arrange(state, desc, left, right - lane)) {
+		state.report(ui_problem::bad_table, id, key);
+		return {};
+	}
+	if (state.asks_width()) {
+		float width = 2.f * inset + metrics.m_scrollbar + 4.f;
+		for (int i = 0; i < desc.m_count; ++i) {
+			const auto& column = desc.m_columns[i];
+			width += column.m_width ? column.m_width : (std::max)(48.f, state.measure(column.m_label, { metrics.m_text_small, 600 }).m_x + 2.f * metrics.m_control_padding + metrics.m_icon);
+		}
+		state.ask_width(width);
+	}
+
+	const bool owned = state.touch(id, ui_entry::table, key) != nullptr;
+	const bool blocked = state.m_disabled || (state.m_popups.top() && state.m_popups.top() != state.m_layout.m_surface);
+	const auto* old = owned ? state.last_table(area) : nullptr;
+	if (owned && (blocked || !old))
+		state.discard_input(id);
+	s_ui_table_result result;
+	if (state.visible(bounds)) {
+		s_ui_paint face;
+		face.m_part = ui_part::list;
+		face.m_bounds = bounds;
+		face.m_enabled = !state.m_disabled;
+		state.paint(face);
+		face.m_part = ui_part::separator;
+		face.m_bounds = s_rectf::from_edges(left, header.m_bottom - metrics.m_border, right, header.m_bottom);
+		state.paint(face);
+	}
+	table_header(state, key, owned ? id : 0, desc, columns, header, blocked, result);
+
+	s_table_rows rows{ source };
+	int index = rows.find(selected);
+	const bool reveal = owned && old && !blocked && state.m_has_owned && read_table(state, id, rows, desc.m_visible_rows, index, result);
+	uint64_t value = selected;
+	if (reveal) {
+		if (const auto chosen = rows.key(index))
+			value = chosen;
+		else
+			result.m_activated = result.m_context = false;
+	}
+
+	s_ui_table_view table;
+	table.m_area = area;
+	table.m_enabled = owned && !blocked;
+	table.m_pitch = pitch;
+	table.m_limit = static_cast<double>((std::max)(source.m_count - desc.m_visible_rows, 0)) * pitch;
+	if (old) {
+		const int anchor = rows.find(old->m_anchor);
+		const int first = anchor >= 0 ? anchor : old->m_first;
+		// keep subpixel wheel travel while stationary, but move the row as it was shown
+		double offset = old->m_offset;
+		if (first != old->m_first || pitch != old->m_pitch || state.m_rescaled)
+			offset = (first + static_cast<double>(old->m_inset) / old->m_pitch) * pitch;
+		table.m_offset = std::clamp(offset + (blocked ? 0. : old->m_wheel), 0., table.m_limit);
+	}
+	if (index >= 0 && (!old || reveal)) {
+		const double row = static_cast<double>(index) * pitch;
+		table.m_offset = std::clamp(table.m_offset, row - (desc.m_visible_rows - 1.) * pitch, row);
+	}
+
+	auto* scope = state.open(ui_scope::scroll);
+	if (!scope) {
+		state.report(ui_problem::entries_full, id, key);
+		return result;
+	}
+	s_ui_item item;
+	{
+		const auto opened = state.hand_out();
+		if (owned) {
+			if (state.begin_scroll(area, key, view, 0.f, right - lane, &table))
+				scope->m_id = area;
+		} else {
+			state.m_renderer->push_clip_rect_f(view);
+			state.m_layout.m_clip.m_top = (std::max)(state.m_layout.m_clip.m_top, view.m_top);
+			state.m_layout.m_clip.m_bottom = (std::min)(state.m_layout.m_clip.m_bottom, view.m_bottom);
+		}
+		scope->m_has_clip = true;
+		item = state.add_item(scope->m_id ? id : 0, ui_role::table, view, view);
+		draw_table(state, item, table, columns, rows, desc, value);
+		if (item.m_id) {
+			if (rows.m_bad) {
+				table.m_anchor = 0;
+				value = selected;
+				result.m_activated = result.m_context = false;
+				state.discard_input(id);
+			}
+			state.m_tables.push_back(table);
+			if (reveal && item.m_show_focus && !rows.m_bad) {
+				auto target = state.m_records.back();
+				target.m_bounds.m_top = view.m_top + static_cast<float>(static_cast<double>(index) * pitch - table.m_offset);
+				target.m_bounds.m_bottom = target.m_bounds.m_top + pitch;
+				state.reveal(state.m_records, target);
+			}
+		}
+	}
+	if (rows.m_bad)
+		state.report(ui_problem::bad_table, id, key);
+	state.m_layout.m_named = item.m_id;
+	state.m_layout.m_named_bounds = bounds;
+	result.m_hovered = item.m_hovered;
+	result.m_focused = item.m_focused;
+	if (state.visible(bounds))
+		state.paint_focus(item, bounds);
+	if (item.m_id && selected != value) {
+		result.m_changed = result.m_committed = true;
+		selected = value;
+	}
+	return result;
+}
