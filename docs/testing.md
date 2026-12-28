@@ -72,7 +72,7 @@ reports an error of the desktop or the card, a `Present` fails or a device is lo
 - **Do not record "before" again.** Keep the traces of an accepted state with their `summary.json`. `native_dx12` and `native_hosted` compare a new run with them: `run BUILD --against KEPT --out NEW` checks the kept ones before it starts anything. Only a changed harness file needs one new recording.
 - **`native_hosted` in Debug only.** Its traces are byte for byte the same in both configurations. Run Release once before a release: only the optimizer can make a difference.
 - `fault_init_*` of `native_dx12` only after a change to setup code: they create 60 of its 162 windows.
-- Private desktops never show anything. Visible output needs `exe_demo` and eyes.
+- Private desktops never show anything. Visible checks need the user’s agreement and someone to inspect the result.
 
 ## Regression cases and acceptance gates
 
@@ -108,7 +108,7 @@ Existing evidence stays valid: the `core-p08-guard` anchor and `font_initializat
 
 ## UI cases
 
-292 cases, `ui_*`, all in [tests/README.md](../tests/README.md#ui-selectors). Most push real `c_input` events into a real `c_renderer` and `c_ui_context` on a recording
+307 cases, `ui_*` (290 without a window or device), all in [tests/README.md](../tests/README.md#ui-selectors). Most push real `c_input` events into a real `c_renderer` and `c_ui_context` on a recording
 CPU backend and check results and recorded draws. 17 (`ui_pixels_*`, `ui_look_*`) draw through hosted contexts on WARP and read pixels. They open no visible window and need no
 graphics card. `tests/header_checks.py` also compiles the program of the [README](../README.md#quick-start), between its
 `code:readme` comments; run it after a change to that program or to a call it uses. For a change in `flashgui/ui*` run all of them, and `tests/header_checks.py`, which also proves that a program without the UI links none of it, compiles the examples of the [UI guide](ui.md) and fails if its text differs from them.
@@ -132,7 +132,7 @@ On the tree with the UI (2026-12-23) the cases without window or device pass (Re
 | `exe_demo`, `hosted_demo` with this library | Built only |
 | `window_live_*` (10 cases: setters, close request, message hook, sent messages, fullscreen, pacing, refusals, child, fixed and borrowed windows) | Ten passed on 2026-12-24, hidden, after a wrong expectation in `window_live_messages` had been corrected. Real windows on the private desktop, but **no device**: their backend only records. The pure rules (`window_*`) and the pacing (`pace_*`) ran without a window |
 | `window_chain_*` (7 cases: frames, a new size and closing on both APIs, plain and transparent; on DX12 also a transparent window destroyed in an open frame, a shutdown without proof, a lost device) | Seven passed on 2026-12-24, Debug. Not run on a graphics card or in Release. Hidden windows with a swapchain on WARP, 8 in all |
-| `window_show_*` (8 cases) | Written and compiled only. **They open on the desktop of the user**, so they need `FGUI_SHOW=1` and one name each, see [tests/README.md](../tests/README.md#shown-cases) |
+| `window_show_*` (8 cases) | Seven passed on WARP on 2026-12-28, on `9191dd8` before the Notes redesign. `window_show_full_dx12` and graphics-card steps 9–10 remain open ([scope](handoff.md#december-28-integration)). **They open on the desktop of the user**, so they need `FGUI_SHOW=1` and one name each, see [tests/README.md](../tests/README.md#shown-cases) |
 
 **A case that creates a window of the library turns the pacing off** ([unpaced.h](../tests/unpaced.h)), unless it is about pacing: on a private desktop every window counts as covered and
 would make 10 frames per second.

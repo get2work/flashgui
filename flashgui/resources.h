@@ -91,6 +91,7 @@ namespace fgui {
 
 		// as long as it stays the same, every texture that was resolved is still the right one
 		uint64_t removals() const noexcept { return m_removals; }
+		uint64_t font_removals() const noexcept { return m_font_removals; }
 
 		static bool advance_generation(uint32_t& generation) noexcept {
 			if (generation == UINT32_MAX)
@@ -111,6 +112,8 @@ namespace fgui {
 			slot.m_kind = resource_kind::none;
 			slot.m_exhausted = !advance_generation(slot.m_generation);
 			++m_removals;
+			if constexpr (kind == resource_kind::font)
+				++m_font_removals;
 			return texture;
 		}
 
@@ -143,6 +146,7 @@ namespace fgui {
 		uint32_t m_capacity;
 		uint64_t m_owner = 0;
 		uint64_t m_removals = 0;
+		uint64_t m_font_removals = 0;
 		std::array<s_slot, texture_capacity> m_slots{};
 	};
 

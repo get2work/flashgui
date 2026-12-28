@@ -1038,6 +1038,130 @@ FGUI_TEST(draw_batch_ids) {
 	FGUI_CHECK(fixture.shot(goes_on).cmds.at(0).scissor == s_rect({ 0, 0, 90, 90 }) && fixture.shot(open).instances.empty());
 }
 
+FGUI_TEST(draw_batch_remove) {
+	c_fixture fixture;
+	c_draw_batch batch;
+	batch.push_clip(s_rectf::from_edges(0, 0, 80, 80));
+	const auto only = batch.add_quad(box(1, 1));
+	FGUI_CHECK(!batch.remove({}) && batch.remove(only) && batch.empty() && batch.size() == 0);
+	FGUI_CHECK(fixture.shot(batch).instances.empty());
+	const auto first = batch.add_quad(box(2, 2));
+	FGUI_CHECK(first != only && !batch.remove(only) && !batch.set_quad(only, {}) && !batch.set_visible(only, true));
+	FGUI_CHECK(fixture.shot(batch).cmds.at(0).scissor == s_rect({ 0, 0, 80, 80 }));
+	const auto label = batch.add_text("x", { L"Verdana", 12, { 10, 10 } });
+	FGUI_CHECK(batch.set_visible(label, false));
+	c_draw_batch copy(batch);
+	FGUI_CHECK(batch.remove(first) && batch.set_text(label, "y") && batch.set_visible(label, true));
+	FGUI_CHECK(copy.remove(label) && !copy.set_text(label, "z") && copy.set_quad(first, box(3, 3)));
+	const auto here = batch.add_quad(box(4, 4)), there = copy.add_quad(box(5, 5));
+	FGUI_CHECK(here != there && !copy.remove(here) && !batch.remove(there) && !batch.remove(first));
+	FGUI_CHECK(fixture.shot(copy).instances.at(0).pos.x == 3 && fixture.shot(batch).instances.at(1).pos.x == 4);
+	copy = batch;
+	c_draw_batch moved(std::move(batch));
+	FGUI_CHECK(!batch.remove(here) && moved.remove(label) && copy.remove(here) && !copy.remove(there));
+	FGUI_CHECK(moved.set_quad(here, box(6, 6)) && fixture.shot(moved).instances.at(0).pos.x == 6);
+	FGUI_CHECK(copy.set_text(label, "zz") && fixture.shot(copy).instances.size() == 2);
+	const auto added = moved.add_quad(box(7, 7));
+	FGUI_CHECK(added != only && !moved.remove(only) && !copy.remove(added));
+	batch = std::move(moved);
+	FGUI_CHECK(batch.remove(here) && !moved.remove(here) && batch.remove(added) && fixture.shot(batch).instances.empty());
+	batch.clear();
+	FGUI_CHECK(batch.add_quad(box(7, 7)) != first && !batch.remove(first) && !batch.remove(here));
+}
+
+FGUI_TEST(draw_batch_remove_replay) {
+	c_fixture fixture, other;
+	c_draw_batch batch;
+	const auto outer = s_rectf::from_edges(0, 0, 150, 100), inner = s_rectf::from_edges(10, 10, 220, 90);
+	const auto first = batch.add_quad(box(1, 1));
+	batch.push_clip(s_rectf::from_edges(0, 0, 80, 60));
+	batch.push_clip(inner);
+	const auto text = batch.add_text("x", { L"Verdana", 12, { 10, 10 } });
+	batch.pop_clip();
+	batch.pop_clip();
+	batch.push_clip(outer);
+	batch.push_clip(inner);
+	const auto last = batch.add_quad(box(20, 20));
+	const auto image = batch.add_image({ fixture.m_images[0], inner });
+	const auto waiting = batch.add_text("x", { L"No such family", 12 });
+	const auto during = fixture.shot([&](c_renderer& r) {
+		r.draw_batch(batch);
+		FGUI_CHECK(batch.missing_items() == 1 && batch.set_quad(last, box(30, 30)));
+		FGUI_CHECK(batch.set_text(text, "pending") && batch.set_quad(first, box(2, 2)));
+		FGUI_CHECK(batch.remove(text) && batch.remove(waiting) && batch.remove(image));
+		FGUI_CHECK(batch.size() == 2 && !batch.set_text(text, "x") && !batch.set_image(image, {}));
+		r.draw_batch(batch);
+	});
+	FGUI_CHECK(during.instances.size() == 6 && during.instances[1].shape_type == text_quad && during.instances[3].shape_type == image_quad);
+	FGUI_CHECK(!batch.missing_items() && during.instances[4].pos.x == 2 && during.instances[5].pos.x == 30);
+	FGUI_CHECK(during.cmds.back().scissor == s_rect({ 10, 10, 150, 90 }));
+	fixture.m_renderer.unload_image(fixture.m_images[0]);
+	fixture.m_renderer.unload_font(fixture.m_renderer.get_font(L"Verdana", 12));
+	batch.add_circle(box(40, 40));
+	batch.pop_clip();
+	batch.add_quad(box(50, 50));
+	batch.pop_clip();
+	batch.add_quad(box(60, 60));
+	for (auto* target : { &fixture, &other, &fixture }) {
+		const auto uploads = target->backend().m_uploads;
+		for (const float scale : scales) {
+			FGUI_CHECK(target->m_renderer.set_dpi_scale(scale) && batch.set_quad(last, box(30, 30)));
+			const auto expected = target->shot([&](c_renderer& r) {
+				r.draw_quad_desc(box(2, 2));
+				r.push_clip_rect_f(outer);
+				r.push_clip_rect_f(inner);
+				r.draw_quad_desc(box(30, 30));
+				r.draw_circle_desc(box(40, 40));
+				r.pop_clip_rect();
+				r.draw_quad_desc(box(50, 50));
+				r.pop_clip_rect();
+				r.draw_quad_desc(box(60, 60));
+			});
+			FGUI_CHECK(same(target->shot(batch), expected) && same(target->shot(batch), expected));
+			FGUI_CHECK(!batch.missing_items() && target->backend().m_uploads == uploads);
+		}
+	}
+}
+
+FGUI_TEST(draw_batch_remove_churn) {
+	c_fixture fixture;
+	c_draw_batch batch;
+	const auto anchor = batch.add_quad(box(1, 1));
+	const std::string long_text(4096, 'x');
+	const auto text = batch.add_text(long_text, { L"Verdana", 12, { 10, 10 } });
+	FGUI_CHECK(fixture.shot(batch).instances.size() == 1 + long_text.size());
+#ifdef _DEBUG
+	const size_t full = live_bytes();
+#endif
+	FGUI_CHECK(batch.remove(text));
+#ifdef _DEBUG
+	FGUI_CHECK(live_bytes() + long_text.size() <= full);
+#endif
+	FGUI_CHECK(fixture.shot(batch).instances.size() == 1);
+#ifdef _DEBUG
+	const size_t start = live_bytes();
+	FGUI_CHECK(start + long_text.size() * sizeof(s_shape_instance) <= full);
+#endif
+	c_batch_item previous;
+	for (int i = 0; i < 20000; ++i) {
+		batch.push_clip(s_rectf::from_edges(0, 0, 50, 50));
+		const auto fresh = batch.add_quad(box(3, 3));
+		if (i % 2)
+			batch.pop_clip();
+		FGUI_CHECK(!batch.remove(previous) && batch.size() == 2 && batch.set_quad(anchor, box(2, 2)));
+		if (i % 5 == 0)
+			FGUI_CHECK(fixture.shot(batch).instances.size() == 2);
+		FGUI_CHECK(batch.remove(fresh));
+		if (!(i % 2))
+			batch.pop_clip();
+		previous = fresh;
+	}
+	FGUI_CHECK(batch.size() == 1 && !batch.remove(text) && fixture.shot(batch).instances.at(0).pos.x == 2);
+#ifdef _DEBUG
+	FGUI_CHECK(live_bytes() < start + 256 * 1024);
+#endif
+}
+
 // what waits for the next draw is gone too
 FGUI_TEST(draw_batch_cleared) {
 	c_fixture fixture;

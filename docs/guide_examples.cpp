@@ -277,7 +277,7 @@ void draw_choices(fgui::c_ui_context& ui, s_choices& choices, fgui::image_handle
 
 struct s_values {
 	float m_gain = 0.f, m_near = 5.f, m_far = 40.f;
-	int m_columns = 12, m_copies = 1;
+	int m_columns = 12, m_copies = 1, m_first_page = 1, m_last_page = 12;
 };
 
 void draw_sliders(fgui::c_ui_context& ui, s_values& values) {
@@ -286,6 +286,7 @@ void draw_sliders(fgui::c_ui_context& ui, s_values& values) {
 	ui.slider("gain", "Gain", values.m_gain, { -12.f, 12.f, 0.5f, " dB" });
 	ui.slider("columns", "Columns", values.m_columns, { 1, 24 });
 	ui.range_slider("depth", "Depth", values.m_near, values.m_far, { 0.f, 100.f, 1.f, " m" });
+	ui.range_slider("pages", "Pages", values.m_first_page, values.m_last_page, { 1, 50 }); // two ints
 	ui.stepper("copies", "Copies", values.m_copies, { 1, 99 }); // minus, value, plus
 	//@end
 }
@@ -293,7 +294,7 @@ void draw_sliders(fgui::c_ui_context& ui, s_values& values) {
 void create(const std::string& name);
 
 struct s_fields {
-	std::string m_name, m_mail, m_search, m_new;
+	std::string m_name, m_mail, m_search, m_password, m_new;
 };
 
 void draw_fields(fgui::c_ui_context& ui, s_fields& fields) {
@@ -310,6 +311,10 @@ void draw_fields(fgui::c_ui_context& ui, s_fields& fields) {
 	search.m_hint = "Search";
 	search.m_live = true; // writes with every key
 	ui.text_field("search", {}, fields.m_search, search); // no label: the whole width
+
+	fgui::s_ui_text_field_desc password;
+	password.m_password = true;
+	ui.text_field("password", "Password", fields.m_password, password);
 
 	fgui::s_ui_text_field_desc short_name;
 	short_name.m_max_bytes = 24;

@@ -9,7 +9,7 @@ namespace {
 	constexpr int most_decimals = 6;
 	constexpr size_t number_limit = 64; // bytes that can be typed
 
-	int decimals_of(const s_ui_range& range) {
+	int decimals_of(const s_ui_number_range& range) {
 		if (range.m_decimals >= 0)
 			return (std::min)(range.m_decimals, most_decimals);
 		if (range.m_step <= 0.f)
@@ -22,18 +22,20 @@ namespace {
 	}
 }
 
-bool fgui::valid_range(const s_ui_range& range) noexcept {
+bool fgui::valid_range(const s_ui_number_range& range) noexcept {
+	if (range.m_exact)
+		return range.m_min < range.m_max && range.m_step > 0.;
 	return std::isfinite(range.m_min) && std::isfinite(range.m_max) && range.m_min < range.m_max && range.m_step >= 0.f && std::isfinite(range.m_step);
 }
 
 // nothing beyond the last point below the maximum
-double fgui::on_grid(double value, const s_ui_range& range) noexcept {
+double fgui::on_grid(double value, const s_ui_number_range& range) noexcept {
 	const double low = range.m_min, high = range.m_max, step = range.m_step;
 	if (!(value > low)) // nan too
 		return low;
 	if (step <= 0.)
 		return (std::min)(value, high);
-	const double last = std::floor((high - low) / step + 1e-4);
+	const double last = std::floor((high - low) / step + (range.m_exact ? 0. : 1e-4));
 	return (std::min)(low + (std::min)(std::round((value - low) / step), last) * step, high);
 }
 
@@ -51,7 +53,7 @@ int fgui::to_int(double value) noexcept {
 	return static_cast<int>(std::lround(value));
 }
 
-c_ui_number_text::c_ui_number_text(double value, const s_ui_range& range, bool with_unit) noexcept {
+c_ui_number_text::c_ui_number_text(double value, const s_ui_number_range& range, bool with_unit) noexcept {
 	const auto result = std::to_chars(m_text, m_text + digits, value, std::chars_format::fixed, decimals_of(range));
 	char* end = result.ec == std::errc{} ? result.ptr : m_text;
 	// no minus before a zero, also one that is only shown as such
@@ -62,11 +64,11 @@ c_ui_number_text::c_ui_number_text(double value, const s_ui_range& range, bool w
 	m_size = static_cast<size_t>(end - m_text);
 }
 
-float fgui::value_box_width(s_ui_state& state, const s_ui_range& range, const s_ui_font& font) {
+float fgui::value_box_width(s_ui_state& state, const s_ui_number_range& range, const s_ui_font& font) {
 	const auto& metrics = state.m_style.m_metrics;
 	float width = metrics.m_value_min;
 	if (valid_range(range))
-		for (const float limit : { range.m_min, range.m_max })
+		for (const double limit : { range.m_min, range.m_max })
 			width = (std::max)(width, state.measure(c_ui_number_text(limit, range).view(), font).m_x + 2.f * metrics.m_control_padding);
 	return width;
 }
@@ -140,11 +142,24 @@ void fgui::allow_typing(s_ui_state& state, const s_ui_item& item) {
 		state.m_records.back().m_keys |= keys_text;
 }
 
-c_ui_number_typing::c_ui_number_typing(s_ui_state& state, const s_ui_item& item, const s_ui_range& range, const s_rectf& low, const s_rectf& high, uint8_t count)
+c_ui_number_typing::c_ui_number_typing(s_ui_state& state, const s_ui_item& item, const s_ui_number_range& range, const s_rectf& low, const s_rectf& high, uint8_t count)
 	: m_state(state), m_item(item), m_range(range), m_boxes{ low, high }, m_count(count),
-	m_editor(state, item, low, { state.m_style.m_metrics.m_text }, { number_limit, true }) {
+	m_editor(state, item, low, { state.m_style.m_metrics.m_text }, { number_limit, count }) {
 	if (box() < m_count)
 		m_editor.look_at(view(box()));
+}
+
+void c_ui_number_typing::add_boxes() {
+	if (!m_item.m_id)
+		return;
+	allow_typing(m_state, m_item);
+	auto place = m_state.m_records.back();
+	m_state.m_records.back().m_flags |= record_drag;
+	place.m_flags &= ~record_tab_stop;
+	for (uint8_t i = 0; i < m_count; ++i) {
+		place.m_bounds = place.m_hit = m_boxes[i];
+		m_state.add_record(place);
+	}
 }
 
 s_rectf c_ui_number_typing::view(uint8_t box) const noexcept {
@@ -303,9 +318,19 @@ s_ui_result c_ui_context::range_slider(c_ui_key key, std::string_view label, flo
 	return result;
 }
 
+s_ui_result c_ui_context::range_slider(c_ui_key key, std::string_view label, int& low, int& high, const s_ui_int_range& range) {
+	s_ui_numbers numbers{ { static_cast<double>(low), static_cast<double>(high) }, 2, true };
+	const auto result = number_row(*m_state, key, label, numbers, range);
+	if (result.m_changed) {
+		low = to_int(numbers.m_values[0]);
+		high = to_int(numbers.m_values[1]);
+	}
+	return result;
+}
+
 // stepper ---------------------------------------------------------------------------------------------------------
 
-static s_ui_result stepper_row(s_ui_state& state, const c_ui_key& key, std::string_view label, s_ui_numbers& numbers, const s_ui_range& range) {
+static s_ui_result stepper_row(s_ui_state& state, const c_ui_key& key, std::string_view label, s_ui_numbers& numbers, const s_ui_number_range& range) {
 	if (!state.ready(key))
 		return {};
 
@@ -330,7 +355,7 @@ static s_ui_result stepper_row(s_ui_state& state, const c_ui_key& key, std::stri
 	const double before = numbers.m_values[0];
 	c_ui_number_drag drag(state, item, range, signs, numbers, result);
 	if (usable) {
-		allow_typing(state, item);
+		typing.add_boxes();
 		typing.begin(result);
 		if (state.m_has_owned)
 			for (const auto& event : state.m_events)

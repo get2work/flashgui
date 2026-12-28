@@ -60,8 +60,9 @@ namespace {
 		{ hex(0x0C0519), hex(0x130924), hex(0x1A0C2F), hex(0x251341), hex(0xF5F0FF), hex(0x37D29E), hex(0x061610), hex(0xDB5FFA) },
 		{ hex(0x070A0D), hex(0x0C1417), hex(0x0E181D), hex(0x1A282E), hex(0xE5EEF1), hex(0x37D29E), hex(0x061610), hex(0x7AC9EE) },
 		{ hex(0x10141D), hex(0x141820), hex(0x181D27), hex(0x222936), hex(0xE2E8F0), hex(0x60A5FA), hex(0x0A0E16), hex(0xDC80AD), true },
+		{ hex(0xEDF1F6), hex(0xF8FAFD), hex(0xFFFFFF), hex(0xE0E9F3), hex(0x172537), hex(0x124E97), hex(0xFFFFFF), hex(0x8A235A), true, true },
 	};
-	static_assert(std::size(palettes) == static_cast<size_t>(ui_preset::azure) + 1);
+	static_assert(std::size(palettes) == static_cast<size_t>(ui_preset::light) + 1);
 
 	// what was drawn with the second before the first existed
 	constexpr struct {
@@ -171,13 +172,31 @@ s_ui_theme fgui::make_theme(const s_ui_palette& palette) noexcept {
 		clear_up({ ui_color::surface_control_down });
 	}
 
-	// the same in every preset
-	theme[ui_color::blade] = {};
 	theme[ui_color::shadow] = { 0.f, 0.f, 0.f, 0.18f };
-	theme[ui_color::status_success] = hex(0x35D399);
-	theme[ui_color::status_warning] = hex(0xFACC15);
-	theme[ui_color::status_error] = hex(0xF87171);
-	theme[ui_color::status_info] = hex(0x60A5FA);
+	if (palette.m_light) {
+		// light surfaces need darker marks, also on selection and hover
+		set(ui_color::border_subtle, mix(window, ink, 0.215));
+		set(ui_color::border_control, mix(window, ink, 0.215));
+		set(ui_color::border_strong, mix(window, ink, 0.41));
+		set(ui_color::border_button, mix(window, ink, 0.3));
+		set(ui_color::border_check, mix(window, ink, 0.575));
+		set(ui_color::border_check_hot, mix(window, ink, 0.76));
+		set(ui_color::text_secondary, mix(canvas, ink, 0.805));
+		set(ui_color::text_muted, mix(canvas, ink, 0.74));
+		set(ui_color::text_disabled, mix(canvas, ink, 0.59));
+		set(ui_color::accent_deep, mix(accent, ink, 0.3));
+		set(ui_color::blade, ink);
+		theme[ui_color::status_success] = hex(0x085C3F);
+		theme[ui_color::status_warning] = hex(0x794400);
+		theme[ui_color::status_error] = hex(0xA22135);
+		theme[ui_color::status_info] = hex(0x124E97);
+	} else {
+		theme[ui_color::blade] = {};
+		theme[ui_color::status_success] = hex(0x35D399);
+		theme[ui_color::status_warning] = hex(0xFACC15);
+		theme[ui_color::status_error] = hex(0xF87171);
+		theme[ui_color::status_info] = hex(0x60A5FA);
+	}
 	return theme;
 }
 

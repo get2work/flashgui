@@ -55,6 +55,7 @@ namespace fgui {
 		uint64_t m_id = 0;    // 0: free
 		uint32_t m_frame = 0; // last call of its control
 		uint8_t m_box = 0;    // of a control with two
+		uint8_t m_number_boxes = 0;
 		s_ui_edit_text m_line;
 		std::string m_before; // the value it began with
 		std::vector<float> m_places; // where each byte begins and the line ends, from its start
@@ -63,6 +64,7 @@ namespace fgui {
 		float m_blink = 0.f;  // seconds since the last event
 		bool m_asleep = false; // the window lost the focus
 		bool m_changed = false; // by the user
+		bool m_password = false; // never hand this edit to a plain field
 		ui_selecting m_selecting = ui_selecting::none;
 		s_ui_span m_word;     // that a double click began with
 		vec2i m_aim;          // pointer at the last step of the selection, in pixels. at rest it selects nothing new

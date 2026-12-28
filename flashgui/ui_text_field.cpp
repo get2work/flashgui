@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ui_values.h"
+#include <array>
 #include <cmath>
 #include <optional>
 
@@ -8,6 +9,25 @@ using namespace fgui;
 namespace {
 	constexpr float least_field = 120.f;   // beside a label. also what a field asks for
 	constexpr float selecting_step = 0.03f; // seconds per unit while the pointer is held beyond an edge
+
+	constexpr auto masks = [] {
+		std::array<char, ui_edit_limit> text{};
+		for (auto& c : text)
+			c = '*';
+		return text;
+	}();
+
+	// the same units as append_line, also for a value too long to edit
+	std::string_view masked(std::string_view text) {
+		size_t count = 0;
+		for (size_t at = 0; at < text.size() && count < masks.size(); ++count) {
+			const bool cr = text[at] == '\r';
+			at = next_unit(text, at);
+			if (cr && at < text.size() && text[at] == '\n')
+				++at;
+		}
+		return { masks.data(), count };
+	}
 
 	bool same(vec2i a, vec2i b) { return a.x == b.x && a.y == b.y; }
 
@@ -107,6 +127,11 @@ c_ui_editor::c_ui_editor(s_ui_state& state, const s_ui_item& item, const s_rectf
 			m_edit = &edit;
 	if (!m_edit)
 		return;
+	if (m_edit->m_password != rules.m_password || m_edit->m_number_boxes != rules.m_number_boxes) {
+		close();
+		state.discard_input(item.m_id);
+		return;
+	}
 	m_edit->m_blink += state.m_elapsed;
 	if (state.m_rescaled)
 		m_edit->m_places_size = -1.f;
@@ -152,6 +177,8 @@ void c_ui_editor::open(std::string_view value, const s_ui_event* event) {
 	edit.m_id = m_item.m_id;
 	edit.m_frame = m_state.m_frame;
 	m_opened_by = event;
+	edit.m_password = m_rules.m_password;
+	edit.m_number_boxes = m_rules.m_number_boxes;
 	edit.m_before = value;
 	auto& text = edit.m_line.m_text;
 	text.clear();
@@ -159,7 +186,7 @@ void c_ui_editor::open(std::string_view value, const s_ui_event* event) {
 	edit.m_places.reserve(m_rules.m_limit + 1);
 	append_line(text, value, ui_broken::keep);
 	const bool by_tab = !event || event->m_opened != m_item.m_id || (event->m_input.m_type == input_event_type::key_down && event->m_input.m_key == VK_TAB);
-	edit.m_line.select(by_tab || m_rules.m_number ? 0 : text.size(), text.size());
+	edit.m_line.select(by_tab || m_rules.m_number_boxes ? 0 : text.size(), text.size());
 	edit.m_places_size = -1.f;
 	edit.m_scroll = edit.m_blink = 0.f;
 	edit.m_changed = edit.m_asleep = false;
@@ -197,7 +224,7 @@ bool c_ui_editor::typed(const s_ui_event& event) {
 		break;
 	case input_event_type::mouse_up:
 		if (edit.m_selecting != ui_selecting::none && !same(input.m_position, edit.m_aim))
-			drag_to(boundary_at(event.m_position.m_x));
+			drag_to(boundary_at(aimed_x(event)));
 		edit.m_selecting = ui_selecting::none;
 		break;
 	case input_event_type::key_down:
@@ -207,7 +234,7 @@ bool c_ui_editor::typed(const s_ui_event& event) {
 	case input_event_type::text: {
 		edit.m_selecting = ui_selecting::none;
 		char bytes[4];
-		const char32_t code = m_rules.m_number ? static_cast<char32_t>(number_char(input.m_codepoint)) : input.m_codepoint;
+		const char32_t code = m_rules.m_number_boxes ? static_cast<char32_t>(number_char(input.m_codepoint)) : input.m_codepoint;
 		changed = code && edit.m_line.insert(encode(code, bytes), m_rules.m_limit);
 		break;
 	}
@@ -259,14 +286,14 @@ bool c_ui_editor::key(const s_input_event& event) {
 	case 'C':
 	case 'X':
 		// what did not get there must not be gone
-		if (line.selection().empty() || !write_clipboard(m_state.m_config, line.selected()))
+		if (m_rules.m_password || line.selection().empty() || !write_clipboard(m_state.m_config, line.selected()))
 			return false;
 		return event.m_key == 'X' && line.erase_to(line.m_caret);
 	case 'V': {
 		std::string pasted, clean;
 		if (!read_clipboard(m_state.m_config, pasted))
 			return false;
-		if (m_rules.m_number)
+		if (m_rules.m_number_boxes)
 			clean = number_text(pasted);
 		else if (pasted.size() <= 2 * m_rules.m_limit) // a line break of two bytes becomes one
 			append_line(clean, pasted, ui_broken::replace);
@@ -275,6 +302,13 @@ bool c_ui_editor::key(const s_input_event& event) {
 	default:
 		return false;
 	}
+}
+
+// the text moves with the field, but does not stretch if the field gets wider
+float c_ui_editor::aimed_x(const s_ui_event& event) const noexcept {
+	if (m_rules.m_number_boxes || event.m_from.empty())
+		return event.m_position.m_x;
+	return event.m_aim.m_x + (m_item.m_bounds.m_left - event.m_from.m_left);
 }
 
 void c_ui_editor::press(const s_ui_event& event) {
@@ -292,17 +326,17 @@ void c_ui_editor::press(const s_ui_event& event) {
 
 	// a number is selected as a whole when it opens, and by a double click
 	const bool opens = m_opened_by == &event;
-	if (m_rules.m_number && (opens || twice)) {
+	if (m_rules.m_number_boxes && (opens || twice)) {
 		edit.m_line.select(0, edit.m_line.m_text.size());
 		return;
 	}
 	if (twice) {
-		edit.m_word = word_at(edit.m_line.m_text, unit_under(event.m_position.m_x));
+		edit.m_word = word_at(edit.m_line.m_text, unit_under(aimed_x(event)));
 		edit.m_line.select(edit.m_word.m_begin, edit.m_word.m_end);
 		edit.m_selecting = ui_selecting::words;
 		return;
 	}
-	edit.m_line.move_to(boundary_at(event.m_position.m_x), !opens && (input.m_modifiers & modifier_shift));
+	edit.m_line.move_to(boundary_at(aimed_x(event)), !opens && (input.m_modifiers & modifier_shift));
 	edit.m_selecting = ui_selecting::units;
 }
 
@@ -366,10 +400,11 @@ bool c_ui_editor::place_units() {
 		return true;
 	const std::string_view text = edit.m_line.m_text;
 	edit.m_places.assign(text.size() + 1, 0.f);
+	const float mask_width = m_rules.m_password ? unit_width(m_state, { masks.data(), 1 }, m_font) : 0.f;
 	float pen = 0.f;
 	for (size_t at = 0; at < text.size();) {
 		const size_t end = next_unit(text, at);
-		const float width = unit_width(m_state, text.substr(at, end - at), m_font);
+		const float width = m_rules.m_password ? mask_width : unit_width(m_state, text.substr(at, end - at), m_font);
 		if (width < 0.f)
 			return false;
 		std::fill(edit.m_places.begin() + at, edit.m_places.begin() + end, pen);
@@ -383,7 +418,7 @@ bool c_ui_editor::place_units() {
 
 float c_ui_editor::line_left() const noexcept {
 	const float spare = static_cast<float>(m_view.width()) - m_edit->m_places.back();
-	return m_view.m_left + (spare >= 0.f ? (m_rules.m_number ? spare * 0.5f : 0.f) : -m_edit->m_scroll);
+	return m_view.m_left + (spare >= 0.f ? (m_rules.m_number_boxes ? spare * 0.5f : 0.f) : -m_edit->m_scroll);
 }
 
 size_t c_ui_editor::boundary_at(float x) {
@@ -432,7 +467,8 @@ void c_ui_editor::draw() {
 
 	// from its start, so that a glyph lies on the same pixel whatever is scrolled
 	const auto end = std::upper_bound(places.begin(), places.end(), m_view.m_right - left);
-	draw_line(m_state, left, m_view, std::string_view(line.m_text).substr(0, static_cast<size_t>(end - places.begin())), m_font, ui_color::text_primary);
+	const auto visible = std::string_view(line.m_text).substr(0, static_cast<size_t>(end - places.begin()));
+	draw_line(m_state, left, m_view, m_rules.m_password ? masked(visible) : visible, m_font, ui_color::text_primary);
 
 	const UINT beat = GetCaretBlinkTime();
 	const float half = beat && beat != INFINITE ? static_cast<float>(beat) / 1000.f : 0.f;
@@ -482,10 +518,11 @@ s_ui_result c_ui_context::text_field(c_ui_key key, std::string_view label, std::
 	auto view = box;
 	view.m_left += metrics.m_control_padding;
 	view.m_right = (std::max)(view.m_right - metrics.m_control_padding, view.m_left);
-	const auto item = state.add_item(key, ui_role::text_field, box, box);
+	const auto item = state.add_item(key, ui_role::text_field, box, box, desc.m_password);
 	state.m_layout.m_named_bounds = places.m_whole;
 
 	s_ui_edit_rules rules;
+	rules.m_password = desc.m_password;
 	rules.m_limit = (std::min)(static_cast<size_t>(desc.m_max_bytes), ui_edit_limit);
 	c_ui_editor editor(state, item, view, font, rules);
 	if (item.m_id && !editor.edit() && value.size() > rules.m_limit) {
@@ -569,7 +606,7 @@ s_ui_result c_ui_context::text_field(c_ui_key key, std::string_view label, std::
 		if (editor.edit())
 			editor.draw();
 		else
-			state.draw_text(item.m_id, view, value, font, ink, ui_align::start);
+			state.draw_text(item.m_id, view, desc.m_password ? masked(value) : std::string_view(value), font, ink, ui_align::start);
 		state.draw_text(item.m_id, places.m_label, label, font, ink, ui_align::start);
 		state.paint_focus(item, box);
 	}

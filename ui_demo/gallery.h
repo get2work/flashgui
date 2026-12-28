@@ -51,6 +51,7 @@ struct s_values_page {
 	float m_opacity = 75.f, m_gain = -1.5f, m_free = 0.5f;
 	int m_columns = 12;
 	float m_near = 5.f, m_far = 40.f;
+	int m_first_page = 1, m_last_page = 12;
 	int m_row_height = 28;
 	float m_delay = 0.75f;
 	float m_level = 0.6f;
@@ -60,7 +61,7 @@ struct s_values_page {
 struct s_text_page {
 	std::string m_name = "Ada";
 	std::string m_mail;
-	std::string m_code;
+	std::string m_code, m_password;
 	std::string m_serial = "FG-2026-0417";
 	std::string m_search;
 	bool m_searched = false;

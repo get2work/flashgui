@@ -71,6 +71,23 @@ s_ui_popup* fgui::find_popup(s_ui_state& state, uint64_t id) noexcept {
 	return id && found != end ? found : nullptr;
 }
 
+// the pointer can move again after the popup closes. mark the drag's own last sample, even if it waits
+static void end_drag(s_ui_state& state) noexcept {
+	s_ui_event* last = nullptr;
+	for (auto* const events : { &state.m_events, &state.m_delayed })
+		for (auto& event : *events) {
+			const auto& input = event.m_input;
+			if (event.m_owner != state.m_press || input.m_button || (input.m_type != input_event_type::mouse_down && input.m_type != input_event_type::mouse_move))
+				continue;
+			if (!last || last->m_input.m_order < input.m_order)
+				last = &event;
+		}
+	if (last)
+		last->m_drag_end = true;
+	else if (state.m_drag.m_id == state.m_press) // the last movement was in a previous frame
+		state.m_drag.m_closed = true;
+}
+
 void fgui::close_popups(s_ui_state& state, uint32_t depth) noexcept {
 	auto& popups = state.m_popups;
 	if (depth >= popups.live())
@@ -84,9 +101,12 @@ void fgui::close_popups(s_ui_state& state, uint32_t depth) noexcept {
 						return true;
 		return false;
 	};
-	for (uint64_t* const held : { &state.m_press, &state.m_right_press })
-		if (*held && closes(*held))
-			*held = 0;
+	if (state.m_press && closes(state.m_press)) {
+		end_drag(state);
+		state.m_press = 0;
+	}
+	if (state.m_right_press && closes(state.m_right_press))
+		state.m_right_press = 0;
 	if (state.m_held_key && closes(state.m_key_owners[state.m_held_key])) {
 		// nor does anybody get the release of the keys
 		state.silence_keys(state.m_key_owners[std::exchange(state.m_held_key, uint8_t(0))]);

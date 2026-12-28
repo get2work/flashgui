@@ -25,10 +25,10 @@ No commits, pushes, history rewrites, releases, destructive cleanup, unrelated d
 
 ## Build and shaders - docs/build.md
 
-From repository root in cmd.exe. Every MSBuild invocation needs tool-level lock: "msbuild" (not a CLI switch); if unsupported, serialize via Core. Known-good whole-solution Debug baseline (historical exit 0, zero warnings; `x64\Debug\`):
+From repository root in cmd.exe. Every MSBuild invocation needs tool-level lock: "msbuild" (not a CLI switch); if unsupported, serialize via Core. Whole-solution Debug build (`x64\Debug\`), one project at a time with up to four compiler workers:
 
 ```bat
-"C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" flashgui.sln /t:Build /p:Configuration=Debug /p:Platform=x64 /p:VcpkgManifestInstall=false /p:ForceImportAfterCppProps=%CD%\_scratch\vcpkg_include.props
+"C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" flashgui.sln /m:1 /p:CL_MP=true /p:CL_MPCount=4 /t:Build /p:Configuration=Debug /p:Platform=x64 /p:VcpkgManifestInstall=false /p:ForceImportAfterCppProps=%CD%\_scratch\vcpkg_include.props
 ```
 
 The untracked _scratch\vcpkg_include.props adds vcpkg_installed\x64-windows-static\include so pch.h finds directx/d3dx12.h locally. Single .vcxproj: also pass `/p:SolutionDir=%CD%\` including trailing backslash. Adapt expansion for PowerShell. Register new sources and headers in .vcxproj and .vcxproj.filters; preserve configurations. Treat CMake as broken; exclude from verification except explicit repair or validation.

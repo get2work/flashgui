@@ -178,6 +178,7 @@
   <ItemGroup>
     <ClInclude Include="ansi_input.h" />
     <ClInclude Include="backend.h" />
+    <ClInclude Include="curves.h" />
     <ClInclude Include="dx11_backend.h" />
     <ClInclude Include="dx11_hosted_backend.h" />
     <ClInclude Include="dx11_pipeline.h" />
@@ -217,6 +218,7 @@
     <ClInclude Include="include\flashgui\window_desc.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="resources.h" />
+    <ClInclude Include="text_units.h" />
     <ClInclude Include="shaders\dx11_shaders.h" />
     <ClInclude Include="shaders\quad_ps.h" />
     <ClInclude Include="include\flashgui\ui.h" />
@@ -235,6 +237,7 @@
     <ClInclude Include="shaders\quad_vs.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="curves.cpp" />
     <ClCompile Include="draw_batch.cpp" />
     <ClCompile Include="dx11_backend.cpp" />
     <ClCompile Include="dx11_hosted_backend.cpp" />

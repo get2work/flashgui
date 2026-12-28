@@ -12,8 +12,8 @@ A small C++17 GUI library for Direct3D 11 and 12 on Windows, for tools, overlays
 
 | Feature | In short |
 | --- | --- |
-| **Controls** | Windows, layout, buttons, sliders, lists, trees, text fields, dialogs, tooltips and notices. Optional: [UI guide](docs/ui.md). |
-| **Themes** | Eight presets in two densities, your own palette, or your own painting of each part. |
+| **Controls** | Windows, layout, buttons, sliders and ranges (integer or floating point), lists, trees, text fields with optional masking, dialogs, tooltips and notices. Optional: [UI guide](docs/ui.md). |
+| **Themes** | Nine presets including Light, in two densities, your own palette, or your own painting of each part. |
 | **Custom windows** | Your own title bar, transparency, fullscreen: [windows of the library](docs/public_api.md#windows-of-the-library). |
 | **Frame limit** | `set_max_fps`, sleep until something changes, automatic slowdown when minimized or covered: [details](docs/public_api.md#frame-rate-and-slowdown). |
 | **Draw batches** | Record with `add_quad`, `add_text`, ..., replay with one `draw_batch` call: [details](docs/public_api.md#draw-batches). |
@@ -139,8 +139,8 @@ FlashGUI is in development. Much of it is tested without a window or on WARP, Mi
 [what has and has not run](docs/testing.md#ui-cases).
 
 - Optional UI: tried by hand in a real window on one graphics card; most checks use a recording backend.
-- Frame limit and slowdown: tried by hand there too. Own title bar, transparency and fullscreen: hidden windows on WARP only.
-- Draw batches and image parts have only run on a recording backend: no pixel of theirs has been checked.
+- Frame limit and slowdown: tried there too. Previous custom title bar, transparency and fullscreen: visible windows on WARP.
+- Redesigned Notes: CPU preview only. Draw batches and image parts: CPU tested; native pixel checks pending for this version.
 - Hosted rendering: mainly WARP, short offscreen runs on one graphics card. No performance figures.
 - Text covers U+0020 to U+00FF; other characters show as `?`. No shaping or wrapping in the renderer's `draw_text`.
 - Removing the GPU while work is queued can crash at release (seen on WARP): [details](docs/getting_started.md#known-limit-gpu-removal).

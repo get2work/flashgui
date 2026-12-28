@@ -2561,6 +2561,241 @@ FGUI_TEST(ui_click_before_close) {
 		}
 }
 
+namespace {
+	// the number below has to be saved first
+	struct s_waiting_popup {
+		s_bench m_bench;
+		c_ui_fixture& m_fixture = m_bench.m_fixture;
+		float m_value = 20.f, m_number = 5.f;
+		s_saver m_saved{ 20. }, m_typed{ 5. };
+		bool m_open = false;
+
+		s_waiting_popup(bool stepper, bool modal = false) {
+			m_bench.m_draw = [this, stepper, modal] {
+				auto& ui = m_bench.m_ui;
+				if (ui.button("open", "Open").m_activated || std::exchange(m_open, false))
+					ui.open_popup("popup");
+				s_ui_popup_desc desc;
+				desc.m_width = 360.f;
+				desc.m_modal = modal;
+				if (auto popup = ui.popup("popup", desc)) {
+					ui.button("first", "First");
+					m_saved.see(stepper ? ui.stepper("value", {}, m_value, hundred) : ui.slider("value", {}, m_value, hundred), m_value);
+					m_typed.see(ui.slider("number", {}, m_number, hundred), m_number);
+				}
+			};
+			m_bench.settle();
+			m_fixture.click(m_fixture.middle(ui_part::button));
+			m_bench.frame(4);
+			m_fixture.click(m_fixture.middle(ui_part::field, 1));
+			m_bench.frame();
+			m_bench.type("7");
+			m_bench.frame();
+			m_bench.type("7");
+		}
+
+		void frame(int count = 1) {
+			for (int i = 0; i < count; ++i) {
+				m_bench.frame();
+				FGUI_CHECK(m_number == 77.f && m_typed.m_saves == 1 && !m_bench.m_ui.output().m_lost_id);
+			}
+		}
+	};
+}
+
+// the last movement before the other button closes the popup, not the position of that button or a later movement
+FGUI_TEST(ui_waiting_drag_close) {
+	for (const bool apart : { true, false })
+		for (const bool reopen : { false, true }) {
+			if (apart && reopen)
+				continue;
+			s_waiting_popup test(false);
+			auto& fixture = test.m_fixture;
+			const auto down = on_track(fixture, 0.7f), last = on_track(fixture, 0.4f);
+			if (apart)
+				test.m_bench.frame();
+			fixture.down(down);
+			if (apart)
+				test.frame(2);
+			fixture.move(last);
+			if (apart)
+				test.frame();
+			fixture.down(nowhere, 1);
+			test.m_open = reopen;
+			if (apart)
+				test.frame();
+			fixture.move({ 0.f, 0.f });
+			test.frame();
+			if (!apart)
+				FGUI_CHECK(test.m_value == 20.f && !test.m_saved.m_saves);
+			fixture.up(nowhere, 1);
+			if (apart)
+				test.frame();
+			fixture.up(nowhere);
+			test.frame(4);
+			FGUI_CHECK(test.m_value == (reopen ? 20.f : 40.f) && test.m_saved.m_saves == !reopen && !test.m_saved.m_cancels);
+			FGUI_CHECK(test.m_bench.m_state.m_popups.m_count == (reopen ? 1u : 0u) && test.m_bench.free() && test.m_bench.m_state.m_delayed.empty());
+		}
+
+	// losing focus after the popup closed cannot undo the commit
+	s_waiting_popup test(false);
+	test.m_fixture.down(on_track(test.m_fixture, 0.7f));
+	test.m_fixture.move(nowhere);
+	test.m_fixture.down(nowhere, 1);
+	test.m_fixture.m_input.clear_for(input_cancel::focus_loss);
+	test.frame(4);
+	FGUI_CHECK(test.m_value == 100.f && test.m_saved.m_saves == 1 && !test.m_saved.m_cancels && test.m_bench.free());
+
+	// the last movement was in an earlier frame. only a loss before closure can cancel it
+	for (const bool loss_first : { false, true })
+		for (const bool reopen : { false, true }) {
+			s_waiting_popup split(false);
+			auto& fixture = split.m_fixture;
+			fixture.down(on_track(fixture, 0.7f));
+			split.frame(3);
+			fixture.move(on_track(fixture, 0.4f));
+			split.frame();
+			FGUI_CHECK(split.m_value == 40.f && !split.m_saved.m_saves && split.m_bench.m_state.m_drag.m_id);
+			if (loss_first)
+				fixture.m_input.clear_for(input_cancel::focus_loss);
+			fixture.down(nowhere, 1);
+			if (!loss_first)
+				fixture.m_input.clear_for(input_cancel::focus_loss);
+			split.m_open = reopen;
+			split.frame(4);
+			FGUI_CHECK(split.m_value == (loss_first ? 20.f : 40.f) && split.m_saved.m_saves == !loss_first && split.m_saved.m_cancels == (loss_first ? 1 : 0));
+			FGUI_CHECK(split.m_bench.m_state.m_popups.m_count == (reopen ? 1u : 0u) && split.m_bench.free() && split.m_bench.m_state.m_delayed.empty());
+		}
+
+	// an unreleased sign has no value to commit
+	s_waiting_popup sign(true);
+	const auto box = sign.m_fixture.part(ui_part::field).m_bounds;
+	sign.m_fixture.down({ box.m_right - 5.f, sign.m_fixture.middle(box).m_y });
+	sign.frame(3);
+	sign.m_fixture.down(nowhere, 1);
+	sign.m_fixture.m_input.clear_for(input_cancel::focus_loss);
+	sign.frame(4);
+	FGUI_CHECK(sign.m_value == 20.f && !sign.m_saved.m_saves && !sign.m_saved.m_cancels && sign.m_bench.free());
+
+	// the repeat comes before the popup closes, while the drag still owns the value
+	for (const bool escape : { false, true }) {
+		s_waiting_popup held(false);
+		auto& fixture = held.m_fixture;
+		fixture.click(on_track(fixture, 0.2f));
+		held.frame(2);
+		fixture.key_down(VK_RIGHT);
+		held.frame();
+		FGUI_CHECK(held.m_value == 21.f);
+		fixture.down(on_track(fixture, 0.7f));
+		fixture.move(on_track(fixture, 0.4f));
+		if (escape)
+			fixture.key(VK_ESCAPE);
+		fixture.key_down(VK_RIGHT, 0, true);
+		if (!escape)
+			fixture.down(nowhere, 1);
+		held.frame(3);
+		fixture.key_up(VK_RIGHT);
+		fixture.up(nowhere);
+		held.frame(3);
+		FGUI_CHECK(held.m_value == (escape ? 20.f : 40.f) && held.m_saved.m_saves == !escape && held.m_saved.m_cancels == (escape ? 1 : 0));
+		FGUI_CHECK(held.m_bench.free() && held.m_bench.m_state.m_popups.live() == (escape ? 1u : 0u));
+	}
+}
+
+FGUI_TEST(ui_waiting_caret) {
+	for (const bool twice : { false, true })
+		for (const bool apart : { true, false }) {
+			s_bench bench;
+			auto& fixture = bench.m_fixture;
+			std::string text = "one two three", other = "other";
+			float number = 5.f, width = 0.f;
+			bool swap = false;
+			bench.m_draw = [&] {
+				width = bench.m_ui.measure("one t").m_x;
+				if (swap)
+					bench.m_ui.text_field("other", {}, other);
+				bench.m_ui.text_field("text", {}, text);
+				bench.m_ui.slider("number", {}, number, hundred);
+			};
+			bench.settle();
+			const auto field = fixture.part(ui_part::field).m_bounds;
+			const s_pointf at(field.m_left + bench.m_ui.metrics().m_control_padding + width, fixture.middle(field).m_y);
+			fixture.click(fixture.middle(ui_part::field, 1));
+			bench.frame();
+			bench.type("77");
+			fixture.click(at);
+			if (twice)
+				fixture.click(at);
+			if (apart)
+				bench.frame(2);
+			swap = true;
+			bench.m_bounds.m_left -= 30.f;
+			bench.frame();
+			FGUI_CHECK(number == 77.f && bench.m_state.m_delayed.empty() == apart);
+			bench.frame();
+			bench.type("X");
+			bench.press(VK_RETURN);
+			FGUI_CHECK(text == (twice ? "one X three" : "one tXwo three") && other == "other" && bench.free());
+		}
+}
+
+FGUI_TEST(ui_waiting_popup_end) {
+	for (const bool stepper : { false, true })
+		for (const bool loss : { false, true })
+			for (const bool held : { false, true })
+				for (const bool modal : { false, true }) {
+					s_waiting_popup test(stepper, modal);
+					auto& fixture = test.m_fixture;
+					const auto box = fixture.part(ui_part::field).m_bounds;
+					const auto at = stepper ? s_pointf(box.m_right - 5.f, fixture.middle(box).m_y) : on_track(fixture, 0.7f);
+					fixture.down(at);
+					if (!held)
+						fixture.up(at);
+					if (loss)
+						fixture.m_input.clear_for(input_cancel::focus_loss);
+					else
+						fixture.key(VK_ESCAPE);
+					test.frame();
+					FGUI_CHECK(test.m_value == 20.f && !test.m_bench.m_state.m_delayed.empty());
+					if (held)
+						fixture.up(at);
+					test.frame(4);
+					FGUI_CHECK(test.m_value == (held ? 20.f : stepper ? 21.f : 70.f) && test.m_saved.m_saves == !held && test.m_saved.m_cancels == (held && !stepper));
+					FGUI_CHECK(test.m_bench.m_state.m_popups.m_count == ((loss ? modal : held) ? 1u : 0u) && test.m_bench.free() && test.m_bench.m_state.m_delayed.empty());
+				}
+}
+
+// a box really does take the keyboard. an arrow that is still down also gets Escape before the popup
+FGUI_TEST(ui_waiting_popup_keys) {
+	for (const bool stepper : { false, true })
+		for (const bool box : { false, true }) {
+			s_waiting_popup test(stepper);
+			auto& fixture = test.m_fixture;
+			const auto place = fixture.part(ui_part::field).m_bounds;
+			if (box) {
+				fixture.click(fixture.middle(place));
+				test.m_bench.type("33");
+				fixture.m_input.clear_for(input_cancel::focus_loss);
+				test.frame(3);
+				FGUI_CHECK(test.m_bench.editing() && test.m_bench.m_state.m_popups.live() == 1);
+			} else {
+				fixture.click(stepper ? s_pointf(place.m_left + 5.f, fixture.middle(place).m_y) : on_track(fixture, 0.7f));
+				fixture.key_down(VK_RIGHT);
+			}
+			fixture.key(VK_ESCAPE);
+			test.frame(4);
+			FGUI_CHECK(test.m_bench.free() && test.m_bench.m_state.m_popups.live() == 1 && test.m_saved.m_cancels == 1);
+			FGUI_CHECK(test.m_value == (box ? 20.f : stepper ? 19.f : 70.f) && test.m_saved.m_saves == !box);
+			if (!box) {
+				fixture.key_down(VK_RIGHT, 0, true);
+				fixture.key_up(VK_RIGHT);
+			}
+			fixture.key(VK_ESCAPE);
+			test.frame(3);
+			FGUI_CHECK(!test.m_bench.m_state.m_popups.m_count && test.m_saved.m_saves == !box && test.m_bench.free());
+		}
+}
+
 // a control that moves in the frame of a press still gets it where it was aimed, also when it acts a frame later. a box that was missed was
 // a press beside the end of the track
 FGUI_TEST(ui_press_moved) {

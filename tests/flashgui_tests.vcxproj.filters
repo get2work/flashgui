@@ -87,6 +87,9 @@
     <ClCompile Include="renderer_tests.cpp">
       <Filter>cases</Filter>
     </ClCompile>
+    <ClCompile Include="text_units_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
     <ClCompile Include="stats_tests.cpp">
       <Filter>cases</Filter>
     </ClCompile>
@@ -115,6 +118,9 @@
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="context_tests.cpp">
+      <Filter>cases</Filter>
+    </ClCompile>
+    <ClCompile Include="curve_tests.cpp">
       <Filter>cases</Filter>
     </ClCompile>
     <ClCompile Include="layer_tests.cpp">

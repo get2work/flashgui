@@ -566,7 +566,7 @@ fgui::render->draw_rounded_quad_desc(button);
   each `begin_frame`, falling back to 1; it does not change process DPI awareness. A valid `set_dpi_scale`
   reverts to a fixed scale. The scale is **frozen at `begin_frame`**: a change made mid-frame applies to the next
   frame, and `dpi_scale()` returns the frozen value. It affects descriptors, `push_clip_rect_f`, text descriptors
-  and `client_to_logical` only; legacy integer calls, `push_clip_rect` and `measure_text` are not scaled.
+  and client-to-logical or local conversions; legacy integer calls, `push_clip_rect` and `measure_text` are not scaled.
 - **Snap.** `pixel_snap::none` (default) keeps fractional device edges. `nearest` rounds scaled device edges and
   vertices with `floor(v + 0.5)`, so ties go toward positive infinity, before rotation. Lines with an odd
   rounded device width (`floor(width + 0.5)`) snap endpoints to pixel centres (`floor(v) + 0.5`); even widths
@@ -603,6 +603,60 @@ fgui::render->draw_rounded_quad_desc(button);
   `dpi_requests`, `dpi_input`, `dpi_geometry`, `dpi_text`, `dpi_text_invalid`, `descriptor_values` and
   `descriptor_rejection` in [renderer_tests.cpp](../tests/renderer_tests.cpp) check recorded instances through a
   recording backend, not both GPU backends.
+
+### Local triangles and picking (P05-001)
+
+**Explicit, render thread only.** Only `draw_local_triangle_desc` and `client_to_local` use the renderer's local
+transform stack. All earlier calls, including `draw_triangle_desc`, UI, text, batches and both clip calls, keep
+their own coordinates. `push_clip_rect_f` still takes **root** logical edges. There is no local clip API;
+a rotated or sheared clip is not approximated by a bounding box. Rebuild consumers with the new renderer layout.
+
+`fgui::s_affine2d` defaults to identity. Its double rows `(m_xx, m_xy, m_tx)` and `(m_yx, m_yy, m_ty)` multiply
+`(x, y, 1)` in logical space. Use `translation(x, y)`, `scale(x, y)` (negative mirrors) or `rotation(radians, pivot)`
+(clockwise, +y down, `T(pivot) R T(-pivot)`, origin by default). Factories just set coefficients. The following
+return `bool`, leaving `out` untouched on failure:
+
+- `parent.compose(child, out)` writes `parent(child(point))` to an `s_affine2d`. `inverse(out)` writes the reverse mapping.
+- `map(point, out)` takes and returns `s_pointf`. Values are checked before narrowing to float.
+- Nonfinite values, overflow and singular or poorly conditioned matrices fail. Divide the linear part by its
+  largest absolute entry: a zero divisor or an absolute determinant at most `1e-6` after division fails.
+
+`push_local_transform(child)` checks the child, the product with the current parent and its inverse. Pop only on
+`true`. Failure leaves the stack unchanged, including if growth throws `std::bad_alloc`. Each frame and each layer
+starts at identity. Extra pops stop there. `end_layer` restores the enclosing stack; `merge_layers` leaves it alone.
+Ending, abandoning or forgetting a frame discards the stack. Outside a drawable frame (including an empty target),
+push and picking return false; draw and pop do nothing.
+
+Drawing applies the product to all vertices before frozen DPI and optional device snapping, with the same limits and
+degeneracy checks as `draw_triangle_desc`. Picking uses the `client_to_logical` client/target ratio, rejects points
+outside the current half-open **device scissor**, then undoes DPI and the product. No pixel-centre offset or draw
+snap. On false the output is untouched. On true test local edges yourself, or use `s_rectf::contains`. At 150% with a
+1:1 target the example maps local `(2,3)` to client `(24,16.5)` and back.
+
+```cpp
+// using namespace fgui; call each frame, even when the pointer has left the clip
+void handle(c_renderer& r, bool& captured) {
+    const auto& mouse = r.input().state();
+    if (mouse.mouse_released[0])
+        captured = false;
+    if (!r.push_local_transform(s_affine2d::translation(20, 8)))
+        return;
+    if (r.push_local_transform(s_affine2d::scale(-2, 1))) {
+        s_pointf p;
+        const s_pointf client{ float(mouse.mouse_pos.x), float(mouse.mouse_pos.y) };
+        if (mouse.mouse_pressed[0] && mouse.mouse_down[0] && r.client_to_local(client, p) &&
+            p.m_x >= 0 && p.m_y >= 0 && p.m_x + p.m_y < 8)
+            captured = true;
+        r.draw_local_triangle_desc({ { 0, 0 }, { 8, 0 }, { 0, 8 } });
+        r.pop_local_transform();
+    }
+    r.pop_local_transform();
+}
+```
+
+`captured` is caller state, not OS capture. This frame snapshot example handles release independently of hit
+success. Use ordered input events when press, motion and release can arrive together. `layer_affine_input` in
+[layer_tests.cpp](../tests/layer_tests.cpp) exercises it with a CPU recording backend, not a window or GPU.
 
 <a id="layers"></a>
 
@@ -654,6 +708,9 @@ const auto status = panel.add_text("Offline", { L"Segoe UI", 16.f, { 12.f, 30.f 
 // in every frame, wherever a draw call could stand
 panel.set_text(status, online ? "Online" : "Offline"); // the same text again costs next to nothing
 renderer.draw_batch(panel, { 40.f, 80.f });            // the place of its origin, optionally an opacity
+
+// once, when the status line is no longer needed
+panel.remove(status);                                 // the next draw shows just the background and title
 ```
 
 **When it pays off, and when not**
@@ -670,16 +727,20 @@ renderer.draw_batch(panel, { 40.f, 80.f });            // the place of its origi
   outside of the clip are left out.
 - **Offset.** It is rounded to whole pixels, and the batch moves in one piece, so an edge or a text can lie up to one pixel beside where the same single draw would put it, at every scale, also at 1. Only a whole
   offset at scale 1 gives exactly the same. What has to stay glued to the content of a batch belongs into the batch.
-- **Changing.** `set_...` replaces one item, also between two draws of the same frame. To remove one, hide it with `set_visible`. `clear` removes all and keeps the memory; every id from
-  before is refused after it.
-- **Copies.** Ids made before a copy or an assignment are valid in both batches, each for its own item. Ids made after it belong only to the batch that made them, the other one refuses them (`false`).
+- **Changing.** `set_...` replaces one item, also between two draws of the same frame. `set_visible(id, false)` hides it but keeps its place and its id.
+- **Removing.** `remove(id)` drops one item, including its copied strings. It leaves earlier draws, other ids, paint order and open clips alone. `size()` includes hidden items but not removed ones.
+  `remove` and `set_...` return `false` for an empty, foreign or removed id. Removing can move later items in memory; for frequent changes prefer hiding and reusing one. `clear` removes
+  all items and clips and keeps the memory; every id from before is refused after it.
+- **Copies.** Ids made before a copy or an assignment are valid in both batches, each for its own item. Removing it in one leaves the other intact. Ids made after it belong only to the batch that made them, the other one refuses them (`false`).
 - **Clips.** `push_clip` and `pop_clip` of the batch hold for the items added in between and move with it. Its layer is the one you draw it in.
 - **It looks after itself.** Another DPI scale or renderer converts it again at the next draw, an unloaded font is built again. **An unloaded image is not**: its items draw nothing until
   `set_image` gives them a live one, also after a shutdown and a new `initialize`. `missing_items()` counts what had nothing to draw with in the last draw.
 - **Lifetime.** Any order is fine: fill it before the initialization, change or destroy it right after `draw_batch`, keep it through a shutdown. It holds no GPU memory.
 - **Threads.** One at a time. Filling needs no renderer, so a worker can fill one and hand it over with `std::move`.
 - **Two renderers in turn** convert everything each time. Give each its own copy.
-- **Exceptions.** `std::bad_alloc` leaves the batch as it was. From `draw_batch` it leaves the frame as it was too, and the next call goes on.
+- **Exceptions.** `std::bad_alloc` leaves the batch as it was. From `draw_batch` it leaves the frame as it was too, and the next call goes on. `add_...` and `push_clip` throw
+  `std::length_error` at the 32-bit item or clip limit. If the module exhausts its 32-bit list numbers, `add_...` on a batch needing a new number throws rather than reusing an id.
+- **Rebuild** the static library and its callers together for `remove`: the layout of `c_draw_batch` changed.
 - Not possible: scaling, turning or tinting a whole batch, layers or other batches inside, italic text. One very long text is one item, so add it line by line.
 
 ## Images, fonts and numeric handles
@@ -745,7 +806,7 @@ vec2f measure_text(std::string_view text, const wchar_t* font_family, int px_siz
   forms, surrogates and values above U+10FFFF no longer decode, so malformed
   input may measure and draw differently than before (for example, an overlong
   encoding is no longer a control character); valid text is unchanged. Drawing
-  and measurement share the decoder. No public API or ABI change. This is not a
+  and measurement share the decoder with the UI editor. This is not a
   shaping API. The DirectWrite atlas covers
   U+0020 through U+00FF. Missing/out-of-range characters use the `?` entry, not
   another face. No automatic kerning, ligatures, fallback runs or wrapping.
@@ -1053,9 +1114,9 @@ Everything that `ui.h` declares is built.
 | --- | --- | --- |
 | Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `shortcut_pressed`, `stats`, `problem` | |
 | Containers | `window`, `group`, `row`, `check_row`, `columns`, `scroll_area`, `popup`, `open_popup`, `close_popup`, `push_id`, `disabled` | |
-| Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper` (`float`, `int`), `range_slider`, `text_field`, `color_field`, `keybind`, `space` | |
+| Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper`, `range_slider` (`float`, `int`), `text_field`, `color_field`, `keybind`, `space` | |
 | Notices | `tooltip`, `notify`, `shortcut_text` | |
-| Look | `set_style`, `override_color`, `override_metric`, eight presets in two densities (`ui_style.h`) | |
+| Look | `set_style`, `override_color`, `override_metric`, nine presets in two densities (`ui_style.h`) | |
 | Your own controls | `item`, `button_behavior`, `slider_behavior`, `draw_text`, `measure`, `paint`, `paint_default` | |
 
 ### Rows, columns and areas
@@ -1084,10 +1145,13 @@ over all windows, whatever is called later. After it closes the focus goes back 
 
 - A slider, range slider or stepper is **one** Tab stop. A digit or Enter opens its value box, Enter takes the number, Escape drops it. The number goes to the
   nearest step inside of the range. A comma is a decimal point, so `1,000` is 1.
+- For `range_slider` with two `int` references use `s_ui_int_range{ min, max, step, unit }` with `min < max` and a positive step (default 1).
+  No `float` conversion of the limits. Space switches ends. The moving end cannot cross the other.
 - **A click waits one frame** if something typed in a control that you call later has to be saved first. The value is written in the frame of the click, what was clicked reports in the next one
   ([order](#ui-order)).
 - `text_field` edits a copy: Enter, Tab or a press elsewhere commits, Escape drops. Only Enter also gives `m_activated`, also with an unchanged text, so it can confirm a dialog. With `m_live` it writes at every key. A value longer than `m_max_bytes` is
   shown but cannot be edited.
+- `s_ui_text_field_desc::m_password` masks the value for display and disables copy and cut. It is **not secure storage**; see [Text](ui.md#text).
 - Copy and paste use the Windows clipboard, or your functions in `s_ui_config`. While something is typed, `output().m_wants_text` is true.
 
 ### Color and shortcuts
@@ -1207,6 +1271,10 @@ list, radio group, tabs or navigation it finds the row by its text; if that is g
 into a popup that closes later in the same frame still counts there, but not in a shortcut field, and not if the button is still held and the popup opens again in that frame. After a waiting click on a combo
 Escape closes the popup around it, not the list. If the scale changes, what was typed is kept and the waiting click still counts, but one on a track does not move the blade.
 
+In a text field a waiting click keeps its offset from the left edge, not a fraction of the width. Moving the field does not move the caret to another character if the text and its metrics stay the same.
+A slider drag that waits when its popup closes takes the last movement before it closed, or the press if there was none. A completed click on a track or stepper sign does not start typing:
+Escape can close the popup and losing focus closes loose popups. Escape cancels a still held press, drag or arrow key first. Losing focus keeps a dialog or a popup with a text edit open.
+
 `shortcut_pressed` does not wait either: a shortcut in the same frame as such a click is told before the click has acted.
 
 ### Output for the host
@@ -1251,8 +1319,9 @@ the UI.** Tab belongs to the UI from the start; a left click outside of the UI t
 ### Limits
 
 - Text is U+0020 to U+00FF in one font family. A text field has no undo, no IME window and moves by code points.
-- An `int` slider calculates in `float`: beyond 2^24 it does not reach every number.
+- Single-value sliders and steppers use `s_ui_range` even for `int`: `float` limits and steps can lose precision beyond 2^24.
 - Tooltips keep 512 bytes, notifications 512 of the text and 128 of the heading. Lists and combos look at their first 256 entries for their natural width.
+- The per-context text measurement cache uses 64-bit fingerprints, not retained strings. Under pressure it keeps recent entries and grows to at most 131,072 slots (65,536 entries). Further misses still measure without caching. A successful font unload invalidates measurements and wrapped notice layouts before reuse.
 - At most 32 windows, 64 open scopes and `s_ui_config::m_max_entries` (4096) controls. What does not fit is reported and does not react.
 - The UI follows the renderer's DPI scale and has none of its own. Each scale needs up to four font atlases, which stay until the renderer dies.
 - Serialize all calls with the renderer. No accessibility interface, no performance numbers yet.
@@ -1283,6 +1352,8 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
 - **Input events (P10-002.a, implemented and reviewed):** additive ([Input events](#input-events)). `c_input` and `c_context` are about 25 KB larger.
   **Migration:** rebuild every consumer, the linker does not notice an old object file.
 - **Optional UI (in development):** see [Optional UI](#ui). No core header or function changed for it, a program that does not use it notices nothing. `notify` has a fourth, optional parameter since slice S6.
+- **Opt-in controls and light look (implemented):** `make_theme(make_palette(ui_preset::light))` keeps light surfaces (`m_lifted`) and uses dark marks and status colors (`m_light`). Azure remains the default; earlier preset numbers are unchanged.
+  **Migration:** rebuild UI consumers. `s_ui_text_field_desc` and `s_ui_palette` each have another trailing bool, default false. Update structured bindings and use an explicit type when taking the address of `range_slider`, now overloaded.
 - **Look of the optional UI (2026-12-24): not additive.** Rebuild every consumer, `s_ui_theme`, `s_ui_palette` and `s_ui_metrics` grow and the linker does not notice an old object file.
   - **Another default look.** `default_ui_preset` is the new preset `ui_preset::azure`, before it was `slate`. The seven older presets have new colors too: darker, with quieter borders.
     **Migration:** for the old choice use `make_theme(make_palette(ui_preset::slate))`; the old colors themselves are gone.

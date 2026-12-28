@@ -74,7 +74,9 @@ namespace fgui {
 		record_tab_stop = 2, // also what a press can focus
 		record_press = 4,    // takes the buttons. without it a press on the record belongs to nobody
 		record_chrome = 8,   // of a container, wins over its content wherever it lies. Tab into the container starts behind it
-		record_arrows = 16   // neighbours with this flag and the same parent are one group for the arrow keys
+		record_arrows = 16,  // neighbours with this flag and the same parent are one group for the arrow keys
+		record_drag = 32,    // a track or a sign takes the focus but does not open the value box
+		record_password = 64
 	};
 
 	// one or more per control, window and scroll area, in call order. only one of an id is a tab stop. events go to those of
@@ -110,6 +112,8 @@ namespace fgui {
 		ui_ending m_ending = ui_ending::none;
 		bool m_inside = false; // mouse_up: over its owner
 		bool m_alone = false;  // key_up: of a modifier, and nothing else was pressed since its press
+		bool m_password = false; // the destination when routed, even when the event waits
+		bool m_drag_end = false; // last press or move before its popup closed
 
 		// a press or release that waits still means what it was aimed at, wherever that is by then
 		s_rectf m_from{};      // its owner as it was drawn, see hold_back
@@ -127,7 +131,10 @@ namespace fgui {
 		float m_down = 0.f;  // where the pointer went down
 		float m_left = 0.f, m_right = 0.f; // of the track that m_grab is for
 		bool m_moved = false; // a blade that was only touched keeps its value
+		bool m_closed = false; // a later loss of focus cannot cancel a drag whose popup has closed
 		uint8_t m_key = 0;
+		ui_role m_role = ui_role::none;
+		bool m_whole = false;
 	};
 
 	// gets every key and text event. for records with keys_text the router opens it by a press, Tab, Enter or text, and ends it
@@ -251,8 +258,8 @@ namespace fgui {
 
 		// id 0 gives an item that never reacts. hit is what takes the pointer, still without the clip. keys and flags come from the
 		// role, a control may change them in m_records.back() if the item has an id
-		s_ui_item add_item(uint64_t id, ui_role role, const s_rectf& bounds, const s_rectf& hit);
-		s_ui_item add_item(const c_ui_key& key, ui_role role, const s_rectf& bounds, const s_rectf& hit);
+		s_ui_item add_item(uint64_t id, ui_role role, const s_rectf& bounds, const s_rectf& hit, bool password = false);
+		s_ui_item add_item(const c_ui_key& key, ui_role role, const s_rectf& bounds, const s_rectf& hit, bool password = false);
 		void add_record(const s_ui_record& record); // fills in parent, surface, order and hit
 		bool visible(const s_rectf& bounds) const noexcept;
 
@@ -280,6 +287,7 @@ namespace fgui {
 		void order_windows() noexcept; // fixes the layers of this frame
 		s_ui_window* active_window() noexcept; // of those on the screen, for Tab. null: none
 		void settle_owners(); // end of the frame: whatever was not called loses pointer, keyboard and focus. then what the host gets
+		void discard_input(uint64_t id) noexcept; // the key now names an incompatible control
 		void release(uint64_t id) noexcept; // the same for one control, that is disabled
 		void set_focus(uint64_t id, bool by_keyboard) noexcept;
 		void move_focus(bool back); // Tab
@@ -324,6 +332,7 @@ namespace fgui {
 
 		// ui_text.cpp --------------------------------------------------------------------------------------------
 
+		void check_fonts() noexcept;
 		s_ui_font font(const s_ui_label_desc& desc) const noexcept;
 		s_pointf measure(std::string_view text, const s_ui_font& font);
 		// one line. if it had to be cut, the whole text is offered as the tooltip of the control
@@ -366,13 +375,16 @@ namespace fgui {
 		uint32_t m_max_entries = 0;
 		uint32_t m_entry_count = 0;
 		uint32_t m_full_frame = 0;  // making room was in vain
-		std::vector<s_ui_text_entry> m_texts; // the same
+		std::vector<s_ui_text_entry> m_texts; // open addressing, at most half full
 		uint32_t m_text_count = 0;
+		bool m_texts_swept = false;
+		uint64_t m_text_owner = 0, m_font_removals = 0;
 
 		std::vector<s_ui_record> m_records; // of this frame
 		std::vector<s_ui_record> m_last;    // of the last finished one
 		std::vector<s_ui_event> m_events;
 		size_t m_first_event = 0;  // the ones before are not from this frame's input
+		bool m_has_password_input = false;
 		bool m_has_owned = false;  // some event has a control as its owner, ended or opened something, or was a cancel
 		std::vector<s_ui_event> m_delayed; // for the next frame, see c_router::pass and postpone. bounded by begin_frame
 

@@ -54,7 +54,8 @@ namespace fgui {
 
 	struct s_ui_edit_rules {
 		size_t m_limit = ui_edit_limit;
-		bool m_number = false; // takes nothing else, stands in the middle, and is selected as a whole when it opens
+		uint8_t m_number_boxes = 0; // numbers are centred and selected as a whole when opened
+		bool m_password = false;
 	};
 
 	/*
@@ -84,6 +85,7 @@ namespace fgui {
 
 	private:
 		bool key(const s_input_event& event);
+		float aimed_x(const s_ui_event& event) const noexcept;
 		void press(const s_ui_event& event);
 		void drag_to(size_t at) noexcept;
 		void follow();
@@ -105,14 +107,27 @@ namespace fgui {
 
 	inline bool reported(const s_ui_result& result) noexcept { return result.m_committed || result.m_cancelled; }
 
-	bool valid_range(const s_ui_range& range) noexcept;
-	double on_grid(double value, const s_ui_range& range) noexcept; // that starts at the minimum
-	s_ui_range whole_range(const s_ui_range& range) noexcept;       // for an int. the whole numbers inside, maybe none
+	// the same grid for both controls, without sending integer limits through float
+	struct s_ui_number_range {
+		double m_min, m_max, m_step;
+		const char* m_unit;
+		int m_decimals;
+		bool m_exact; // integer bounds and step: no tolerance at the last grid point
+
+		s_ui_number_range(const s_ui_range& range) noexcept
+			: m_min(range.m_min), m_max(range.m_max), m_step(range.m_step), m_unit(range.m_unit), m_decimals(range.m_decimals), m_exact(false) {}
+		s_ui_number_range(const s_ui_int_range& range) noexcept
+			: m_min(range.m_min), m_max(range.m_max), m_step(range.m_step), m_unit(range.m_unit), m_decimals(0), m_exact(true) {}
+	};
+
+	bool valid_range(const s_ui_number_range& range) noexcept;
+	double on_grid(double value, const s_ui_number_range& range) noexcept; // that starts at the minimum
+	s_ui_range whole_range(const s_ui_range& range) noexcept; // for an int. the whole numbers inside, maybe none
 	int to_int(double value) noexcept;
 
 	class c_ui_number_text {
 	public:
-		c_ui_number_text(double value, const s_ui_range& range, bool with_unit = true) noexcept;
+		c_ui_number_text(double value, const s_ui_number_range& range, bool with_unit = true) noexcept;
 		std::string_view view() const noexcept { return { m_text, m_size }; }
 
 	private:
@@ -121,8 +136,8 @@ namespace fgui {
 		size_t m_size = 0;
 	};
 
-	// float limits as wide as they get, with the padding of a box
-	float value_box_width(s_ui_state& state, const s_ui_range& range, const s_ui_font& font);
+	// limits as wide as they get, with the padding of a box
+	float value_box_width(s_ui_state& state, const s_ui_number_range& range, const s_ui_font& font);
 
 	// the numbers of one control: one, or the two ends of a range that never cross
 	struct s_ui_numbers {
@@ -148,7 +163,7 @@ namespace fgui {
 	*/
 	class c_ui_number_drag {
 	public:
-		c_ui_number_drag(s_ui_state& state, const s_ui_item& item, const s_ui_range& range, const s_ui_number_places& places, s_ui_numbers& numbers, s_ui_result& result);
+		c_ui_number_drag(s_ui_state& state, const s_ui_item& item, const s_ui_number_range& range, const s_ui_number_places& places, s_ui_numbers& numbers, s_ui_result& result);
 		void take(const s_ui_event& event);
 		void finish();
 		bool active() const noexcept { return m_drag.m_id != 0; } // the pointer holds something
@@ -161,6 +176,7 @@ namespace fgui {
 		s_pointf aimed(const s_ui_event& event) const noexcept; // where a press or release was on the control when it was drawn
 
 	private:
+		ui_role role() const noexcept;
 		uint8_t blade_of(const s_ui_change& change) const noexcept;
 		uint8_t sign_at(s_pointf position) const noexcept;
 		uint8_t older_key(const s_ui_event& event) const noexcept;
@@ -175,7 +191,7 @@ namespace fgui {
 
 		s_ui_state& m_state;
 		const s_ui_item& m_item;
-		const s_ui_range& m_range;
+		s_ui_number_range m_range;
 		const s_ui_number_places& m_places;
 		s_ui_numbers& m_numbers;
 		s_ui_result& m_result;
@@ -186,16 +202,15 @@ namespace fgui {
 
 	/*
 	* @brief Typing into the one or two boxes of a control. They are places of the control like its track, with its id, so all of it is
-	* one Tab stop. For Enter and digits on the focused control its record needs keys_text, and with that the router also gives it the
-	* whole keyboard after Tab and after a press on the track. Until the end of the call those keys go on to the drag, then the keyboard
-	* is given back unless something is being typed.
+	* one Tab stop. For Enter and digits on the focused control its record needs keys_text. Only a press inside a box starts typing.
 	*/
 	class c_ui_number_typing {
 	public:
 		static constexpr uint8_t no_box = 2;
 
-		c_ui_number_typing(s_ui_state& state, const s_ui_item& item, const s_ui_range& range, const s_rectf& low, const s_rectf& high, uint8_t count);
+		c_ui_number_typing(s_ui_state& state, const s_ui_item& item, const s_ui_number_range& range, const s_rectf& low, const s_rectf& high, uint8_t count);
 
+		void add_boxes(); // right after add_item, for a track or a stepper with signs
 		void begin(s_ui_result& result); // before the first event
 		void take(const s_ui_event& event, s_ui_numbers& numbers, c_ui_number_drag& drag, s_ui_result& result); // for the drag as well
 		void finish(s_ui_numbers& numbers, s_ui_result& result);
@@ -214,7 +229,7 @@ namespace fgui {
 
 		s_ui_state& m_state;
 		const s_ui_item& m_item;
-		const s_ui_range& m_range;
+		s_ui_number_range m_range;
 		s_rectf m_boxes[2];
 		uint8_t m_count;
 		c_ui_editor m_editor;
@@ -223,5 +238,5 @@ namespace fgui {
 	void allow_typing(s_ui_state& state, const s_ui_item& item); // right after add_item
 
 	// slider and range slider. in ui_slider.cpp
-	s_ui_result number_row(s_ui_state& state, const c_ui_key& key, std::string_view label, s_ui_numbers& numbers, const s_ui_range& range);
+	s_ui_result number_row(s_ui_state& state, const c_ui_key& key, std::string_view label, s_ui_numbers& numbers, const s_ui_number_range& range);
 }

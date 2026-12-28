@@ -116,6 +116,7 @@ void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
 	m_in_frame = true;
 	m_exceptions = std::uncaught_exceptions();
 	++m_frame;
+	m_texts_swept = false;
 	m_records.clear();
 	m_layout = {};
 	m_scope_id = 0;
@@ -430,15 +431,15 @@ bool s_ui_state::visible(const s_rectf& bounds) const noexcept {
 	return !overlap(bounds, m_layout.m_clip).empty();
 }
 
-s_ui_item s_ui_state::add_item(const c_ui_key& key, ui_role role, const s_rectf& bounds, const s_rectf& hit) {
+s_ui_item s_ui_state::add_item(const c_ui_key& key, ui_role role, const s_rectf& bounds, const s_rectf& hit, bool password) {
 	const uint64_t id = key.hash(m_scope_id);
-	const auto item = add_item(touch(id, ui_entry::item, key) ? id : 0, role, bounds, hit);
+	const auto item = add_item(touch(id, ui_entry::item, key) ? id : 0, role, bounds, hit, password);
 	m_layout.m_named = item.m_id;
 	m_layout.m_named_bounds = bounds;
 	return item;
 }
 
-s_ui_item s_ui_state::add_item(uint64_t id, ui_role role, const s_rectf& bounds, const s_rectf& hit) {
+s_ui_item s_ui_state::add_item(uint64_t id, ui_role role, const s_rectf& bounds, const s_rectf& hit, bool password) {
 	++m_stats.m_items;
 	s_ui_item item;
 	item.m_id = id;
@@ -455,6 +456,16 @@ s_ui_item s_ui_state::add_item(uint64_t id, ui_role role, const s_rectf& bounds,
 	record.m_role = role;
 	record.m_keys = keys_of(role);
 	record.m_flags = record_press;
+	if (password)
+		record.m_flags |= record_password;
+	if (m_has_owned && (password || m_has_password_input)) {
+		// a previous edit can be gone while its next keystrokes are still queued
+		for (const auto& event : m_events)
+			if ((event.m_owner == id || event.m_opened == id) && event.m_password != password) {
+				discard_input(id);
+				break;
+			}
+	}
 	if (record.m_keys)
 		record.m_flags |= record_tab_stop;
 	if (item.m_enabled)

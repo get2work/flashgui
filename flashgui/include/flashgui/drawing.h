@@ -12,6 +12,33 @@ namespace fgui {
 		constexpr s_pointf(float x, float y) noexcept : m_x(x), m_y(y) {}
 	};
 
+	/*
+	* @brief Logical coordinates, identity by default. Each row multiplies (x, y, 1).
+	* The factories build coefficients. The checked calls reject nonfinite or nearly singular transforms
+	* (absolute determinant <= 1e-6 after dividing the linear part by its largest magnitude) and overflow.
+	* They return false without changing out, which may also be an input.
+	*/
+	struct s_affine2d {
+		double m_xx = 1., m_xy = 0., m_tx = 0.;
+		double m_yx = 0., m_yy = 1., m_ty = 0.;
+
+		static constexpr s_affine2d translation(double x, double y) noexcept { return { 1., 0., x, 0., 1., y }; }
+		static constexpr s_affine2d scale(double x, double y) noexcept { return { x, 0., 0., 0., y, 0. }; }
+
+		/*
+		* @param radians - clockwise on screen, y down.
+		* @param pivot - fixed point, the origin by default.
+		*/
+		static s_affine2d rotation(double radians, s_pointf pivot = {}) noexcept;
+
+		/*
+		* @brief Apply child first, then this transform.
+		*/
+		bool compose(const s_affine2d& child, s_affine2d& out) const noexcept;
+		bool map(s_pointf point, s_pointf& out) const noexcept;
+		bool inverse(s_affine2d& out) const noexcept;
+	};
+
 	struct s_rectf {
 		float m_left = 0.f, m_top = 0.f, m_right = 0.f, m_bottom = 0.f;
 

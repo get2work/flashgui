@@ -13,12 +13,12 @@ namespace {
 	constexpr uint8_t either_blade = 2;
 	constexpr uint8_t sign_minus = 3, sign_plus = 4;
 
-	double share(double value, const s_ui_range& range) {
-		return std::clamp((value - range.m_min) / (static_cast<double>(range.m_max) - range.m_min), 0., 1.);
+	double share(double value, const s_ui_number_range& range) {
+		return std::clamp((value - range.m_min) / (range.m_max - range.m_min), 0., 1.);
 	}
 
-	double value_at(double part, const s_ui_range& range) {
-		return on_grid(range.m_min + std::clamp(part, 0., 1.) * (static_cast<double>(range.m_max) - range.m_min), range);
+	double value_at(double part, const s_ui_number_range& range) {
+		return on_grid(range.m_min + std::clamp(part, 0., 1.) * (range.m_max - range.m_min), range);
 	}
 
 	// of the track, not limited to it
@@ -32,8 +32,8 @@ namespace {
 	}
 
 	// the value after one key, from the grid point that is shown
-	double stepped(double value, uint8_t key, const s_ui_range& range) {
-		const double step = range.m_step > 0.f ? range.m_step : (static_cast<double>(range.m_max) - range.m_min) / 100.;
+	double stepped(double value, uint8_t key, const s_ui_number_range& range) {
+		const double step = range.m_step > 0.f ? range.m_step : (range.m_max - range.m_min) / 100.;
 		const double shown = on_grid(value, range);
 		switch (key) {
 		case VK_LEFT:
@@ -49,9 +49,19 @@ namespace {
 	}
 }
 
-c_ui_number_drag::c_ui_number_drag(s_ui_state& state, const s_ui_item& item, const s_ui_range& range, const s_ui_number_places& places, s_ui_numbers& numbers, s_ui_result& result)
-	: m_state(state), m_item(item), m_range(range), m_places(places), m_numbers(numbers), m_result(result),
-	m_drag(state.take(state.m_drag, item.m_id)), m_step(state.take(state.m_step, item.m_id)) {
+c_ui_number_drag::c_ui_number_drag(s_ui_state& state, const s_ui_item& item, const s_ui_number_range& range, const s_ui_number_places& places, s_ui_numbers& numbers, s_ui_result& result)
+	: m_state(state), m_item(item), m_range(range), m_places(places), m_numbers(numbers), m_result(result) {
+	// signs, blades and held keys interpret the same fields differently. leave an incompatible change for settle_owners
+	const auto incompatible = [&](const s_ui_change& change) {
+		return item.m_id && change.m_id == item.m_id && (change.m_role != role() || change.m_whole != numbers.m_whole);
+	};
+	if (incompatible(state.m_drag) || incompatible(state.m_step)) {
+		state.discard_input(item.m_id);
+		return;
+	}
+	m_drag = state.take(state.m_drag, item.m_id);
+	m_step = state.take(state.m_step, item.m_id);
+
 	// the track moved under the pointer or changed its size, that is no movement. what the pointer moves in this frame still is, and
 	// what was less than a step is kept
 	const auto& track = places.m_track;
@@ -67,6 +77,12 @@ c_ui_number_drag::c_ui_number_drag(s_ui_state& state, const s_ui_item& item, con
 		cancel(m_drag);
 		cancel(m_step);
 	}
+}
+
+ui_role c_ui_number_drag::role() const noexcept {
+	if (!m_places.m_minus.empty())
+		return ui_role::stepper;
+	return m_numbers.m_count == 2 ? ui_role::range_slider : ui_role::slider;
 }
 
 // a step keeps its blade in m_down
@@ -185,8 +201,11 @@ uint8_t c_ui_number_drag::sign_at(s_pointf position) const noexcept {
 void c_ui_number_drag::cancel(s_ui_change& change) {
 	// a sign that is held changed nothing yet
 	if (change.m_id && (&change == &m_step || m_places.m_minus.empty())) {
-		if (blade_of(change) < either_blade)
-			m_numbers.m_values[blade_of(change)] = change.m_start;
+		const uint8_t blade = blade_of(change);
+		if (blade < either_blade) {
+			// the other end may have moved since the start of the edit
+			m_numbers.m_values[blade] = m_range.m_exact ? m_numbers.limited(blade, change.m_start) : change.m_start;
+		}
 		m_result.m_cancelled = true;
 	}
 	change = {};
@@ -296,7 +315,10 @@ void c_ui_number_drag::take(const s_ui_event& routed) {
 		return;
 	const auto& event = routed.m_input;
 	if (event.m_type == input_event_type::cancel) {
-		cancel(m_drag);
+		if (m_drag.m_closed && m_places.m_minus.empty())
+			commit(m_drag);
+		else
+			cancel(m_drag);
 		if (!ends_buttons_only(event.m_cancel))
 			cancel(m_step);
 	}
@@ -309,8 +331,16 @@ void c_ui_number_drag::take(const s_ui_event& routed) {
 
 	switch (event.m_type) {
 	case input_event_type::mouse_down:
-		if (!press(routed))
+		if (!press(routed)) {
 			postpone(m_state, m_item.m_id, &routed);
+			break;
+		}
+		[[fallthrough]];
+	case input_event_type::mouse_move:
+		if (routed.m_drag_end && m_drag.m_id && m_places.m_minus.empty()) {
+			follow(routed.m_position.m_x);
+			m_drag.m_closed = true; // still takes the repeats that came before the popup closed
+		}
 		break;
 	case input_event_type::mouse_up:
 		if (!m_drag.m_id)
@@ -363,17 +393,23 @@ void c_ui_number_drag::finish() {
 			commit(m_drag);
 		m_drag = {};
 	}
-	if (m_drag.m_id)
+	if (m_drag.m_id) {
+		m_drag.m_role = role();
+		m_drag.m_whole = m_numbers.m_whole;
 		m_state.m_next_drag = m_drag;
+	}
 	if (m_step.m_id && m_state.m_key_owners[m_step.m_key] == m_item.m_id)
 		m_state.m_held_key = m_step.m_key; // so that Escape finds it, also one that began with a repeat
 	else if (m_step.m_id && !waits(m_state, m_item.m_id))
 		end_step(); // its popup has closed as well
-	if (m_step.m_id)
+	if (m_step.m_id) {
+		m_step.m_role = role();
+		m_step.m_whole = m_numbers.m_whole;
 		m_state.m_next_step = m_step;
+	}
 }
 
-s_ui_result fgui::number_row(s_ui_state& state, const c_ui_key& key, std::string_view label, s_ui_numbers& numbers, const s_ui_range& range) {
+s_ui_result fgui::number_row(s_ui_state& state, const c_ui_key& key, std::string_view label, s_ui_numbers& numbers, const s_ui_number_range& range) {
 	if (!state.ready(key))
 		return {};
 
@@ -429,15 +465,8 @@ s_ui_result fgui::number_row(s_ui_state& state, const c_ui_key& key, std::string
 		state.m_records.back().m_keys |= keys_activate; // Space takes the other blade
 	state.m_layout.m_named_bounds = s_rectf::from_edges(row.m_left, row.m_top, row.m_right, hit.m_bottom); // with label and value
 	c_ui_number_typing typing(state, item, range, low_box, high_box, count);
-	if (usable && item.m_id) {
-		allow_typing(state, item);
-		for (int i = 0; i < count; ++i) {
-			auto place = state.m_records.back();
-			place.m_flags &= ~record_tab_stop;
-			place.m_bounds = place.m_hit = i ? high_box : low_box;
-			state.add_record(place);
-		}
-	}
+	if (usable)
+		typing.add_boxes();
 
 	auto result = state.look_at(item);
 	uint8_t used = 0, pointed = c_ui_number_typing::no_box;

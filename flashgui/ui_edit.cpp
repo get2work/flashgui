@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ui_edit.h"
+#include "text_units.h"
 #include <charconv>
 #include <cmath>
 
@@ -8,37 +9,13 @@ using namespace fgui;
 namespace {
 	constexpr char32_t broken_unit = 0xfffd;
 
-	// cuts broken sequences like decode_utf8 of the renderer, or the caret would stand elsewhere than the glyphs
-	char32_t decode(std::string_view text, size_t& at) noexcept {
-		const uint8_t lead = static_cast<uint8_t>(text[at++]);
-		if (lead < 0x80)
-			return lead;
-		if (lead < 0xc2 || lead > 0xf4)
-			return broken_unit;
-
-		uint8_t low = lead == 0xe0 ? 0xa0 : lead == 0xf0 ? 0x90 : 0x80;
-		uint8_t high = lead == 0xed ? 0x9f : lead == 0xf4 ? 0x8f : 0xbf;
-		const int extra = lead >= 0xf0 ? 3 : lead >= 0xe0 ? 2 : 1;
-		char32_t code = lead & (0x3f >> extra);
-		for (int i = 0; i < extra; ++i) {
-			const uint8_t next = at < text.size() ? static_cast<uint8_t>(text[at]) : 0;
-			if (next < low || next > high)
-				return broken_unit;
-			++at;
-			code = (code << 6) | (next & 0x3f);
-			low = 0x80;
-			high = 0xbf;
-		}
-		return code;
-	}
-
 	bool is_control(char32_t code) { return code < 0x20 || (code >= 0x7f && code < 0xa0); }
 	bool is_blank(char32_t code) { return is_control(code) || code == ' ' || code == 0xa0 || (code >= 0x2000 && code <= 0x200a) || code == 0x202f || code == 0x3000; }
 
 	enum class unit_kind : uint8_t { blank, word, sign };
 
 	unit_kind kind_at(std::string_view text, size_t at) noexcept {
-		const char32_t code = decode(text, at);
+		const char32_t code = detail::decode_utf8(text, at);
 		if (is_blank(code))
 			return unit_kind::blank;
 		if (code < 0x80)
@@ -68,7 +45,7 @@ namespace {
 size_t fgui::next_unit(std::string_view text, size_t at) noexcept {
 	if (at >= text.size())
 		return text.size();
-	decode(text, at);
+	detail::decode_utf8(text, at);
 	return at;
 }
 
@@ -108,7 +85,7 @@ void fgui::append_line(std::string& line, std::string_view text, ui_broken broke
 	line.reserve(line.size() + text.size());
 	for (size_t at = 0; at < text.size();) {
 		const size_t start = at;
-		const char32_t code = decode(text, at);
+		const char32_t code = detail::decode_utf8(text, at);
 		if (code == '\r' && at < text.size() && text[at] == '\n')
 			++at;
 		if (is_control(code))
@@ -130,7 +107,7 @@ std::string fgui::number_text(std::string_view text) {
 	std::string number;
 	bool ended = false;
 	for (size_t at = 0; at < text.size();) {
-		const char32_t code = decode(text, at);
+		const char32_t code = detail::decode_utf8(text, at);
 		if (const char known = number_char(code)) {
 			if (ended)
 				return {}; // neither 1e5 nor "1 5" is 15

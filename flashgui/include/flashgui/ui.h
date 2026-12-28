@@ -191,7 +191,7 @@ namespace fgui {
 
 	/*
 	* @brief Range of a slider or stepper. A value off the grid is shown on it, but only written when the user moves it. An int
-	* value moves by at least 1 and shows no decimals. Calculated in float, so beyond 2^24 not every whole number can be reached.
+	* value moves by at least 1 and shows no decimals. Float limits and steps can lose precision beyond 2^24.
 	*/
 	struct s_ui_range {
 		float m_min = 0.f;
@@ -210,11 +210,23 @@ namespace fgui {
 			: m_min(static_cast<float>(min)), m_max(static_cast<float>(max)), m_step(static_cast<float>(step)), m_unit(unit), m_decimals(decimals) {}
 	};
 
+	/*
+	* @brief Limits of an integer range slider. Minimum below maximum, positive steps from the minimum.
+	* Use distinct variables in ascending order. Space switches ends.
+	*/
+	struct s_ui_int_range {
+		int m_min = 0;
+		int m_max = 1;
+		int m_step = 1;
+		const char* m_unit = "";
+	};
+
 	struct s_ui_text_field_desc {
 		std::string_view m_hint{};
 		std::string_view m_error{};   // not empty: error border and this text below the field
 		uint32_t m_max_bytes = 256;   // at most 4096. a longer value is shown but cannot be edited
 		bool m_live = false;          // writes the value with every key, for a search field. escape still restores it
+		bool m_password = false;      // mask the value, no copy or cut. not secure storage
 	};
 
 	/*
@@ -430,6 +442,7 @@ namespace fgui {
 		s_ui_result slider(c_ui_key key, std::string_view label, float& value, const s_ui_range& range = {});
 		s_ui_result slider(c_ui_key key, std::string_view label, int& value, const s_ui_range& range);
 		s_ui_result range_slider(c_ui_key key, std::string_view label, float& low, float& high, const s_ui_range& range = {});
+		s_ui_result range_slider(c_ui_key key, std::string_view label, int& low, int& high, const s_ui_int_range& range);
 		s_ui_result stepper(c_ui_key key, std::string_view label, float& value, const s_ui_range& range);
 		s_ui_result stepper(c_ui_key key, std::string_view label, int& value, const s_ui_range& range);
 

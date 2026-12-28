@@ -2,6 +2,19 @@
 
 **Date:** 2026-12-21 · `5886689` plus the work committed on 2026-12-22, described below. [roadmap](roadmap.md) holds task status, [testing](testing.md) the acceptance rules, [tests/README.md](../tests/README.md) the commands. Updated 2026-12-22 for the merge in [Next steps](#next-steps) and 2026-12-23 for Phase 3 slice 1b. A line here records a run, not a guarantee for later edits. Detailed evidence lives in the linked documents and in ignored `_scratch/` (respect the no-repeat rule for the unpaced follow-up).
 
+## December 28 integration
+
+**2026-12-28: independently reviewed and checked on CPU.** This is not phase acceptance or GPU verification. On the integrated source before installation:
+
+- The full x64 solution built without warnings or errors in Debug and Release. Of 451 cases requiring neither window nor device, Debug passed all 451; Release passed 446 and skipped five that require the Debug heap. All 31 new cases and all 290 CPU UI cases passed in both configurations. The recording gallery passed 10,111 checks per configuration.
+- Both configurations passed checks for 18 public headers in two C++17 modes, 23 guide blocks, the README and nine expected rejections. Offline CMake packages passed 20 consumer runs (ten per CRT); the deliberate `/MD`–`/MT` mismatch failed as expected. These consumers render nothing.
+
+**Earlier runs and open checks:**
+
+- On `9191dd8`, visible steps 5–8 passed on WARP (seven cases). Visual checks included alpha and the transition to fullscreen. The Notes title bar and Save button changed after that run. Only a CPU preview of the redesign has been seen. The dedicated `window_show_full_dx12` case and graphics-card steps 9–10 have not run.
+- The preceding combined trial passed 443 CPU cases in Debug and 438 in Release with five debug-heap skips. Its recording gallery passed 10,043 checks per configuration. The controls trial on that source passed 41 selected Debug CPU cases.
+- **Atlas filter and test changes excluded.** The original `image_part_pixels_dx11` trial failed with a difference of 2 (limit 1). A diagnostic run with a **different fixture** failed at a clamped edge: 128 versus 126, expected 127, with no green in that pixel. The other six cases did not run. Neither result describes pixels from this integration. [Leave one transparent pixel between icons](public_api.md#image-parts) when scaling or drawing at fractional positions. Pixel comparisons on both APIs, batch uploads and card timing remain open.
+
 ## Current state
 
 - **Gate:** Phase 1 is conditionally accepted for behavior-preserving P02 only, by owner authorization ([decisions](decisions.md#2026-12-21--phase-1-conditionally-accepted-for-behavior-preserving-p02)). Not performance acceptance; no overhead figure exists. P01 parent is not closable. P04 is active (see the P04 entry); P03 scope per the next entries.

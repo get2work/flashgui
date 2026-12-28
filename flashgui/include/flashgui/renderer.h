@@ -157,6 +157,30 @@ namespace fgui {
 		void draw_triangle_desc(const s_triangle_desc& desc);
 
 		/*
+		* @param child - applied before the enclosing transform. Each frame and layer starts at identity.
+		* @brief Render thread only. Only draw_local_triangle_desc and client_to_local use this stack, never clips.
+		* @return false outside a drawable frame or for an invalid child, product or inverse. No push then or on allocation failure.
+		*/
+		bool push_local_transform(const s_affine2d& child);
+
+		/*
+		* @brief Undo one successful push in this frame and layer. Extra calls do nothing.
+		*/
+		void pop_local_transform() noexcept;
+
+		/*
+		* @param desc - local vertices, transformed before DPI and snapping. Either winding.
+		*/
+		void draw_local_triangle_desc(const s_triangle_desc& desc);
+
+		/*
+		* @param client - raw client pixels as for client_to_logical, without draw snapping.
+		* @param out - receives the local point on success. The caller tests the shape.
+		* @return false outside a drawable frame or its current half-open device scissor, or on conversion failure.
+		*/
+		bool client_to_local(s_pointf client, s_pointf& out) const noexcept;
+
+		/*
 		* @param desc - a live image from this renderer, directed bounds, straight tint and optionally a part of the image.
 		* @brief Draw the image or that part, mirrored on each reversed axis.
 		*/
@@ -211,13 +235,13 @@ namespace fgui {
 
 		/*
 		* @param order - what follows lies above lower orders. Equal orders keep their call order.
-		* @brief Starts with the whole target as clip. Layers can nest, the outer order does not limit the inner one. Draws
+		* @brief Starts with a full clip and identity transform. Layers nest, the outer order does not limit the inner one. Draws
 		* before the first layer stay below all. Ignored where draws are. std::bad_alloc leaves everything as it was.
 		*/
 		void begin_layer(uint32_t order);
 
 		/*
-		* @brief Goes on in the enclosing layer, or in order 0, with the clips from before begin_layer. An extra call does
+		* @brief Goes on in the enclosing layer, or in order 0, restoring clips and local transforms. An extra call does
 		* nothing. After std::bad_alloc the layer is still open.
 		*/
 		void end_layer();
@@ -336,6 +360,9 @@ namespace fgui {
 		c_renderer(std::unique_ptr<c_backend> backend, c_window* target, c_input& source, s_context_config config);
 		c_window* target_window() const noexcept; // null for a destroyed one if the backend knows, ask again after each call to it
 		void update_target_rect();
+		bool map_client(s_pointf client, const s_rect* clip, double& x, double& y) const noexcept;
+		bool local_frame() const noexcept;
+		size_t local_root() const noexcept;
 		void push_instance(const s_shape_instance& instance, texture_handle texture = 0);
 		void record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation);
 		void start_run(uint32_t order);
@@ -374,9 +401,15 @@ namespace fgui {
 		s_rect m_target_rect; // whole render target, the scissor while no clip is pushed
 		std::vector<s_rect> m_clip_stack; // each entry is already intersected with the one below it, a layer's first is the target
 
+		struct s_transform {
+			s_affine2d m_forward, m_inverse;
+		};
+		std::vector<s_transform> m_transforms;
+
 		struct s_layer {
 			uint32_t m_order;
 			size_t m_clips; // of the enclosing layer
+			size_t m_transforms;
 		};
 		std::vector<s_layer> m_layers; // open ones
 

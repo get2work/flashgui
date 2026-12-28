@@ -77,9 +77,10 @@ namespace fgui {
 		s_color m_canvas{}, m_sidebar{}, m_surface{}, m_raised{};
 		s_color m_ink{}, m_accent{}, m_accent_ink{}, m_accent_second{};
 		bool m_lifted = false; // the first four as given, with lighter headers. otherwise they get darker, and the headers navy
+		bool m_light = false;  // dark marks and status colors for light surfaces
 	};
 
-	enum class ui_preset : uint8_t { slate, vermilion, basalt, cinder, tundra, nebula, mint, azure };
+	enum class ui_preset : uint8_t { slate, vermilion, basalt, cinder, tundra, nebula, mint, azure, light };
 	constexpr ui_preset default_ui_preset = ui_preset::azure;
 
 	s_ui_palette make_palette(ui_preset preset) noexcept;

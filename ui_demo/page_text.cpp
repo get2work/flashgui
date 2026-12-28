@@ -31,6 +31,11 @@ static void draw_fields(c_ui_context& ui, s_gallery& gallery) {
 	code.m_max_bytes = 8;
 	note(gallery, "Short code", ui.text_field("code", "Short code", page.m_code, code));
 
+	s_ui_text_field_desc password;
+	password.m_password = true;
+	password.m_hint = "Sample only";
+	note(gallery, "Password", ui.text_field("password", "Password", page.m_password, password));
+
 	auto off = ui.disabled(true, "The serial number cannot be changed");
 	ui.text_field("serial", "Serial number", page.m_serial);
 }

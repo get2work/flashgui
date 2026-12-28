@@ -13,8 +13,8 @@ static constexpr const char* scale_names[] = { "As the monitor", "100 %", "125 %
 static constexpr float scales[] = { 0.f, 1.f, 1.25f, 1.5f, 1.75f, 2.f };
 static constexpr const char* limit_names[] = { "None", "30 per second", "60 per second", "120 per second", "144 per second", "240 per second" };
 static constexpr float limits[] = { 0.f, 30.f, 60.f, 120.f, 144.f, 240.f };
-static constexpr const char* theme_names[] = { "Azure", "Slate", "Vermilion", "Basalt", "Cinder", "Tundra", "Nebula", "Mint" };
-static constexpr ui_preset themes[] = { default_ui_preset, ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint };
+static constexpr const char* theme_names[] = { "Azure", "Slate", "Vermilion", "Basalt", "Cinder", "Tundra", "Nebula", "Mint", "Light" };
+static constexpr ui_preset themes[] = { default_ui_preset, ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint, ui_preset::light };
 static_assert(std::size(themes) == std::size(theme_names));
 
 float frame_limit(const s_settings_page& page) { return limits[page.m_limit]; }
@@ -71,7 +71,7 @@ static bool draw_theme(c_ui_context& ui, s_gallery& gallery) {
 
 	auto& page = gallery.m_settings;
 	bool changed = false;
-	if (note(gallery, "Theme", ui.list_box("theme", page.m_theme, theme_names, 8)).m_changed) {
+	if (note(gallery, "Theme", ui.list_box("theme", page.m_theme, theme_names, static_cast<int>(std::size(themes)))).m_changed) {
 		page.m_accent = make_palette(themes[page.m_theme]).m_accent;
 		changed = true;
 	}

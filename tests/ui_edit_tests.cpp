@@ -3,6 +3,7 @@
 #include "../flashgui/ui_values.h"
 
 #include <algorithm>
+#include <climits>
 #include <crtdbg.h>
 #include <cstdio>
 #include <cstring>
@@ -413,6 +414,119 @@ FGUI_TEST(ui_field_mouse) {
 	std::printf("a second beyond the edge: %zu and %zu units\n", reached[0], reached[1]);
 	FGUI_CHECK(reached[0] > 25 && reached[0] < 40 && near_to(static_cast<double>(reached[0]), static_cast<double>(reached[1]), 2.));
 	fixture.m_elapsed = 1.f / 60.f;
+}
+
+namespace {
+	void check_password_wait(bool password, bool switch_kind) {
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		s_ui_text_field_desc desc;
+		desc.m_password = password;
+		std::string value;
+		const auto draw = [&] { stage.show([&] { stage.m_ui.text_field("p", {}, value, desc); }); };
+		fixture.settle(draw);
+		fixture.key(VK_TAB);
+		fixture.frame(draw);
+		FGUI_CHECK(stage.edit());
+		fixture.key(VK_RETURN);
+		stage.type("abc");
+		fixture.key('A', modifier_ctrl);
+		fixture.key('C', modifier_ctrl);
+		fixture.frame(draw);
+		FGUI_CHECK(!stage.edit() && !stage.m_state.m_delayed.empty());
+		desc.m_password = password != switch_kind;
+		fixture.frame(draw);
+		if (switch_kind) {
+			FGUI_CHECK(!stage.m_clipboard.m_writes && !stage.edit() && !stage.m_ui.output().m_wants_text);
+			FGUI_CHECK(!glyphs(fixture, fixture.part(ui_part::field).m_bounds));
+		} else {
+			FGUI_CHECK(stage.selected() == "abc" && stage.m_clipboard.m_writes == !password);
+		}
+		fixture.key(VK_RETURN);
+		fixture.frame(draw);
+		FGUI_CHECK(value == (switch_kind ? "" : "abc"));
+	}
+}
+
+FGUI_TEST(ui_password_wait) {
+	check_password_wait(true, false);
+	check_password_wait(true, true);
+}
+
+FGUI_TEST(ui_plain_wait) {
+	check_password_wait(false, false);
+	check_password_wait(false, true);
+}
+
+FGUI_TEST(ui_password) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	s_ui_text_field_desc desc;
+	std::string value = "****";
+	const auto draw = [&] { stage.show([&] { stage.m_ui.text_field("p", {}, value, desc); }); };
+	stage.learn(value);
+	fixture.settle(draw);
+	const auto glyph_places = [&] {
+		std::vector<float> places;
+		const auto bounds = fixture.part(ui_part::field).m_bounds;
+		for (const auto& shape : fixture.m_backend->m_list.instances)
+			if (shape.shape_type == text_quad && bounds.contains({ shape.pos.x + shape.size.x * 0.5f, shape.pos.y + shape.size.y * 0.5f }))
+				places.insert(places.end(), { shape.pos.x, shape.uv.x, shape.uv.y, shape.uv.z, shape.uv.w });
+		return places;
+	};
+	const auto stars = glyph_places();
+	desc.m_password = true;
+	const std::string original = "W\xc3\xa4\xf0\x9f\x98\x80i";
+	value = original;
+	fixture.frame(draw);
+	FGUI_CHECK(stars.size() == 20 && glyph_places() == stars && stage.m_ui.stats().m_measured == 0);
+	fixture.key(VK_TAB);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.selected() == original && glyph_places() == stars);
+	FGUI_CHECK(near_to(stage.edit()->m_places[3], stage.m_widths[2]) && near_to(stage.edit()->m_places[7], stage.m_widths[3]));
+	fixture.click(stage.before(2));
+	fixture.key(VK_RIGHT, modifier_shift);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.selected() == "\xf0\x9f\x98\x80");
+	fixture.key('C', modifier_ctrl);
+	fixture.key('X', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.m_clipboard.m_writes == 0 && stage.selected() == "\xf0\x9f\x98\x80");
+	stage.m_clipboard.m_text = "x";
+	fixture.key('V', modifier_ctrl);
+	fixture.key(VK_RETURN);
+	fixture.frame(draw);
+	FGUI_CHECK(value == "W\xc3\xa4xi" && glyph_places() == stars);
+
+	desc.m_live = true;
+	fixture.click(stage.box());
+	fixture.key('A', modifier_ctrl);
+	stage.type("a");
+	fixture.frame(draw);
+	FGUI_CHECK(value == "a");
+	fixture.key(VK_ESCAPE);
+	fixture.frame(draw);
+	FGUI_CHECK(value == "W\xc3\xa4xi" && glyph_places() == stars);
+
+	// changing to a plain field must not give it a pending edit
+	desc.m_live = false;
+	fixture.click(stage.box());
+	fixture.key('A', modifier_ctrl);
+	stage.type("test");
+	fixture.frame(draw);
+	FGUI_CHECK(stage.edit() && glyph_places() == stars);
+	desc.m_password = false;
+	value.clear();
+	fixture.frame(draw);
+	FGUI_CHECK(!stage.edit() && glyph_places().empty());
+	desc.m_password = true;
+
+	// too long to edit, cut off and under the pointer
+	value.assign(5000, 'W');
+	fixture.move(stage.box());
+	fixture.frame(draw);
+	const auto& tip = stage.m_state.m_tip;
+	FGUI_CHECK(!stage.edit() && tip.m_size && std::string_view(tip.m_text, tip.m_size).find_first_not_of('*') == std::string_view::npos);
 }
 
 FGUI_TEST(ui_field_clipboard) {
@@ -1348,6 +1462,189 @@ FGUI_TEST(ui_drag_and_keys) {
 	FGUI_CHECK(value == 50.f && !trace.m_committed);
 }
 
+namespace {
+	enum class number_kind { stepper, slider, range, int_range };
+
+	void check_number_swap(number_kind from, number_kind to, bool keyboard = false, bool move_now = false) {
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		auto& ui = stage.m_ui;
+		auto kind = from;
+		int step = 12, single = 50, low = 20, high = 80;
+		float left = 25.f, right = 75.f;
+		s_ui_result result;
+		const auto draw = [&] {
+			stage.show([&] {
+				switch (kind) {
+				case number_kind::stepper: result = ui.stepper("n", {}, step, { 0, 100 }); break;
+				case number_kind::slider: result = ui.slider("n", {}, single, { 0, 100 }); break;
+				case number_kind::range: result = ui.range_slider("n", {}, left, right, { 0, 100, 1 }); break;
+				case number_kind::int_range: result = ui.range_slider("n", {}, low, high, { 0, 100 }); break;
+				}
+			});
+		};
+		fixture.settle(draw);
+		if (keyboard) {
+			fixture.key(VK_TAB);
+			fixture.frame(draw);
+			if (from == number_kind::range || from == number_kind::int_range)
+				fixture.key(VK_SPACE);
+			fixture.key_down(VK_RIGHT);
+		} else if (from == number_kind::stepper) {
+			const auto box = fixture.part(ui_part::field).m_bounds;
+			fixture.down({ box.m_right - 6.f, fixture.middle(box).m_y });
+		} else {
+			fixture.down(fixture.middle(ui_part::blade));
+		}
+		fixture.frame(draw);
+		auto& state = stage.m_state;
+		FGUI_CHECK(keyboard ? state.m_step.m_id != 0 : state.m_drag.m_id != 0);
+		kind = to;
+		if (move_now)
+			fixture.move({ 20.f, 60.f });
+		fixture.frame(draw);
+		FGUI_CHECK(ui.output().m_lost_id && !state.m_drag.m_id && !state.m_step.m_id && !state.m_press && !state.m_held_key);
+		FGUI_CHECK(!result.m_changed && !result.m_committed);
+		if (keyboard)
+			fixture.key_down(VK_RIGHT, 0, true);
+		else
+			fixture.move(nowhere);
+		fixture.frame(draw);
+		FGUI_CHECK(!result.m_changed && !result.m_committed);
+		if (keyboard)
+			fixture.key_up(VK_RIGHT);
+		else
+			fixture.up(nowhere);
+		fixture.frame(draw);
+		FGUI_CHECK(!result.m_changed && !result.m_committed);
+	}
+}
+
+FGUI_TEST(ui_sign_to_range) {
+	for (const auto to : { number_kind::int_range, number_kind::range, number_kind::slider }) {
+		check_number_swap(number_kind::stepper, to);
+		check_number_swap(number_kind::stepper, to, false, true);
+	}
+}
+
+FGUI_TEST(ui_range_to_sign) {
+	for (const auto from : { number_kind::int_range, number_kind::range, number_kind::slider }) {
+		check_number_swap(from, number_kind::stepper);
+		check_number_swap(from, number_kind::stepper, false, true);
+	}
+}
+
+FGUI_TEST(ui_number_swap) {
+	for (const auto from : { number_kind::stepper, number_kind::slider, number_kind::range, number_kind::int_range })
+		for (const auto to : { number_kind::stepper, number_kind::slider, number_kind::range, number_kind::int_range })
+			if (from != to) {
+				check_number_swap(from, to, true);
+				if (from != number_kind::stepper && to != number_kind::stepper)
+					check_number_swap(from, to);
+			}
+}
+
+FGUI_TEST(ui_number_box_swap) {
+	for (const bool first_range : { false, true }) {
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		bool range = first_range;
+		int low = 20, high = 80, one = 50;
+		const auto draw = [&] {
+			stage.show([&] {
+				if (range)
+					stage.m_ui.range_slider("n", {}, low, high, { 0, 100 });
+				else
+					stage.m_ui.slider("n", {}, one, { 0, 100 });
+			});
+		};
+		fixture.settle(draw);
+		fixture.click(stage.box(range ? 1 : 0));
+		stage.type("53");
+		fixture.frame(draw);
+		FGUI_CHECK(stage.edit());
+		range = !range;
+		fixture.key(VK_RETURN);
+		fixture.frame(draw);
+		FGUI_CHECK(!stage.edit() && low == 20 && high == 80 && one == 50);
+	}
+}
+
+FGUI_TEST(ui_int_range) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	int low = -1, high = 1;
+	s_ui_int_range range{ INT_MIN, INT_MAX };
+	s_ui_result result;
+	const auto draw = [&] { stage.show([&] { result = stage.m_ui.range_slider("r", "Range", low, high, range); }); };
+	const auto type = [&](size_t box, const char* text) {
+		fixture.click(stage.box(box));
+		stage.type(text);
+		fixture.key(VK_RETURN);
+		fixture.frame(draw);
+	};
+	fixture.settle(draw);
+	type(1, "2147483647");
+	FGUI_CHECK(high == INT_MAX && low == -1 && result.m_committed);
+	type(0, "-2147483649");
+	FGUI_CHECK(low == INT_MIN && high == INT_MAX && result.m_committed);
+	fixture.key(VK_RIGHT);
+	fixture.frame(draw);
+	FGUI_CHECK(low == INT_MIN + 1 && high == INT_MAX);
+	fixture.key(VK_SPACE);
+	fixture.key(VK_LEFT);
+	fixture.frame(draw);
+	FGUI_CHECK(high == INT_MAX - 1 && low == INT_MIN + 1);
+	type(0, "2147483648");
+	FGUI_CHECK(low == INT_MAX - 1 && high == low);
+	type(1, "0");
+	FGUI_CHECK(high == low && !result.m_changed && !result.m_committed);
+
+	// two ends that would be the same float
+	range = { INT_MAX - 20, INT_MAX, 2 };
+	low = range.m_min + 4;
+	high = range.m_max - 4;
+	fixture.settle(draw);
+	const auto track = fixture.part(ui_part::track).m_bounds;
+	const auto at = [&](float part) { return s_pointf(track.m_left + 2.f + part * (static_cast<float>(track.width()) - 4.f), fixture.middle(track).m_y); };
+	fixture.down(at(0.2f));
+	fixture.move(at(1.f));
+	fixture.frame(draw);
+	FGUI_CHECK(low == high && high == INT_MAX - 4 && result.m_changed && !result.m_committed);
+	fixture.key(VK_ESCAPE);
+	fixture.frame(draw);
+	FGUI_CHECK(low == INT_MAX - 16 && result.m_cancelled);
+	fixture.up(at(1.f));
+	fixture.frame(draw);
+	fixture.down(at(0.8f));
+	fixture.move(at(0.f));
+	fixture.up(at(0.f));
+	fixture.frame(draw);
+	FGUI_CHECK(high == low && low == INT_MAX - 16 && result.m_committed);
+
+	// the program changed the other end while this one was held
+	fixture.down(at(0.2f));
+	fixture.move(at(0.8f));
+	fixture.frame(draw);
+	FGUI_CHECK(high == INT_MAX - 4 && low == INT_MAX - 16);
+	low = INT_MAX - 8;
+	fixture.key(VK_ESCAPE);
+	fixture.up(at(0.8f));
+	fixture.frame(draw);
+	FGUI_CHECK(result.m_cancelled && high == low && low == INT_MAX - 8);
+
+	range = { INT_MIN, INT_MAX, 65536 };
+	fixture.frame(draw);
+	type(1, "2147483647");
+	FGUI_CHECK(high == low); // the other end is off grid
+	type(0, "-2147483648");
+	type(1, "2147483647");
+	FGUI_CHECK(low == INT_MIN && high == INT_MAX - 65535);
+	range.m_step = -1;
+	fixture.frame(draw);
+	FGUI_CHECK(stage.m_ui.problem(0).m_problem == ui_problem::bad_range && !result.m_changed);
+}
+
 FGUI_TEST(ui_range) {
 	s_stage stage;
 	auto& fixture = stage.m_fixture;
@@ -1727,6 +2024,93 @@ FGUI_TEST(ui_wrap) {
 	stage.m_bounds.m_right = stage.m_bounds.m_left + 27.f;
 	height("abc");
 	FGUI_CHECK(ui.stats().m_problem_count == 0);
+}
+
+FGUI_TEST(ui_wrap_cache) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.m_ui;
+	std::vector<std::string> log;
+	for (int i = 0; i < 2500; ++i)
+		log.push_back("line " + std::to_string(i) + "\nsecond");
+	s_ui_label_desc wrap;
+	wrap.m_wrap = true;
+	const auto draw = [&] {
+		stage.show([&] {
+			for (const auto& line : log)
+				ui.label(line, wrap);
+		});
+	};
+	fixture.m_log = fixture.m_backend->m_keep = false;
+	fixture.frame(draw);
+	fixture.frame(draw);
+	{
+		const s_heap_count counting;
+		const size_t before = heap_uses;
+		fixture.frame(draw);
+		FGUI_CHECK(heap_uses == before);
+	}
+	FGUI_CHECK(ui.stats().m_texts >= log.size() && ui.stats().m_measured == 0);
+
+	// overflow must still return the right lines, without evicting a hit in the same frame
+	fixture.frame([&] {
+		const auto font = stage.m_state.font({});
+		for (int i = 0; i < 66000; ++i)
+			ui.measure(std::to_string(i));
+		FGUI_CHECK(stage.m_state.m_text_count == 65536);
+		const size_t before = heap_uses;
+		const s_heap_count counting;
+		c_ui_wrapped lines(stage.m_state, "A\r\nB\n", font, 40.f);
+		FGUI_CHECK(lines.count() == 3);
+		FGUI_CHECK(lines.next() && lines.m_line == "A");
+		FGUI_CHECK(lines.next() && lines.m_line == "B");
+		FGUI_CHECK(lines.next() && lines.m_line.empty() && lines.done() && !lines.next());
+		const auto calls = stage.m_state.m_stats.m_measured;
+		ui.measure("100");
+		FGUI_CHECK(stage.m_state.m_stats.m_measured == calls && heap_uses == before);
+	});
+	log.push_back("a new line");
+	fixture.settle(draw);
+	FGUI_CHECK(ui.stats().m_measured == 0 && ui.stats().m_texts < 65536);
+}
+
+FGUI_TEST(ui_wrap_invalidation) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.m_ui;
+	const auto check = [&] {
+		const auto font = stage.m_state.font({});
+		c_ui_wrapped wide(stage.m_state, "ab\ncd", font, 100.f), tight(stage.m_state, "ab\ncd", font, 1.f);
+		FGUI_CHECK(wide.count() == 2 && tight.count() == 4);
+		FGUI_CHECK(wide.next() && wide.m_line == "ab" && near_to(wide.m_width, ui.measure("ab").m_x));
+		FGUI_CHECK(tight.next() && tight.m_line == "a");
+	};
+	fixture.settle(check);
+	FGUI_CHECK(ui.stats().m_measured == 0);
+	fixture.frame([&] {
+		check();
+		auto& renderer = *fixture.m_renderer;
+		const auto handle = renderer.get_font(ui.style().m_family, static_cast<int>(ui.metrics().m_text));
+		FGUI_CHECK(handle && !stage.m_state.m_stats.m_measured);
+		renderer.unload_font(handle);
+		check();
+		FGUI_CHECK(stage.m_state.m_stats.m_measured > 0);
+	});
+	fixture.set_scale(1.5f);
+	fixture.frame(check);
+	FGUI_CHECK(ui.stats().m_measured > 0);
+	auto style = ui.style();
+	style.m_family = L"";
+	ui.set_style(style);
+	fixture.frame([&] {
+		c_ui_wrapped missing(stage.m_state, "ab\ncd", stage.m_state.font({}), 100.f);
+		FGUI_CHECK(!missing.count() && !missing.next());
+	});
+	FGUI_CHECK(!ui.stats().m_texts);
+	style.m_family = L"Segoe UI";
+	ui.set_style(style);
+	fixture.frame(check);
+	FGUI_CHECK(ui.stats().m_measured > 0);
 }
 
 // L29, with an open edit as well

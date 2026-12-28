@@ -5,6 +5,7 @@
 #include "frame_pacer.h"
 #include "image_decoder.h"
 #include "resources.h"
+#include "text_units.h"
 #include <cmath>
 #include <limits>
 
@@ -62,11 +63,32 @@ namespace {
 		return true;
 	}
 
+	bool store_point(double x, double y, s_pointf& out) noexcept {
+		constexpr double limit = (std::numeric_limits<float>::max)();
+		if (!(std::abs(x) <= limit && std::abs(y) <= limit))
+			return false;
+		out = { static_cast<float>(x), static_cast<float>(y) };
+		return true;
+	}
+
+	void apply_transform(const s_affine2d& t, double& x, double& y) noexcept {
+		const double first = t.m_xx * x + t.m_xy * y + t.m_tx;
+		y = t.m_yx * x + t.m_yy * y + t.m_ty;
+		x = first;
+	}
+
 	// keep scaled edges wide until after snapping and span checks
 	struct s_device_point {
 		double m_x, m_y;
 
 		s_device_point(s_pointf point, double scale) : m_x(point.m_x * scale), m_y(point.m_y * scale) {}
+
+		s_device_point(s_pointf point, double scale, const s_affine2d* local) : m_x(point.m_x), m_y(point.m_y) {
+			if (local)
+				apply_transform(*local, m_x, m_y);
+			m_x *= scale;
+			m_y *= scale;
+		}
 
 		bool resolve(pixel_snap snap, bool centres = false) {
 			if (!(std::abs(m_x) <= draw_limit && std::abs(m_y) <= draw_limit))
@@ -241,8 +263,8 @@ namespace {
 		return true;
 	}
 
-	__forceinline bool make_triangle(s_shape_instance& instance, const s_triangle_desc& desc, double scale) {
-		s_device_point a(desc.m_p1, scale), b(desc.m_p2, scale), c(desc.m_p3, scale);
+	__forceinline bool make_triangle(s_shape_instance& instance, const s_triangle_desc& desc, double scale, const s_affine2d* local = nullptr) {
+		s_device_point a(desc.m_p1, scale, local), b(desc.m_p2, scale, local), c(desc.m_p3, scale, local);
 		if (!set_paint(instance, desc.m_color, desc.m_snap) || !a.resolve(desc.m_snap) ||
 			!b.resolve(desc.m_snap) || !c.resolve(desc.m_snap) || !valid_triangle(a, b, c))
 			return false;
@@ -307,34 +329,6 @@ namespace {
 		return fonts.find_atlas(font);
 	}
 
-	// malformed sequences come back as U+FFFD, which draws as the fallback glyph
-	uint32_t decode_utf8(std::string_view text, size_t& i) {
-		const uint8_t lead = static_cast<uint8_t>(text[i++]);
-		if (lead < 0x80)
-			return lead;
-
-		if (lead < 0xC2 || lead > 0xF4)
-			return 0xFFFD;
-
-		// limit the second byte before consuming it so only the maximal valid prefix is replaced
-		uint8_t low = lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80;
-		uint8_t high = lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF;
-		const int extra = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : 1;
-		uint32_t cp = lead & (0x3F >> extra);
-		for (int k = 0; k < extra; ++k) {
-			if (i >= text.size())
-				return 0xFFFD;
-			const uint8_t next = static_cast<uint8_t>(text[i]);
-			if (next < low || next > high)
-				return 0xFFFD;
-			++i;
-			cp = (cp << 6) | (next & 0x3F);
-			low = 0x80;
-			high = 0xBF;
-		}
-		return cp;
-	}
-
 	// the one layout pass behind draw_text and measure_text. emit(glyph, pen_x, line_top) per drawn codepoint, relative to the text's pos
 	template <typename t_offset = int, typename fn>
 	vec2f layout_text(const s_font_atlas& atlas, std::string_view text, fn&& emit) {
@@ -345,7 +339,7 @@ namespace {
 		t_offset line_top = 0;
 
 		for (size_t i = 0; i < text.size();) {
-			const uint32_t cp = decode_utf8(text, i);
+			const uint32_t cp = detail::decode_utf8(text, i);
 
 			if (cp == '\n') {
 				width = (std::max)(width, pen_x);
@@ -373,14 +367,17 @@ namespace {
 
 		// long lines and runs of newlines can exceed integer pixel offsets
 		layout_text<double>(atlas, text, [&](const s_font_glyph_info& glyph, float pen_x, double line_top) {
-			if (!glyph.w)
+			if (glyph.w <= 0 || glyph.h <= 0)
 				return;
 
-			const double x = static_cast<double>(pos.m_x) + std::round(pen_x) + glyph.bearing_x;
+			// the pen is nonnegative. all four edges are whole pixels, exact in a float within draw_limit
+			const double x = pos.m_x + std::floor(static_cast<double>(pen_x) + 0.5) + glyph.bearing_x;
 			const double y = line_top + pos.m_y + atlas.ascent + glyph.bearing_y;
-			if (!set_bounds(instance, x, y, x + glyph.w, y + glyph.h))
+			if (!(x >= -draw_limit && y >= -draw_limit && x + glyph.w <= draw_limit && y + glyph.h <= draw_limit))
 				return;
 
+			instance.pos = { static_cast<float>(x), static_cast<float>(y) };
+			instance.size = { static_cast<float>(glyph.w), static_cast<float>(glyph.h) };
 			instance.uv = { glyph.u0, glyph.v0, glyph.u1, glyph.v1 };
 			emit(instance);
 		});
@@ -459,6 +456,69 @@ namespace {
 		if (list.size() == list.capacity())
 			list.reserve((std::max)(list.size() * 2, size_t(8)));
 	}
+
+	// a uniform change of units must not overflow the determinant or turn a good inverse into a singular one
+	bool valid_transform(const s_affine2d& t, double& magnitude, double& det) noexcept {
+		if (!std::isfinite(t.m_xx) || !std::isfinite(t.m_xy) || !std::isfinite(t.m_tx) ||
+			!std::isfinite(t.m_yx) || !std::isfinite(t.m_yy) || !std::isfinite(t.m_ty))
+			return false;
+		magnitude = std::max({ std::abs(t.m_xx), std::abs(t.m_xy), std::abs(t.m_yx), std::abs(t.m_yy) });
+		if (!magnitude)
+			return false;
+		det = (t.m_xx / magnitude) * (t.m_yy / magnitude) - (t.m_xy / magnitude) * (t.m_yx / magnitude);
+		return std::abs(det) > 1e-6;
+	}
+
+	bool valid_transform(const s_affine2d& t) noexcept {
+		double magnitude, det;
+		return valid_transform(t, magnitude, det);
+	}
+}
+
+s_affine2d s_affine2d::rotation(double radians, s_pointf pivot) noexcept {
+	if (!std::isfinite(radians))
+		return { radians };
+	const double c = std::cos(radians), s = std::sin(radians);
+	return { c, -s, (1. - c) * pivot.m_x + s * pivot.m_y, s, c, (1. - c) * pivot.m_y - s * pivot.m_x };
+}
+
+bool s_affine2d::map(s_pointf point, s_pointf& out) const noexcept {
+	if (!valid_transform(*this))
+		return false;
+	double x = point.m_x, y = point.m_y;
+	apply_transform(*this, x, y);
+	return store_point(x, y, out);
+}
+
+bool s_affine2d::compose(const s_affine2d& child, s_affine2d& out) const noexcept {
+	if (!valid_transform(*this) || !valid_transform(child))
+		return false;
+	s_affine2d product{
+		m_xx * child.m_xx + m_xy * child.m_yx, m_xx * child.m_xy + m_xy * child.m_yy, child.m_tx,
+		m_yx * child.m_xx + m_yy * child.m_yx, m_yx * child.m_xy + m_yy * child.m_yy, child.m_ty
+	};
+	apply_transform(*this, product.m_tx, product.m_ty);
+	if (!valid_transform(product))
+		return false;
+	out = product;
+	return true;
+}
+
+bool s_affine2d::inverse(s_affine2d& out) const noexcept {
+	double magnitude, det;
+	if (!valid_transform(*this, magnitude, det))
+		return false;
+	const double factor = (1. / det) / magnitude;
+	s_affine2d result{
+		(m_yy / magnitude) * factor, (-m_xy / magnitude) * factor, 0.,
+		(-m_yx / magnitude) * factor, (m_xx / magnitude) * factor, 0.
+	};
+	result.m_tx = -(result.m_xx * m_tx + result.m_xy * m_ty);
+	result.m_ty = -(result.m_yx * m_tx + result.m_yy * m_ty);
+	if (!valid_transform(result))
+		return false;
+	out = result;
+	return true;
 }
 
 s_rectf s_rectf::from_extent(s_pointf origin, s_pointf extent) noexcept {
@@ -586,8 +646,9 @@ s_pointf c_renderer::target_size() const noexcept {
 	return { m_target_rect.right / m_dpi_scale, m_target_rect.bottom / m_dpi_scale };
 }
 
-s_pointf c_renderer::client_to_logical(s_pointf client) const noexcept {
-	double x = client.m_x, y = client.m_y;
+bool c_renderer::map_client(s_pointf client, const s_rect* clip, double& x, double& y) const noexcept {
+	x = client.m_x;
+	y = client.m_y;
 	// attached windows cache the target dimensions, not necessarily the client size
 	RECT rect{};
 	const c_window* const target = target_window();
@@ -596,12 +657,31 @@ s_pointf c_renderer::client_to_logical(s_pointf client) const noexcept {
 		y = y * m_target_rect.bottom / rect.bottom;
 	}
 
+	if (clip && !(x >= clip->left && x < clip->right && y >= clip->top && y < clip->bottom))
+		return false;
 	x /= m_dpi_scale;
 	y /= m_dpi_scale;
-	constexpr double limit = (std::numeric_limits<float>::max)();
-	if (!(std::abs(x) <= limit && std::abs(y) <= limit))
+	return std::isfinite(x) && std::isfinite(y);
+}
+
+s_pointf c_renderer::client_to_logical(s_pointf client) const noexcept {
+	double x, y;
+	s_pointf point;
+	if (!map_client(client, nullptr, x, y) || !store_point(x, y, point))
 		return {};
-	return { static_cast<float>(x), static_cast<float>(y) };
+	return point;
+}
+
+bool c_renderer::client_to_local(s_pointf client, s_pointf& out) const noexcept {
+	if (!local_frame())
+		return false;
+	const auto& scissor = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
+	double x, y;
+	if (!map_client(client, &scissor, x, y))
+		return false;
+	if (m_transforms.size() > local_root())
+		apply_transform(m_transforms.back().m_inverse, x, y);
+	return store_point(x, y, out);
 }
 
 s_pointf c_renderer::logical_mouse_position() const noexcept {
@@ -751,6 +831,7 @@ void c_renderer::begin_frame() {
 
 	update_target_rect();
 	m_clip_stack.clear();
+	m_transforms.clear();
 	m_layers.clear();
 	m_frame_open = true;
 	m_backend->begin_record_stats();
@@ -808,6 +889,7 @@ void c_renderer::finish_frame(drain action) {
 		}
 		m_draw_list.clear();
 		m_layer_runs.clear();
+		m_transforms.clear();
 		m_drain = action;
 	} else if (m_drain == drain::forgotten && action != drain::forgotten) {
 		// the interrupted begin never reached the backend's implicit discard
@@ -922,6 +1004,32 @@ void c_renderer::pop_clip_rect() {
 		m_clip_stack.pop_back();
 }
 
+bool c_renderer::local_frame() const noexcept {
+	return m_frame_open && !m_skip_frame && !m_target_rect.empty() && !m_backend->stopped();
+}
+
+size_t c_renderer::local_root() const noexcept {
+	return m_layers.empty() ? 0 : m_layers.back().m_transforms;
+}
+
+bool c_renderer::push_local_transform(const s_affine2d& child) {
+	if (!local_frame())
+		return false;
+	s_transform next{ child, {} };
+	if (m_transforms.size() > local_root() && !m_transforms.back().m_forward.compose(child, next.m_forward))
+		return false;
+	if (!next.m_forward.inverse(next.m_inverse))
+		return false;
+	make_room(m_transforms);
+	m_transforms.push_back(next);
+	return true;
+}
+
+void c_renderer::pop_local_transform() noexcept {
+	if (local_frame() && m_transforms.size() > local_root())
+		m_transforms.pop_back();
+}
+
 // an empty command: the next draw joins it or starts its own, never one of the run before
 void c_renderer::start_run(uint32_t order) {
 	auto& cmds = m_draw_list.cmds;
@@ -938,7 +1046,7 @@ void c_renderer::begin_layer(uint32_t order) {
 	make_room(m_clip_stack);
 	make_room(m_layers);
 	start_run(order);
-	m_layers.push_back({ order, m_clip_stack.size() });
+	m_layers.push_back({ order, m_clip_stack.size(), m_transforms.size() });
 	m_clip_stack.push_back(m_target_rect);
 }
 
@@ -948,6 +1056,7 @@ void c_renderer::end_layer() {
 
 	start_run(m_layers.size() > 1 ? m_layers[m_layers.size() - 2].m_order : 0);
 	m_clip_stack.resize(m_layers.back().m_clips);
+	m_transforms.resize(local_root());
 	m_layers.pop_back();
 }
 
@@ -1141,6 +1250,17 @@ void c_renderer::draw_line_desc(const s_line_desc& desc) {
 		push_instance(instance);
 }
 
+void c_renderer::draw_local_triangle_desc(const s_triangle_desc& desc) {
+	if (!local_frame())
+		return;
+
+	const auto* local = m_transforms.size() > local_root() ? &m_transforms.back().m_forward : nullptr;
+	s_shape_instance instance{};
+	instance.shape_type = triangle;
+	if (make_triangle(instance, desc, m_dpi_scale, local))
+		push_instance(instance);
+}
+
 void c_renderer::draw_triangle_desc(const s_triangle_desc& desc) {
 	if (!m_frame_open || m_skip_frame)
 		return;
@@ -1176,7 +1296,18 @@ void c_renderer::draw_text_desc(std::string_view text, const s_text_desc& desc) 
 
 	s_shape_instance instance{};
 	instance.shape_type = text_quad;
-	make_text(instance, *atlas, text, desc, pos, [this, texture = atlas->texture](const s_shape_instance& glyph) { push_instance(glyph, texture); });
+	// all the ink shares one texture and clip. no command at all for a blank or out-of-range text
+	const auto& scissor = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
+	bool first = true;
+	make_text(instance, *atlas, text, desc, pos, [&](const s_shape_instance& glyph) {
+		if (first) {
+			m_draw_list.push(glyph, atlas->texture, scissor);
+			first = false;
+		} else {
+			m_draw_list.instances.push_back(glyph);
+			++m_draw_list.cmds.back().instance_count;
+		}
+	});
 }
 
 s_pointf c_renderer::measure_text_desc(std::string_view text, const s_text_desc& desc) const {
@@ -1309,7 +1440,9 @@ void c_renderer::build_batch(c_draw_batch& batch) {
 	built.m_removals = removals;
 
 	while (built.m_clips.size() < batch.m_clips.size()) {
-		const auto& [bounds, parent] = batch.m_clips[built.m_clips.size()];
+		const auto& clip = batch.m_clips[built.m_clips.size()];
+		const auto& bounds = clip.m_bounds;
+		const auto parent = clip.m_parent;
 		s_rect rect;
 		if (!bounds.empty())
 			rect = { clip_edge(bounds.m_left, m_dpi_scale, draw_limit, -draw_limit), clip_edge(bounds.m_top, m_dpi_scale, draw_limit, -draw_limit),

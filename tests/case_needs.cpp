@@ -7,6 +7,7 @@ namespace fgui::tests {
 	static constexpr s_need rows[] = {
 		// calculations, and drawing for a backend that records. all of them share one process
 		{ "ansi_decode_*", needs::nothing }, { "batch_*", needs::nothing }, { "card_*", needs::nothing }, { "descriptor_values", needs::nothing }, { "draw_batch_*", needs::nothing }, { "frame_outcomes", needs::nothing },
+		{ "curve_reference", needs::nothing }, { "curve_arcs", needs::nothing }, { "curve_reversal", needs::nothing }, { "curve_limits", needs::nothing },
 		{ "frame_stats_samples", needs::nothing }, { "hosted_frames_*", needs::nothing }, { "image_decoder", needs::nothing }, { "image_part_*", needs::nothing },
 		{ "input_click_long_press", needs::nothing }, { "input_event_*", needs::nothing }, { "layer_*", needs::nothing }, { "legacy_consumer", needs::nothing },
 		{ "resource_generations", needs::nothing }, { "retention_*", needs::nothing }, { "shape_flat_inputs", needs::nothing },

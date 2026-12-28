@@ -28,6 +28,7 @@ static void draw_ranges(c_ui_context& ui, s_gallery& gallery) {
 	auto& page = gallery.m_values;
 	note(gallery, "Distance", ui.range_slider("distance", "Distance", page.m_near, page.m_far, { 0.f, 100.f, 5.f, " m" }));
 	ui.tooltip("The nearer blade follows. Space takes the other one");
+	note(gallery, "Pages", ui.range_slider("pages", "Pages", page.m_first_page, page.m_last_page, { 1, 50 }));
 }
 
 static void draw_steppers(c_ui_context& ui, s_gallery& gallery) {

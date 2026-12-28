@@ -121,7 +121,7 @@ namespace {
 		void cancel(s_ui_event& event);
 
 		void open_text(s_ui_event& event, uint64_t id) const;
-		void pass(s_ui_event& event);
+		void pass(s_ui_event& event, bool fresh);
 		bool ends_typing(const s_ui_event& event) const;
 		size_t place_of(uint64_t id) const;
 		void reach(size_t place);
@@ -139,12 +139,13 @@ namespace {
 		auto& state = m_state;
 		state.m_events.clear();
 		state.m_has_owned = false;
+		state.m_has_password_input = false;
 		state.m_events.insert(state.m_events.end(), state.m_delayed.begin(), state.m_delayed.end());
 		state.m_delayed.clear();
 		std::stable_sort(state.m_events.begin(), state.m_events.end(), [](const s_ui_event& a, const s_ui_event& b) { return a.m_input.m_order < b.m_input.m_order; });
 		for (auto& event : state.m_events) {
 			event.m_position = to_logical(event.m_input.m_position); // the scale can be another one now
-			pass(event);
+			pass(event, false);
 		}
 		if (const uint64_t closed = std::exchange(state.m_edit.m_closed, 0)) {
 			// its popup is there for this frame only, so this never waits
@@ -202,7 +203,7 @@ namespace {
 			default:
 				break;
 			}
-			pass(event);
+			pass(event, true);
 		}
 
 		state.m_ui_buttons &= held;
@@ -242,7 +243,7 @@ namespace {
 				state.m_exclusive.m_buttons |= bit;
 				return state.m_exclusive.m_id;
 			}
-			if (!top || top->m_id != state.m_exclusive.m_id) {
+			if (!top || top->m_id != state.m_exclusive.m_id || (!button && has(*top, record_drag))) {
 				if (state.m_exclusive.m_capture)
 					state.end_exclusive(event, ui_ending::cancel);
 				else
@@ -281,7 +282,7 @@ namespace {
 			stop = find_stop(state.m_last, top->m_parent);
 		if (stop || top->m_order < first_popup_order)
 			state.set_focus(stop ? stop->m_id : 0, false);
-		if (stop && (stop->m_keys & keys_text))
+		if (stop && (stop->m_keys & keys_text) && !has(*top, record_drag))
 			open_text(event, stop->m_id);
 		return owner ? owner : ui_used;
 	}
@@ -391,8 +392,13 @@ namespace {
 		}
 
 		if (key == VK_ESCAPE) {
-			if (state.m_press) // the button stays ours, but nobody's
+			if (state.m_press) { // the button stays ours, but nobody's
+				if (state.m_held_key && state.m_key_owners[state.m_held_key] == state.m_press) {
+					state.m_held_key = 0;
+					state.silence_keys(state.m_press);
+				}
 				return std::exchange(state.m_press, 0);
+			}
 			if (const uint8_t held = std::exchange(state.m_held_key, uint8_t(0))) {
 				// so are the repeats and releases of all the keys that step it
 				const uint64_t owner = state.m_key_owners[held];
@@ -572,17 +578,23 @@ namespace {
 	// controls take their events when they are called. after the end of an edit, what comes for one that is called before would act first and
 	// on the old value: with another row chosen in a list, nobody calls the control any more in which that one was typed. so it waits for
 	// the next frame, and after it everything, whatever it is for: nothing overtakes, and nothing is dropped
-	void c_router::pass(s_ui_event& event) {
+	void c_router::pass(s_ui_event& event, bool fresh) {
 		const bool owned = event.m_owner != ui_nobody && event.m_owner != ui_used, held = m_holds;
-		const uint64_t target = event.m_input.m_type == input_event_type::mouse_move ? 0 : event.m_opened ? event.m_opened : owned ? event.m_owner : 0;
+		const uint64_t recipient = event.m_opened ? event.m_opened : owned ? event.m_owner : 0;
+		const bool target = recipient && event.m_input.m_type != input_event_type::mouse_move;
 		if (!held && event.m_ended && ends_typing(event))
 			reach(place_of(event.m_ended));
-		if (!held && target) {
-			const size_t place = place_of(target);
-			m_holds = place < m_reached;
-			if (!m_holds && place < m_state.m_last.size() && ends_edit(m_state.m_last[place], event.m_input))
-				reach(place);
+		if (recipient && (fresh || (!held && target))) {
+			const size_t place = place_of(recipient);
+			if (fresh)
+				event.m_password = place < m_state.m_last.size() && has(m_state.m_last[place], record_password);
+			if (!held && target) {
+				m_holds = place < m_reached;
+				if (!m_holds && place < m_state.m_last.size() && ends_edit(m_state.m_last[place], event.m_input))
+					reach(place);
+			}
 		}
+		m_state.m_has_password_input |= event.m_password;
 		// a press can end one edit now and begin another one later
 		if (m_holds && (target || held))
 			hold_back(m_state, event, !held);
@@ -788,6 +800,27 @@ void s_ui_state::reveal(const std::vector<s_ui_record>& records, const s_ui_reco
 		bottom -= move;
 		redraw_after(0.f);
 	}
+}
+
+void s_ui_state::discard_input(uint64_t id) noexcept {
+	if (m_key_owners[m_held_key] == id)
+		m_held_key = 0;
+	silence_keys(id);
+	for (auto* events : { &m_events, &m_delayed })
+		for (auto& event : *events) {
+			if (event.m_owner == id) {
+				event.m_owner = ui_used;
+				if (event.m_input.m_type == input_event_type::text)
+					event.m_input.m_type = input_event_type::none;
+			}
+			if (event.m_opened == id)
+				event.m_opened = 0;
+			if (event.m_ended == id) {
+				event.m_ended = 0;
+				event.m_ending = ui_ending::none;
+			}
+		}
+	release(id);
 }
 
 void s_ui_state::release(uint64_t id) noexcept {

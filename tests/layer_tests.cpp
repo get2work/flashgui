@@ -5,6 +5,7 @@
 #include "unpaced.h"
 #include <crtdbg.h>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <new>
 #include <random>
@@ -615,6 +616,245 @@ FGUI_TEST(layer_out_of_memory) {
 #else
 	FGUI_SKIP("refused allocations need the debug heap");
 #endif
+}
+
+FGUI_TEST(layer_affine_math) {
+	const auto move = s_affine2d::translation(20, 8);
+	const auto mirror = s_affine2d::scale(-2, 1);
+	s_affine2d transform, inverse;
+	s_pointf p{ 2, 3 };
+	FGUI_CHECK(transform.map(p, p) && p.m_x == 2 && p.m_y == 3);
+	FGUI_CHECK(move.compose(mirror, transform) && transform.map(p, p) && p.m_x == 16 && p.m_y == 11);
+	FGUI_CHECK(transform.inverse(inverse) && inverse.map(p, p) && p.m_x == 2 && p.m_y == 3);
+	FGUI_CHECK(mirror.compose(move, transform) && transform.map(p, p) && p.m_x == -44 && p.m_y == 11);
+
+	const auto turn = s_affine2d::rotation(1.5707963267948966, { 7, 4 });
+	FGUI_CHECK(turn.map({ 10, 4 }, p) && p.m_x == 7 && p.m_y == 7);
+	FGUI_CHECK(turn.map({ 7, 4 }, p) && p.m_x == 7 && p.m_y == 4);
+	s_affine2d shear;
+	shear.m_xy = 2;
+	shear.m_yx = .25;
+	FGUI_CHECK(shear.compose(turn, shear) && shear.map({ 10, 4 }, p) && p.m_x == 21 && p.m_y == 8.75f);
+	FGUI_CHECK(shear.inverse(shear) && shear.map(p, p) && p.m_x == 10 && p.m_y == 4);
+
+	const auto huge = (std::numeric_limits<double>::max)();
+	const auto inf = std::numeric_limits<double>::infinity();
+	const auto nan = std::numeric_limits<float>::quiet_NaN();
+	for (const auto& bad : { s_affine2d::scale(0, 1), s_affine2d::scale(1, 1e-6), s_affine2d::scale(1e9, -999),
+		s_affine2d::translation(inf, 0), s_affine2d::rotation(nan), s_affine2d::rotation(1, { 0, nan }) }) {
+		inverse = move;
+		FGUI_CHECK(!bad.map({ 1, 2 }, p) && !bad.inverse(inverse) && !move.compose(bad, inverse));
+		FGUI_CHECK(inverse.map({}, p) && p.m_x == 20 && p.m_y == 8);
+	}
+	FGUI_CHECK(s_affine2d::scale(1e9, -1001).inverse(inverse));
+	for (const double scale : { 1e200, 1e-200 }) {
+		FGUI_CHECK(s_affine2d::scale(scale, -scale).inverse(inverse));
+		FGUI_CHECK(std::abs(inverse.m_xx * scale - 1) < 1e-12 && std::abs(inverse.m_yy * scale + 1) < 1e-12);
+	}
+	inverse = move;
+	FGUI_CHECK(!s_affine2d::scale(1e-310, 1e-310).inverse(inverse));
+	FGUI_CHECK(!s_affine2d::scale(huge, huge).compose(mirror, inverse));
+	FGUI_CHECK(inverse.m_tx == 20 && inverse.m_ty == 8);
+	FGUI_CHECK(!move.map({ nan, 0 }, p) && !s_affine2d::translation(1e40, 0).map({}, p));
+	FGUI_CHECK(p.m_x == 20 && p.m_y == 8);
+}
+
+FGUI_TEST(layer_affine_draw) {
+	c_layer_fixture fixture;
+	auto& r = fixture.m_renderer;
+	const s_triangle_desc tri{ { 2, 3 }, { 6, 3 }, { 2, 8 }, { 1, 0, 0, .5f } };
+	for (const float scale : { 1.f, 1.25f, 1.5f, 2.f }) {
+		FGUI_CHECK(r.set_dpi_scale(scale));
+		r.begin_frame();
+		FGUI_CHECK(r.set_dpi_scale(3));
+		r.draw_local_triangle_desc(tri);
+		FGUI_CHECK(r.push_local_transform(s_affine2d::translation(20, 8)));
+		FGUI_CHECK(r.push_local_transform(s_affine2d::scale(-2, 1)));
+		FGUI_CHECK(!r.push_local_transform(s_affine2d::scale(0, 1)));
+		r.draw_local_triangle_desc(tri);
+		r.draw_triangle_desc(tri);
+		s_pointf p;
+		FGUI_CHECK(r.client_to_local({ 16 * scale, 11 * scale }, p) && p.m_x == 2 && p.m_y == 3);
+		r.pop_local_transform();
+		r.draw_local_triangle_desc(tri);
+		r.pop_local_transform();
+		r.pop_local_transform();
+		r.draw_local_triangle_desc(tri);
+		const auto& list = fixture.end();
+		const auto& items = list.instances;
+		FGUI_CHECK(list.cmds.size() == 1 && list.cmds[0].instance_count == 5 && items.size() == 5);
+		FGUI_CHECK(!std::memcmp(&items[0], &items[2], sizeof(s_shape_instance)) && !std::memcmp(&items[4], &items[2], sizeof(s_shape_instance)));
+		FGUI_CHECK(items[2].uv.x == 2 * scale && items[3].uv.x == 22 * scale);
+		const auto& t = items[1];
+		FGUI_CHECK(t.shape_type == 6 && t.clr.x == 1 && t.clr.w == .5f && t.rotation == 0);
+		FGUI_CHECK(t.uv.x == 16 * scale && t.uv.y == 11 * scale && t.uv.z == 8 * scale && t.uv.w == 11 * scale);
+		FGUI_CHECK(t.params.x == 16 * scale && t.params.y == 16 * scale);
+		FGUI_CHECK(t.pos.x == 8 * scale - 1 && t.pos.y == std::floor(11 * scale) - 1);
+		FGUI_CHECK(t.pos.x + t.size.x == 16 * scale + 1 && t.pos.y + t.size.y == 16 * scale + 1);
+	}
+	r.begin_frame(); // last request: 3
+	s_affine2d shear;
+	shear.m_xy = .5;
+	shear.m_tx = -5;
+	FGUI_CHECK(r.push_local_transform(shear));
+	auto snapped = tri;
+	snapped.m_snap = pixel_snap::nearest;
+	r.draw_local_triangle_desc(snapped);
+	r.pop_local_transform();
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(.5 - 1e-9, 0)));
+	r.draw_local_triangle_desc(snapped); // narrowing before snap would give 8, not 7
+	r.pop_local_transform();
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(200000, 0)));
+	r.draw_local_triangle_desc({ { 0, 0 }, { .001f, 0 }, { 0, 1 } }); // collapses when packed
+	r.draw_local_triangle_desc(snapped);
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(200000, 0)));
+	r.draw_local_triangle_desc(tri); // beyond the device limit
+	const auto& items = fixture.end().instances;
+	FGUI_CHECK(items.size() == 3 && items[1].uv.x == 7);
+	FGUI_CHECK(items[0].uv.x == -4 && items[0].uv.y == 9 && items[0].uv.z == 8 && items[0].uv.w == 9);
+	FGUI_CHECK(items[0].params.x == 3 && items[0].params.y == 24);
+
+	c_draw_batch batch;
+	FGUI_CHECK(batch.add_triangle(tri));
+	r.begin_frame();
+	FGUI_CHECK(r.push_local_transform(s_affine2d::rotation(1.5707963267948966, { 7, 4 })));
+	r.draw_local_triangle_desc(tri);
+	r.draw_batch(batch);
+	fixture.draw(7);
+	const auto& mixed = fixture.end().instances;
+	FGUI_CHECK(mixed.size() == 3 && mixed[0].uv.x == 24 && mixed[0].uv.y == -3);
+	FGUI_CHECK(mixed[1].uv.x == 6 && mixed[1].uv.y == 9 && mixed[2].pos.x == 7);
+}
+
+namespace {
+	// example from public_api.md
+	void handle(c_renderer& r, bool& captured) {
+		const auto& mouse = r.input().state();
+		if (mouse.mouse_released[0])
+			captured = false;
+		if (!r.push_local_transform(s_affine2d::translation(20, 8)))
+			return;
+		if (r.push_local_transform(s_affine2d::scale(-2, 1))) {
+			s_pointf p;
+			const s_pointf client{ float(mouse.mouse_pos.x), float(mouse.mouse_pos.y) };
+			if (mouse.mouse_pressed[0] && mouse.mouse_down[0] && r.client_to_local(client, p) &&
+				p.m_x >= 0 && p.m_y >= 0 && p.m_x + p.m_y < 8)
+				captured = true;
+			r.draw_local_triangle_desc({ { 0, 0 }, { 8, 0 }, { 0, 8 } });
+			r.pop_local_transform();
+		}
+		r.pop_local_transform();
+	}
+}
+
+FGUI_TEST(layer_affine_input) {
+	c_layer_fixture fixture;
+	auto& r = fixture.m_renderer;
+	FGUI_CHECK(r.set_dpi_scale(1.5f));
+	bool captured = false;
+	r.input().set_mouse_position({ 24, 18 });
+	r.input().set_mouse_button(0, true);
+	r.begin_frame();
+	r.push_clip_rect({ 22, 14 }, { 20, 6 });
+	handle(r, captured);
+	FGUI_CHECK(captured);
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(20, 8)));
+	r.push_clip_rect_f(s_rectf::from_edges(15, 8, 20, 15)); // [22,30) x [12,22), in root space
+	s_pointf p;
+	FGUI_CHECK(r.client_to_local({ 22, 15 }, p) && std::abs(p.m_x + 16.f / 3) < 1e-6f && p.m_y == 2);
+	FGUI_CHECK(r.client_to_local({ 24, 16.5f }, p) && p.m_x == -4 && p.m_y == 3);
+	const auto nan = std::numeric_limits<float>::quiet_NaN();
+	for (s_pointf client : { s_pointf{ 21.9f, 15 }, { 22, 13.99f }, { 30, 15 }, { 24, 20 }, { nan, 15 } })
+		FGUI_CHECK(!r.client_to_local(client, p) && p.m_x == -4 && p.m_y == 3);
+	FGUI_CHECK(r.logical_mouse_position().m_x == 16 && r.client_to_logical({ nan, 15 }).m_y == 0);
+	r.draw_local_triangle_desc({ { 0, 0 }, { 1, 0 }, { 0, 1 } });
+	r.push_clip_rect_f({});
+	FGUI_CHECK(!r.client_to_local({ 24, 18 }, p));
+	r.pop_clip_rect();
+	FGUI_CHECK(r.push_local_transform(s_affine2d::scale(1e-40, 1e-40)));
+	FGUI_CHECK(!r.client_to_local({ 24, 18 }, p) && p.m_x == -4 && p.m_y == 3);
+	const auto& list = fixture.end();
+	const s_rect clip{ 22, 14, 30, 20 };
+	FGUI_CHECK(list.cmds.size() == 2 && list.cmds[1].scissor == clip && list.instances.at(0).uv.z == 6);
+
+	r.input().set_mouse_position({ 160, 0 });
+	r.input().set_mouse_button(0, false);
+	r.begin_frame();
+	FGUI_CHECK(!r.client_to_local({ 160, 0 }, p) && !r.client_to_local({ 0, 100 }, p) && r.client_to_local({}, p));
+	handle(r, captured);
+	FGUI_CHECK(!captured);
+	r.end_frame();
+}
+
+FGUI_TEST(layer_affine_stack) {
+	c_layer_fixture a, b;
+	auto& r = a.m_renderer;
+	const auto move = s_affine2d::translation(10, 0);
+	const s_triangle_desc tri{ { 1, 2 }, { 4, 2 }, { 1, 7 } };
+	s_pointf p{ 11, 12 };
+	const auto blocked = [&] {
+		FGUI_CHECK(!r.push_local_transform(move) && !r.client_to_local({}, p) && p.m_x == 11);
+		r.pop_local_transform();
+		r.draw_local_triangle_desc(tri);
+	};
+	blocked();
+	r.begin_frame();
+#ifdef _DEBUG
+	FGUI_CHECK(refused(1, [&] { r.push_local_transform(move); }));
+#endif
+	FGUI_CHECK(r.push_local_transform(move));
+	b.m_renderer.begin_frame();
+	b.m_renderer.draw_local_triangle_desc(tri);
+	FGUI_CHECK(tags(b.end()) == std::vector<int>({ 0 }));
+	r.begin_layer(2);
+	r.pop_local_transform();
+	s_pointf local;
+	FGUI_CHECK(r.client_to_local(p, local) && local.m_x == 11);
+	r.draw_local_triangle_desc(tri);
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(30, 0)));
+	r.begin_layer(1);
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(50, 0)));
+	r.draw_local_triangle_desc(tri);
+	r.merge_layers();
+	FGUI_CHECK(r.client_to_local(p, local) && local.m_x == -39);
+	r.draw_local_triangle_desc(tri);
+	r.end_layer();
+	FGUI_CHECK(r.client_to_local(p, local) && local.m_x == -19);
+	r.draw_local_triangle_desc(tri);
+	r.end_layer();
+	FGUI_CHECK(r.client_to_local(p, local) && local.m_x == 1);
+	r.draw_local_triangle_desc(tri);
+	FGUI_CHECK(tags(a.end()) == std::vector<int>({ 50, 0, 10, 50, 30 }));
+	blocked();
+	a.backend().m_empty = true;
+	r.begin_frame();
+	blocked();
+	FGUI_CHECK(a.end().instances.empty());
+	a.backend().m_empty = false;
+	a.backend().stop(true);
+	r.begin_frame();
+	blocked();
+	r.end_frame();
+	a.backend().stop(false);
+	for (int how = 0; how < 3; ++how) {
+		r.begin_frame();
+		FGUI_CHECK(r.push_local_transform(s_affine2d::scale(.001, 1)));
+		FGUI_CHECK(!r.push_local_transform(s_affine2d::scale(.0005, 1))); // only the product fails
+		r.pop_local_transform();
+		r.draw_local_triangle_desc(tri);
+		FGUI_CHECK(r.push_local_transform(move));
+		r.begin_layer(1);
+		FGUI_CHECK(r.push_local_transform(move));
+		r.draw_local_triangle_desc(tri);
+		if (how == 0)
+			r.abandon_frame();
+		else if (how == 1)
+			FGUI_CHECK(tags(a.end()) == std::vector<int>({ 0, 10 }));
+		r.begin_frame(); // last time forgets the open frame
+		r.draw_local_triangle_desc(tri);
+		FGUI_CHECK(tags(a.end()) == std::vector<int>({ 0 }));
+	}
+	FGUI_CHECK(a.m_frames.size() == 6);
 }
 
 FGUI_TEST(text_weight) {

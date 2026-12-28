@@ -13,7 +13,7 @@ namespace {
 	using namespace fgui::tests;
 
 	constexpr size_t role_count = static_cast<size_t>(ui_color::count);
-	constexpr ui_preset presets[] = { ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint, ui_preset::azure };
+	constexpr ui_preset presets[] = { ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint, ui_preset::azure, ui_preset::light };
 
 	// in the order of ui_color, calculated apart from the library
 	constexpr uint32_t expected_values[][role_count] = {
@@ -72,6 +72,13 @@ namespace {
 			0x6A6F77, 0x0A0E16, 0x60A5FA, 0x32527C, 0xDC80AD, 0x9AC3F5, 0x2B4260, 0x1E2B3E, 0x1A222F, 0x222936,
 			0x395880, 0x324968, 0xFFFFFF, 0x000000, 0x35D399, 0xFACC15, 0xF87171, 0x60A5FA, 0x2D333F, 0x252B36,
 			0x2B323D, 0x222936, 0x2D3137, 0x444951, 0x747982, 0xE2E8F0
+		},
+		{ // light
+			0xEDF1F6, 0xF8FAFD, 0xFFFFFF, 0xF4F5F7, 0xF8F9FA, 0xF8FAFD, 0xF8FAFD, 0xE0E9F3, 0xD6E0EA, 0xE3EBF4,
+			0xC8D2DD, 0xD4DDE6, 0xE7EEF6, 0xF3F6FA, 0xBEC5CC, 0x959DA7, 0xBEC5CC, 0x172537, 0x404C5C, 0x4E5A68,
+			0x6E7885, 0xFFFFFF, 0x124E97, 0x13417A, 0x8A235A, 0x143B6B, 0xBECEE2, 0xD7E1EE, 0xF5F7FA, 0xE0E9F3,
+			0x91AED0, 0xAAC0DB, 0x172537, 0x000000, 0x085C3F, 0x794400, 0xA22135, 0x124E97, 0xECEFF2, 0xF3F4F7,
+			0xEEF0F3, 0xE0E9F3, 0xACB3BC, 0x717B88, 0x4A5564, 0x172537
 		},
 	};
 
@@ -1590,7 +1597,7 @@ FGUI_TEST(ui_style_light) {
 	check(ui_color::border_check_hot, { ui_color::surface_hover }, 2.);
 	FGUI_CHECK(to_hex(theme[ui_color::text_header]) == 0x1A1D23);
 	for (const auto preset : presets)
-		FGUI_CHECK(to_hex(make_theme(make_palette(preset))[ui_color::text_header]) == (preset == ui_preset::azure ? 0xE2E8F0u : 0xFFFFFFu));
+		FGUI_CHECK(to_hex(make_theme(make_palette(preset))[ui_color::text_header]) == (preset == ui_preset::light ? 0x172537u : preset == ui_preset::azure ? 0xE2E8F0u : 0xFFFFFFu));
 }
 
 // whatever the palette: if its ink can be read on its canvas, the title of a group can be read in every state
@@ -1637,6 +1644,17 @@ FGUI_TEST(ui_style_titles) {
 	constexpr uint32_t kept[] = { 0xACAFB2, 0xB5B7B8, 0xACAFB2, 0x9DA1A5, 0xA9ACAF, 0xB9BABD };
 	for (size_t i = 0; i < std::size(planes); ++i)
 		FGUI_CHECK(to_hex(light[planes[i]]) == kept[i]);
+}
+
+FGUI_TEST(ui_light_preset) {
+	const auto theme = make_theme(make_palette(ui_preset::light));
+	FGUI_CHECK(theme[ui_color::surface_window].m_r > 0.9f && theme[ui_color::text_primary].m_r < 0.2f);
+	for (const auto plane : { ui_color::surface_panel, ui_color::surface_window, ui_color::surface_inset, ui_color::surface_hover }) {
+		for (const auto mark : { ui_color::status_info, ui_color::status_success, ui_color::status_error, ui_color::status_warning, ui_color::text_muted, ui_color::accent })
+			FGUI_CHECK(contrast(theme[mark], theme[plane]) >= 4.5);
+		for (const auto mark : { ui_color::blade, ui_color::border_check, ui_color::focus_ring })
+			FGUI_CHECK(contrast(theme[mark], theme[plane]) >= 3.);
+	}
 }
 
 FGUI_TEST(ui_style_contrast) {

@@ -11,8 +11,12 @@ namespace {
 	// size of an id and can throw, which clear must not
 	uint32_t next_list() noexcept {
 		static std::atomic<uint32_t> last{ 0 };
-		const uint32_t list = ++last;
-		return list ? list : ++last;
+		auto previous = last.load();
+		while (previous != UINT32_MAX) {
+			if (last.compare_exchange_weak(previous, previous + 1))
+				return previous + 1;
+		}
+		return 0; // never reuse a list number
 	}
 }
 
@@ -24,8 +28,8 @@ c_draw_batch::s_text::s_text(std::string_view text, const s_text_desc& desc)
 c_draw_batch::c_draw_batch() noexcept : m_list(next_list()) {}
 
 c_draw_batch::c_draw_batch(const c_draw_batch& other)
-	: m_list(next_list()), m_open_clip(other.m_open_clip), m_items(other.m_items), m_ranges(other.m_ranges), m_clips(other.m_clips),
-	m_changed(other.m_changed), m_built(other.m_built) {}
+	: m_list(next_list()), m_next(static_cast<uint32_t>(other.size())), m_open_clip(other.m_open_clip), m_items(other.m_items),
+	m_ranges(other.m_ranges), m_clips(other.m_clips), m_changed(other.m_changed), m_built(other.m_built) {}
 
 c_draw_batch::c_draw_batch(c_draw_batch&& other) noexcept : c_draw_batch() {
 	swap(other);
@@ -46,6 +50,7 @@ c_draw_batch& c_draw_batch::operator=(c_draw_batch&& other) noexcept {
 
 void c_draw_batch::swap(c_draw_batch& other) noexcept {
 	std::swap(m_list, other.m_list);
+	std::swap(m_next, other.m_next);
 	std::swap(m_open_clip, other.m_open_clip);
 	m_items.swap(other.m_items);
 	m_ranges.swap(other.m_ranges);
@@ -55,10 +60,14 @@ void c_draw_batch::swap(c_draw_batch& other) noexcept {
 }
 
 c_batch_item c_draw_batch::add(s_item&& item) {
+	if (!m_list || m_items.size() == UINT32_MAX)
+		throw std::length_error("draw batch item limit");
+
 	const auto index = static_cast<uint32_t>(m_items.size());
 	s_range range;
 	range.m_clip = m_open_clip;
 	item.m_list = m_list;
+	item.m_index = m_next;
 	try {
 		m_items.push_back(std::move(item));
 		m_ranges.push_back(range);
@@ -68,12 +77,24 @@ c_batch_item c_draw_batch::add(s_item&& item) {
 		m_ranges.resize(index);
 		throw;
 	}
-	return { m_list, index };
+	if (m_open_clip)
+		++m_clips[m_open_clip - 1].m_users;
+	const c_batch_item id(m_list, m_next);
+	if (!++m_next)
+		m_list = next_list();
+	return id;
 }
 
-c_draw_batch::s_item* c_draw_batch::find(c_batch_item item) noexcept {
-	const bool known = item.m_index < m_items.size() && item.m_list == m_items[item.m_index].m_list;
-	return known ? &m_items[item.m_index] : nullptr;
+uint32_t c_draw_batch::find(c_batch_item item) const noexcept {
+	const auto matches = [&](const s_item& entry) { return entry.m_list == item.m_list && entry.m_index == item.m_index; };
+	if (item.m_index < m_items.size() && matches(m_items[item.m_index]))
+		return item.m_index;
+
+	// removal shifts items but leaves ids in order, also through copies with their own later list numbers
+	const auto found = std::lower_bound(m_items.begin(), m_items.end(), item, [](const s_item& entry, c_batch_item id) {
+		return entry.m_list < id.m_list || (entry.m_list == id.m_list && entry.m_index < id.m_index);
+	});
+	return found != m_items.end() && matches(*found) ? static_cast<uint32_t>(found - m_items.begin()) : UINT32_MAX;
 }
 
 void c_draw_batch::mark_changed(uint32_t index) {
@@ -87,13 +108,14 @@ void c_draw_batch::mark_changed(uint32_t index) {
 
 bool c_draw_batch::set(c_batch_item item, s_item&& value) {
 	static_assert(std::is_nothrow_move_assignable_v<s_item>);
-	s_item* const target = find(item);
-	if (!target || target->m_type != value.m_type)
+	const auto index = find(item);
+	if (index == UINT32_MAX || m_items[index].m_type != value.m_type)
 		return false;
 
-	mark_changed(item.m_index);
-	value.m_list = target->m_list;
-	*target = std::move(value);
+	mark_changed(index);
+	value.m_list = item.m_list;
+	value.m_index = item.m_index;
+	m_items[index] = std::move(value);
 	return true;
 }
 
@@ -118,38 +140,97 @@ bool c_draw_batch::set_image(c_batch_item item, const s_image_desc& desc) { retu
 bool c_draw_batch::set_text(c_batch_item item, std::string_view text, const s_text_desc& desc) { return set(item, { s_text(text, desc), c_renderer::text_quad }); }
 
 bool c_draw_batch::set_text(c_batch_item item, std::string_view text) {
-	s_item* const target = find(item);
-	if (!target || target->m_type != c_renderer::text_quad)
+	const auto index = find(item);
+	if (index == UINT32_MAX || m_items[index].m_type != c_renderer::text_quad)
 		return false;
 
-	auto& current = std::get<s_text>(target->m_desc).m_text;
+	auto& current = std::get<s_text>(m_items[index].m_desc).m_text;
 	if (current != text) {
-		mark_changed(item.m_index);
+		mark_changed(index);
 		current.assign(text);
 	}
 	return true;
 }
 
 bool c_draw_batch::set_visible(c_batch_item item, bool visible) noexcept {
-	if (!find(item))
+	const auto index = find(item);
+	if (index == UINT32_MAX)
 		return false;
 
-	m_ranges[item.m_index].m_visible = visible;
+	m_ranges[index].m_visible = visible;
+	return true;
+}
+
+bool c_draw_batch::remove(c_batch_item item) noexcept {
+	const auto index = find(item);
+	if (index == UINT32_MAX)
+		return false;
+
+	const auto clip = m_ranges[index].m_clip;
+	m_built.m_live -= m_ranges[index].m_count; // build_batch packs away spare instances
+	m_items.erase(m_items.begin() + index);
+	m_ranges.erase(m_ranges.begin() + index);
+	m_changed.erase(std::remove(m_changed.begin(), m_changed.end(), index), m_changed.end());
+	for (auto& changed : m_changed)
+		if (changed > index)
+			--changed;
+
+	if (clip && !--m_clips[clip - 1].m_users)
+		trim_clip(clip);
 	return true;
 }
 
 void c_draw_batch::push_clip(s_rectf bounds) {
+	if (m_clips.size() == UINT32_MAX)
+		throw std::length_error("draw batch clip limit");
 	m_clips.push_back({ bounds, m_open_clip });
+	if (m_open_clip)
+		++m_clips[m_open_clip - 1].m_users;
 	m_open_clip = static_cast<uint32_t>(m_clips.size());
 }
 
 void c_draw_batch::pop_clip() noexcept {
-	if (m_open_clip)
-		m_open_clip = m_clips[m_open_clip - 1].m_parent;
+	if (m_open_clip) {
+		const auto clip = m_open_clip;
+		m_open_clip = m_clips[clip - 1].m_parent;
+		trim_clip(clip);
+	}
+}
+
+void c_draw_batch::trim_clip(uint32_t clip) noexcept {
+	// an unused chain is contiguous: a sibling would still be using the parent
+	const auto end = clip;
+	while (clip && clip != m_open_clip && !m_clips[clip - 1].m_users) {
+		const auto parent = m_clips[clip - 1].m_parent;
+		if (parent)
+			--m_clips[parent - 1].m_users;
+		--clip;
+		if (parent != clip)
+			break;
+	}
+	if (clip == end)
+		return;
+
+	m_clips.erase(m_clips.begin() + clip, m_clips.begin() + end);
+	if (m_built.m_clips.size() > clip)
+		m_built.m_clips.resize(clip);
+	if (clip == m_clips.size())
+		return;
+
+	const auto count = end - clip;
+	if (m_open_clip > end)
+		m_open_clip -= count;
+	for (auto& entry : m_clips)
+		if (entry.m_parent > end)
+			entry.m_parent -= count;
+	for (auto& range : m_ranges)
+		if (range.m_clip > end)
+			range.m_clip -= count;
 }
 
 void c_draw_batch::clear() noexcept {
 	m_list = next_list();
+	m_next = 0;
 	m_open_clip = 0;
 	m_items.clear();
 	m_ranges.clear();

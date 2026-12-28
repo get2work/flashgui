@@ -104,6 +104,7 @@
     <ClCompile Include="card_tests.cpp" />
     <ClCompile Include="legacy_consumer.cpp" />
     <ClCompile Include="renderer_tests.cpp" />
+    <ClCompile Include="text_units_tests.cpp" />
     <ClCompile Include="stats_tests.cpp" />
     <ClCompile Include="input_tests.cpp" />
     <ClCompile Include="input_event_tests.cpp" />
@@ -114,6 +115,7 @@
     <ClCompile Include="lifecycle_tests.cpp" />
     <ClCompile Include="combination_tests.cpp" />
     <ClCompile Include="context_tests.cpp" />
+    <ClCompile Include="curve_tests.cpp" />
     <ClCompile Include="layer_tests.cpp" />
     <ClCompile Include="draw_batch_tests.cpp" />
     <ClCompile Include="draw_batch_pixel_tests.cpp" />

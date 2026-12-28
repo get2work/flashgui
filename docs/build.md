@@ -49,7 +49,7 @@ The local package check is described further down under [maintenance](#project-m
   find_package(flashgui CONFIG REQUIRED)
   target_link_libraries(app PRIVATE flashgui::flashgui)
   ```
-  The installed tree is self-contained: headers are everything under `flashgui/include/`, and `d3d11`, `d3d12`, `dxgi`, `dcomp`, `d3dcompiler`, `dwrite`, `dxguid` and C++17 come with the target. The library works with either CRT, but the consumer has to use the same one it was built with (a mismatch fails to link with `LNK2038 ... RuntimeLibrary`). Install one configuration per prefix, Debug and Release share the library name.
+  The installed tree is self-contained: headers are everything under `flashgui/include/`, and `d3d11`, `d3d12`, `dxgi`, `dcomp`, `d3dcompiler`, `dwrite`, `dxguid` and C++17 come with the target. The library works with either CRT, but the consumer has to use the same one it was built with (a mismatch fails to link with `LNK2038 ... RuntimeLibrary`). For a direct, non-flat install use one prefix per CRT. Install both Debug (`lib/Debug`) and Release (`lib`) there before configuring a [multi-configuration consumer](../tests/package/README.md). With `FLASHGUI_INSTALL_FLAT_ARCHIVES=ON`, use a separate prefix per configuration to avoid overwriting the archive.
 
 ### FlashGUI through vcpkg
 
@@ -104,13 +104,17 @@ Here the missing include path causes [pch.h](../flashgui/pch.h) to fail on `<dir
 
 Keep the shim at that depth. Both `_scratch/` and `vcpkg_installed/` are ignored. `%CD%` below is **cmd.exe** syntax; in PowerShell invoke a quoted executable with `&` and expand the repository path with `$PWD` instead. Quote expanded arguments containing spaces or PowerShell metacharacters.
 
-Known-good **whole-solution Debug** command from the [standing brief](standing_brief.md) (historical baseline: exit 0, zero warnings; **not** the Phase 0 run):
+For a **whole-solution Debug** build from the [standing brief](standing_brief.md):
 
 ```bat
-"C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" flashgui.sln /t:Build /p:Configuration=Debug /p:Platform=x64 /p:VcpkgManifestInstall=false /p:ForceImportAfterCppProps=%CD%\_scratch\vcpkg_include.props
+"C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" flashgui.sln /m:1 /p:CL_MP=true /p:CL_MPCount=4 /t:Build /p:Configuration=Debug /p:Platform=x64 /p:VcpkgManifestInstall=false /p:ForceImportAfterCppProps=%CD%\_scratch\vcpkg_include.props
 ```
 
-For Release change only `/p:Configuration=Debug` to `/p:Configuration=Release`. Prefer the solution's named targets for narrower work. If invoking a `.vcxproj` directly, **also pass `/p:SolutionDir=%CD%\`**, including the trailing backslash. Otherwise the output, include and library search paths can resolve relative to the project instead of the solution. Build the matching library first; the solution normally orders these dependencies.
+`/m:1` builds one project at a time. `CL_MP=true` enables parallel compilation within that project; `CL_MPCount=4` limits it to four compiler workers but does not enable it on its own. For a library or test edit, replace `/t:Build` with `/t:flashgui_tests` to build the library and runner without the other programs.
+
+For Release change only `/p:Configuration=Debug` to `/p:Configuration=Release`. Keep `LinkTimeCodeGeneration` set to `UseLinkTimeCodeGeneration` in Release programs: MSVC 14.52 produced incorrect unwind data with `/LTCG:incremental`. This is separate from ordinary Debug incremental linking, which supports Edit and Continue (`/ZI`).
+
+If invoking a `.vcxproj` directly, **also pass `/p:SolutionDir=%CD%\`**, including the trailing backslash. Otherwise the output, include and library search paths can resolve relative to the project instead of the solution. Build the matching library first; the solution normally orders these dependencies.
 
 ## Phase 0 build evidence — 2026-12-21
 

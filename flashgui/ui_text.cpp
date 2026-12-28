@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ui_values.h"
+#include "resources.h"
 #include <cmath>
 #include <cstring>
 
@@ -7,7 +8,7 @@ using namespace fgui;
 
 namespace {
 	constexpr std::string_view cut_mark = ".."; // the atlas has no ellipsis
-	constexpr uint32_t text_limit = 2048;
+	constexpr size_t most_text_slots = 131072; // half used, 4 MiB at most
 
 	enum class measured : uint64_t { extent = 1, metrics, cut, wrapped };
 
@@ -25,8 +26,22 @@ namespace {
 	uint64_t text_key(measured what, std::string_view text, const s_ui_font& font, float scale, float width = 0.f) {
 		uint64_t h = combine(static_cast<uint64_t>(what), (uint64_t(bits(font.m_size)) << 32) | bits(scale));
 		h = combine(h, (uint64_t(bits(width)) << 32) | font.m_weight);
-		h = c_ui_key(text).hash(h);
-		return h;
+		if (text.size() < sizeof(uint64_t))
+			return c_ui_key(text).hash(h);
+
+		// even a scrolled-out wrapped label is hashed every frame. overlap the last word rather than read past it
+		const auto mix = [&h](const char* at) {
+			uint64_t word;
+			std::memcpy(&word, at, sizeof(word));
+			h = (h ^ word) * 0x9e3779b97f4a7c15ull;
+			h ^= h >> 29;
+		};
+		h = combine(h, text.size());
+		const char* const last = text.data() + text.size() - sizeof(uint64_t);
+		for (const char* at = text.data(); at < last; at += sizeof(uint64_t))
+			mix(at);
+		mix(last);
+		return h ? h : 1;
 	}
 
 	s_text_desc describe(const s_ui_state& state, const s_ui_font& font) {
@@ -45,24 +60,44 @@ namespace {
 		return table[i];
 	}
 
-	// keeps what this frame and the last one used
-	void drop_old(s_ui_state& state) {
-		std::vector<s_ui_text_entry> kept;
-		kept.reserve(state.m_text_count);
-		for (const auto& entry : state.m_texts)
-			if (entry.m_key && state.m_frame - entry.m_frame < 2)
-				kept.push_back(entry);
-		std::fill(state.m_texts.begin(), state.m_texts.end(), s_ui_text_entry{});
-		for (const auto& entry : kept)
-			slot_of(state.m_texts, entry.m_key) = entry;
-		state.m_text_count = static_cast<uint32_t>(kept.size());
+	bool make_room(s_ui_state& state) {
+		if (state.m_texts_swept)
+			return false;
+
+		// start after a hole: even a probe that wraps can only move back into slots already visited
+		auto& table = state.m_texts;
+		const size_t mask = table.size() - 1;
+		size_t hole = 0;
+		while (table[hole].m_key)
+			++hole;
+		for (size_t i = (hole + 1) & mask; i != hole; i = (i + 1) & mask) {
+			if (!table[i].m_key)
+				continue;
+			const auto entry = table[i];
+			table[i].m_key = 0;
+			if (state.m_frame - entry.m_frame < 2)
+				slot_of(table, entry.m_key) = entry;
+			else
+				--state.m_text_count;
+		}
+
+		// give the next misses room too. at the limit nothing else can expire in this frame
+		if (state.m_text_count > table.size() / 4 && table.size() < most_text_slots) {
+			std::vector<s_ui_text_entry> larger(table.size() * 2);
+			for (const auto& entry : table)
+				if (entry.m_key)
+					slot_of(larger, entry.m_key) = entry;
+			table.swap(larger);
+		}
+		state.m_texts_swept = table.size() == most_text_slots;
+		return state.m_text_count < table.size() / 2;
 	}
 
 	// measure returns false without a font. that is not kept, so the text comes back with the fonts
 	template <typename fn>
 	s_ui_text_entry cached(s_ui_state& state, uint64_t key, fn&& measure) {
-		auto& known = slot_of(state.m_texts, key);
-		if (known.m_key) {
+		state.check_fonts();
+		if (auto& known = slot_of(state.m_texts, key); known.m_key) {
 			known.m_frame = state.m_frame;
 			return known;
 		}
@@ -72,9 +107,8 @@ namespace {
 			return {};
 		entry.m_key = key;
 		entry.m_frame = state.m_frame;
-		if (state.m_text_count >= text_limit)
-			drop_old(state);
-		if (state.m_text_count < text_limit) {
+		// measuring a wrapped label can itself insert entries and grow the table
+		if (state.m_text_count < state.m_texts.size() / 2 || make_room(state)) {
 			slot_of(state.m_texts, key) = entry;
 			++state.m_text_count;
 		}
@@ -144,6 +178,22 @@ namespace {
 	bool blank(char c) { return c == ' ' || c == '\t'; }
 }
 
+// a font can also be unloaded in the middle of a frame
+void s_ui_state::check_fonts() noexcept {
+	const auto& resources = s_backend_access::resources(*m_renderer);
+	if (m_text_owner == resources.owner() && m_font_removals == resources.font_removals())
+		return;
+	m_text_owner = resources.owner();
+	m_font_removals = resources.font_removals();
+	if (m_text_count) {
+		std::fill(m_texts.begin(), m_texts.end(), s_ui_text_entry{});
+		m_text_count = 0;
+	}
+	m_notices.m_lines.m_key = 0;
+	for (auto& notice : m_notices.m_list)
+		notice.m_lines.m_key = notice.m_heading_line.m_key = 0;
+}
+
 c_ui_wrapped::c_ui_wrapped(s_ui_state& state, std::string_view text, const s_ui_font& font, float room)
 	: m_state(state), m_text(text), m_font(font), m_room(std::round(room * 64.f) / 64.f), m_key(text_key(measured::wrapped, text, font, state.m_scale, m_room)) {}
 
@@ -151,16 +201,18 @@ uint32_t c_ui_wrapped::count() {
 	return cached(m_state, m_key, [this](s_ui_text_entry& entry) {
 		while (next())
 			++entry.m_bytes;
+		const bool complete = m_done;
 		m_next = 0;
 		m_done = false;
-		return entry.m_bytes != 0;
+		return complete; // a missing font after an empty line is still a miss
 	}).m_bytes;
 }
 
 bool c_ui_wrapped::next() {
 	if (m_done)
 		return false;
-	const auto line = cached(m_state, combine(m_key, m_next + 1), [this](s_ui_text_entry& entry) { return measure(entry); });
+	const auto key = combine(m_key, m_next + 1);
+	const auto line = cached(m_state, key ? key : 1, [this](s_ui_text_entry& entry) { return measure(entry); });
 	if (!line.m_key)
 		return false;
 	m_line = m_text.substr(m_next, line.m_bytes);

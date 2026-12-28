@@ -1,11 +1,11 @@
 # Design system for the optional UI
 
-**Design target.** Built since 2026-12-23 and in development, with eight presets in two densities ([what works today](public_api.md#ui)):
+**Design target.** Built since 2026-12-23 and in development, with nine presets in two densities ([what works today](public_api.md#ui)):
 
 - **Containers:** window, group, row, check row, columns, scroll area, popup, dialog and menu.
 - **Controls:** button, check box, toggle, radio, list, combo, tabs, navigation list, tree row, menu item, slider, range slider, stepper, text field, color field, shortcut field.
 - **Display:** label, section, badge, progress, empty space, tooltip, notification.
-- **Colors:** the default preset, `azure`, has lighter surfaces and headers than the other seven. `s_ui_palette::m_lifted` tells the two kinds apart.
+- **Colors:** `azure` remains the default, with lighter surfaces and headers than the other seven dark presets. It and `light` keep the palette surfaces (`m_lifted`). Only `light` opts into dark marks and status colors (`m_light`).
 
 This page describes how they should look and behave, not what has been verified ([what has run](testing.md#ui-cases)). The [standalone test card](../exe_demo/winmain.cpp) deliberately shows bright colors, red measurement boxes and clipping boundaries. It is a rendering diagnostic, not the default desktop interface. What is still open is in [P10–P14](roadmap.md).
 

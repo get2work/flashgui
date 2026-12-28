@@ -4,7 +4,11 @@
 #include <flashgui_dx11.h>
 #include <flashgui/ui.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <iterator>
+#include <optional>
 #include <string>
 
 using steady_clock = std::chrono::steady_clock;
@@ -61,60 +65,150 @@ static int tool_window(HWND owner) {
 
 // 2. an application whose title bar is made with the ui layer --------------------------------------------------------------
 
-struct s_title_button {
-	fgui::s_rectf m_bounds;
-	bool m_clicked = false;
+constexpr float note_inset = 20.f;
+
+enum class title_action { none, minimize, maximize, restore, close };
+
+struct s_title_bar {
+	fgui::s_window_region m_regions[4]{};
+	title_action m_action = title_action::none;
 };
 
-static s_title_button title_button(fgui::c_ui_context& ui, const char* key, const char* sign) {
-	const auto item = ui.item(key, fgui::ui_role::button, { 46.f, 32.f });
-	const bool clicked = ui.button_behavior(item).m_activated;
+static fgui::s_window_region title_button(fgui::c_ui_context& ui, const char* key, title_action action, title_action& clicked) {
+	using namespace fgui;
+	const auto item = ui.item(key, ui_role::button, { 0.f, ui.metrics().m_title_bar });
+	if (ui.button_behavior(item).m_activated)
+		clicked = action;
 
-	fgui::s_ui_paint face;
-	face.m_part = fgui::ui_part::item;
-	face.m_value = static_cast<float>(fgui::ui_item_look::tab);
-	face.m_bounds = face.m_inner = item.m_bounds;
-	face.m_hover = item.m_hover;
-	face.m_press = item.m_press;
-	ui.paint(face);
+	const auto& box = item.m_bounds;
+	const bool middle = action == title_action::maximize || action == title_action::restore;
+	const s_window_region region{ box, middle ? window_part::maximize_button : window_part::client };
+	if (!item.m_visible)
+		return region;
+	auto& draw = ui.renderer();
+	const auto snap = pixel_snap::nearest;
+	auto face = ui.color(ui_color::surface_chrome);
+	auto ink = ui.color(ui_color::text_primary);
+	if (item.m_hovered || item.m_active) {
+		if (action == title_action::close) {
+			face = item.m_active ? s_color::from_rgba8(168, 16, 28) : s_color::from_rgba8(202, 28, 43);
+			ink = {};
+		} else {
+			face = ui.color(item.m_active ? ui_color::border_strong : ui_color::surface_control_hot_top);
+		}
+		draw.draw_quad_desc({ box, face, 0.f, snap });
+	}
 
-	fgui::s_ui_label_desc centered;
-	centered.m_align = fgui::ui_align::center;
-	ui.draw_text(item.m_bounds, sign, centered);
-	return { item.m_bounds, clicked };
+	// whole pixels for the stroke and the side, even when the scale is fractional
+	const float scale = draw.dpi_scale();
+	const float stroke = std::round(scale) / scale;
+	const float half = std::round(10.f * scale) * 0.5f / scale;
+	const auto center = [&](float a, float b) { return std::round(((a + b) * 0.5f - half) * scale) / scale + half; };
+	const float x = center(box.m_left, box.m_right), y = center(box.m_top, box.m_bottom);
+	const float reach = half - stroke * 0.5f;
+	if (action == title_action::minimize) {
+		draw.draw_line_desc({ { x - reach, y }, { x + reach, y }, ink, stroke, snap });
+	} else if (action == title_action::close) {
+		draw.draw_line_desc({ { x - reach, y - reach }, { x + reach, y + reach }, ink, stroke, snap });
+		draw.draw_line_desc({ { x - reach, y + reach }, { x + reach, y - reach }, ink, stroke, snap });
+	} else {
+		s_rounded_quad_desc square;
+		square.m_color = face; // the front square hides part of the back one
+		square.m_border_width = stroke;
+		square.m_border_color = ink;
+		square.m_snap = snap;
+		const float offset = action == title_action::restore ? std::round(2.f * scale) / scale : 0.f;
+		if (offset) {
+			square.m_bounds = s_rectf::from_edges(x - half + offset, y - half, x + half, y + half - offset);
+			draw.draw_rounded_quad_desc(square);
+		}
+		square.m_bounds = s_rectf::from_edges(x - half, y - half + offset, x + half - offset, y + half);
+		draw.draw_rounded_quad_desc(square);
+	}
+	if (item.m_show_focus)
+		ui.paint({ ui_part::focus, s_rectf::from_edges(box.m_left + 4.f, box.m_top + 4.f, box.m_right - 4.f, box.m_bottom - 4.f) });
+	return region;
 }
 
-static void draw_title_bar(fgui::c_ui_context& ui) {
-	auto& window = *fgui::window;
-	auto row = ui.row("title", { fgui::s_ui_track::flex(), fgui::s_ui_track::fixed(46.f), fgui::s_ui_track::fixed(46.f), fgui::s_ui_track::fixed(46.f) });
-	const auto title = ui.item("caption", fgui::ui_role::none, { 0.f, 32.f });
-	ui.draw_text(title.m_bounds, "Notes");
-	const auto minimize = title_button(ui, "minimize", "_");
-	const auto maximize = title_button(ui, "maximize", window.state().m_mode == fgui::window_mode::maximized ? "=" : "+");
-	const auto close = title_button(ui, "close", "\xc3\x97");
+static s_title_bar draw_title_bar(fgui::c_ui_context& ui, bool maximized) {
+	using namespace fgui;
+	const float scale = ui.renderer().dpi_scale();
+	// hits compare whole pixels with unsnapped edges. leave each left edge just inside its first pixel after a dpi round trip
+	const auto button = s_ui_track::fixed((std::round(44.f * scale) + 1.f / 64.f) / scale);
+	auto row = ui.row("title", { s_ui_track::flex(), button, button, button });
+	auto title = ui.item("caption", ui_role::none, { 0.f, ui.metrics().m_title_bar }).m_bounds;
+	const auto strip = s_rectf::from_edges(0.f, 0.f, ui.renderer().target_size().m_x, title.m_bottom);
+	ui.renderer().draw_quad_desc({ strip, ui.color(ui_color::surface_chrome), 0.f, pixel_snap::nearest });
+	title.m_left += note_inset;
+	const auto size = ui.override_metric(&s_ui_metrics::m_text, 16.f);
+	ui.draw_text(title, "Notes", { ui_color::text_primary, ui_align::start, false, true });
 
 	// the whole strip drags. the controls lie above it, and there the upper edge does not resize
-	const auto strip = fgui::s_rectf::from_edges(0.f, 0.f, ui.renderer().target_size().m_x, title.m_bounds.m_bottom);
-	window.set_regions({
-		{ strip, fgui::window_part::caption },
-		{ minimize.m_bounds, fgui::window_part::client },
-		{ maximize.m_bounds, fgui::window_part::maximize_button },
-		{ close.m_bounds, fgui::window_part::client }
-	}, ui.renderer().dpi_scale());
+	s_title_bar bar;
+	bar.m_regions[0] = { strip, window_part::caption };
+	bar.m_regions[1] = title_button(ui, "minimize", title_action::minimize, bar.m_action);
+	bar.m_regions[2] = title_button(ui, "maximize", maximized ? title_action::restore : title_action::maximize, bar.m_action);
+	bar.m_regions[3] = title_button(ui, "close", title_action::close, bar.m_action);
+	auto divider = strip;
+	divider.m_top = strip.m_bottom - 1.f / scale;
+	ui.renderer().draw_quad_desc({ divider, ui.color(ui_color::border_subtle), 0.f, pixel_snap::nearest });
+	return bar;
+}
 
-	if (minimize.m_clicked)
-		window.set_mode(fgui::window_mode::minimized);
-	if (maximize.m_clicked)
-		window.set_mode(window.state().m_mode == fgui::window_mode::maximized ? fgui::window_mode::normal : fgui::window_mode::maximized);
-	if (close.m_clicked)
-		SendMessageW(window.handle, WM_CLOSE, 0, 0); // like alt + f4, so it asks too
+struct s_note {
+	std::string m_text = "Return the library books on Friday";
+	std::optional<std::string> m_saved;
+	bool m_warning = false;
+};
+
+static s_title_bar draw_notes(fgui::c_ui_context& ui, s_note& note, const fgui::s_window_state& state) {
+	using namespace fgui;
+	const auto padding = ui.override_metric(&s_ui_metrics::m_panel_padding, 0.f);
+	const auto rim = ui.override_metric(&s_ui_metrics::m_border, 0.f);
+	const auto gap = ui.override_metric(&s_ui_metrics::m_control_gap, 0.f);
+	s_ui_window_desc root;
+	root.m_fill_target = true;
+	root.m_title_bar = root.m_movable = root.m_resizable = false;
+	auto page = ui.window("root", {}, root);
+	if (!page)
+		return {};
+
+	const auto bar = draw_title_bar(ui, state.m_mode == window_mode::maximized);
+	const auto border = ui.override_metric(&s_ui_metrics::m_border, 1.f);
+	const auto height = ui.override_metric(&s_ui_metrics::m_control, 32.f);
+	const float width = (std::min)(ui.renderer().target_size().m_x - 2.f * note_inset, 600.f);
+	ui.space(32.f);
+	// the empty first cell of each line keeps the text, field and action aligned
+	const auto body = ui.row("body", { s_ui_track::fixed(note_inset), s_ui_track::fixed(width) });
+	ui.space(0.f);
+	ui.label("Quick note", { ui_color::text_secondary, ui_align::start, false, true });
+	ui.space(0.f);
+	s_ui_text_field_desc field;
+	field.m_hint = "Write a note";
+	field.m_live = true; // alt + f4 can come before the edit ends
+	const auto below = ui.override_metric(&s_ui_metrics::m_row_gap, 12.f);
+	ui.text_field("note", {}, note.m_text, field);
+
+	ui.space(0.f);
+	const auto spacing = ui.override_metric(&s_ui_metrics::m_control_gap, 12.f);
+	const auto line = ui.override_metric(&s_ui_metrics::m_row, 36.f);
+	const auto actions = ui.row("actions", { s_ui_track::fixed(84.f), s_ui_track::flex() });
+	if (ui.button("save", "Save", { true }).m_activated)
+		note.m_saved = note.m_text;
+	const bool saved = note.m_saved == note.m_text;
+	note.m_warning = !saved && (note.m_warning || state.m_close_requested);
+	if (note.m_warning)
+		ui.label("Save the note first", { ui_color::status_warning });
+	else
+		ui.label(saved ? "Saved" : "Edited", { ui_color::text_muted });
+	return bar;
 }
 
 static int borderless_app() {
 	fgui::s_window_desc desc;
 	desc.m_title = "Notes"; // for the taskbar
 	desc.m_frame = fgui::window_frame::custom;
-	desc.m_size = { 960.f, 640.f };
+	desc.m_size = { 480.f, 240.f };
 	desc.m_min_size = { 330.f, 240.f }; // small enough for every snap layout
 	desc.m_dpi = fgui::window_dpi::per_monitor; // this program has no manifest
 	desc.m_ask_before_close = true;
@@ -122,8 +216,7 @@ static int borderless_app() {
 		return 1;
 
 	fgui::c_ui_context ui;
-	std::string note = "unsaved";
-	bool saved = false;
+	s_note note;
 	auto last = steady_clock::now();
 	while (handle_messages() && go_on()) {
 		const auto now = steady_clock::now();
@@ -131,24 +224,20 @@ static int borderless_app() {
 		ui.begin_frame(*fgui::render, std::chrono::duration<float>(now - last).count());
 		last = now;
 
-		if (fgui::window->state().m_close_requested) {
-			if (saved)
-				fgui::window->close();
-			else
-				ui.notify(fgui::ui_level::warning, "Save the note first");
-		}
-		{
-			const auto to_the_edge = ui.override_metric(&fgui::s_ui_metrics::m_panel_padding, 0.f);
-			fgui::s_ui_window_desc root;
-			root.m_fill_target = true;
-			root.m_title_bar = root.m_movable = root.m_resizable = false;
-			if (auto page = ui.window("root", {}, root)) {
-				draw_title_bar(ui);
-				saved &= !ui.text_field("note", "Note", note).m_changed;
-				saved |= ui.button("save", "Save").m_activated;
-			}
-		}
+		auto& window = *fgui::window;
+		const auto bar = draw_notes(ui, note, window.state());
 		ui.end_frame();
+		window.set_regions(bar.m_regions, std::size(bar.m_regions), fgui::render->dpi_scale());
+		if (window.state().m_close_requested && note.m_saved == note.m_text)
+			window.close();
+		else if (bar.m_action == title_action::minimize)
+			window.set_mode(fgui::window_mode::minimized);
+		else if (bar.m_action == title_action::maximize)
+			window.set_mode(fgui::window_mode::maximized);
+		else if (bar.m_action == title_action::restore)
+			window.set_mode(fgui::window_mode::normal);
+		else if (bar.m_action == title_action::close)
+			SendMessageW(window.handle, WM_CLOSE, 0, 0); // like alt + f4, so it asks too
 
 		// waits until the ui looks different or something happens
 		fgui::render->redraw_after(ui.output().m_redraw_after);
@@ -271,11 +360,81 @@ static int two_windows() {
 	return 0;
 }
 
+#include "ui_fixture.h"
+#include "../flashgui/window_frame.h"
+
 FGUI_TEST(window_usage) {
+	using namespace fgui;
 	// keeps the references through dead code elimination
 	static int (*const volatile programs[])() = { [] { return tool_window(nullptr); }, borderless_app, overlay, limited, two_windows };
 	for (const auto program : programs)
 		FGUI_CHECK(program != nullptr);
+
+	// exercise the same page and hit regions without creating a window
+	tests::c_ui_fixture fixture;
+	s_window_state state;
+	s_note note;
+	s_title_bar bar;
+	const auto draw = [&] { bar = draw_notes(fixture.m_ui, note, state); };
+	for (float scale : { 1.f, 1.25f, 1.5f, 1.75f, 2.f }) {
+		fixture.set_scale(scale);
+		for (float width : { 330.f, 1201.f }) {
+			const long right = std::lround(width * scale), bottom = std::lround(240.f * scale);
+			fixture.m_backend->m_width = right;
+			fixture.m_backend->m_height = bottom;
+			fixture.settle(draw);
+			const auto field = fixture.part(ui_part::field).m_bounds, save = fixture.part(ui_part::button).m_bounds;
+			FGUI_CHECK(field.m_left == note_inset && field.width() >= 280 && field.width() <= 600);
+			FGUI_CHECK(field.m_top > bar.m_regions[0].m_bounds.m_bottom && field.m_bottom < save.m_top);
+			FGUI_CHECK(save.m_left == field.m_left && save.width() == 84 && save.m_bottom < 240.f);
+			fixture.drawn_before(save);
+			const auto middle = fixture.middle(bar.m_regions[2].m_bounds);
+			const auto& instances = fixture.m_backend->m_list.instances;
+			FGUI_CHECK(std::any_of(instances.begin(), instances.end(), [&](const auto& shape) {
+				return shape.size.x == shape.size.y && shape.size.x == std::round(10.f * scale) && shape.stroke_width == std::round(scale)
+					&& std::abs(shape.pos.x + shape.size.x * 0.5f - middle.m_x * scale) < 1.f && std::abs(shape.pos.y + shape.size.y * 0.5f - middle.m_y * scale) < 1.f;
+			}));
+
+			s_hit_view view;
+			view.m_client = { 0, 0, right, bottom };
+			view.m_regions = bar.m_regions;
+			view.m_region_count = std::size(bar.m_regions);
+			view.m_scale = scale;
+			view.m_border = 8;
+			const long cell = std::lround(44.f * scale);
+			FGUI_CHECK(hit_test(view, { 0, 0 }) == HTTOPLEFT && hit_test(view, { right - 3 * cell - 1, 16 }) == HTCAPTION);
+			FGUI_CHECK(hit_test(view, { right - 3 * cell, 0 }) == HTCLIENT && hit_test(view, { right - 1, 0 }) == HTCLIENT);
+			FGUI_CHECK(hit_test(view, { right - 2 * cell, 0 }) == HTMAXBUTTON && hit_test(view, { right - cell - 1, 16 }) == HTMAXBUTTON);
+			FGUI_CHECK(hit_test(view, { right - cell, 16 }) == HTCLIENT);
+			fixture.click({ (right - 2 * cell) / scale, 0.f });
+			fixture.frame(draw);
+			FGUI_CHECK(bar.m_action == title_action::maximize);
+		}
+	}
+
+	const auto click = [&](size_t index, title_action action) {
+		fixture.click(fixture.middle(bar.m_regions[index].m_bounds));
+		fixture.frame(draw);
+		FGUI_CHECK(bar.m_action == action);
+	};
+	click(1, title_action::minimize);
+	click(2, title_action::maximize);
+	state.m_mode = window_mode::maximized;
+	click(2, title_action::restore);
+	click(3, title_action::close);
+	state.m_close_requested = true;
+	fixture.frame(draw);
+	FGUI_CHECK(note.m_warning);
+	state.m_close_requested = false;
+	fixture.click(fixture.middle(ui_part::button));
+	fixture.frame(draw);
+	FGUI_CHECK(!note.m_warning && note.m_saved == note.m_text);
+	fixture.click(fixture.middle(ui_part::field));
+	fixture.frame(draw);
+	fixture.m_input.add_text(L"!");
+	state.m_close_requested = true;
+	fixture.frame(draw);
+	FGUI_CHECK(note.m_warning && note.m_saved != note.m_text);
 }
 
 // to try by hand, until it is closed. it asks first, so save the note

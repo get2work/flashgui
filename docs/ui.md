@@ -394,6 +394,7 @@ images from `renderer.load_image`, drawn in the theme's color.
 ui.slider("gain", "Gain", values.m_gain, { -12.f, 12.f, 0.5f, " dB" });
 ui.slider("columns", "Columns", values.m_columns, { 1, 24 });
 ui.range_slider("depth", "Depth", values.m_near, values.m_far, { 0.f, 100.f, 1.f, " m" });
+ui.range_slider("pages", "Pages", values.m_first_page, values.m_last_page, { 1, 50 }); // two ints
 ui.stepper("copies", "Copies", values.m_copies, { 1, 99 }); // minus, value, plus
 ```
 <!--/code-->
@@ -401,6 +402,15 @@ ui.stepper("copies", "Copies", values.m_copies, { 1, 99 }); // minus, value, plu
 To type a number, press Enter or a digit on a focused slider or stepper; Enter takes it, Escape drops it. It goes to the
 nearest step inside the range. A comma is a decimal point, so `1,000` is 1. A value outside the grid is shown on it but only
 written when the user moves it.
+
+For a range, drag the nearer thumb, click either value box to type, or press Space to switch ends before using the keys.
+The edited end stops at the other. Supply two different variables in ascending order. With two `int` values the last
+argument is an `s_ui_int_range` (minimum, maximum, positive step defaulting to 1, optional unit). The minimum must be
+less than the maximum. Steps start at the minimum and stop at the last whole step within the bounds. Even at `INT_MIN`
+and `INT_MAX` the keys and boxes keep integer precision. A pixel can still cover many steps. If the application changes
+the other integer end during a drag, Escape can only restore the starting value as far as that end allows.
+Use separate keys for different controls. Replacing a held slider, range or stepper with a different kind or number
+type under the same key loses that drag or key step (`m_lost_id`); it does not write into the replacement.
 
 ### Text
 
@@ -419,6 +429,10 @@ search.m_hint = "Search";
 search.m_live = true; // writes with every key
 ui.text_field("search", {}, fields.m_search, search); // no label: the whole width
 
+fgui::s_ui_text_field_desc password;
+password.m_password = true;
+ui.text_field("password", "Password", fields.m_password, password);
+
 fgui::s_ui_text_field_desc short_name;
 short_name.m_max_bytes = 24;
 if (ui.text_field("new", "New profile", fields.m_new, short_name).m_activated) // Enter
@@ -431,6 +445,13 @@ if (ui.text_field("new", "New profile", fields.m_new, short_name).m_activated) /
 - One line. Double click selects a word, Ctrl + arrows move by words, Ctrl + A, C, X, V work. The clipboard is Windows' own,
   or your two functions in `s_ui_config`.
 - `m_max_bytes` counts UTF-8 bytes, at most 4096. A longer value is shown but cannot be edited.
+
+**Masking is not secure storage.** Keep `m_password` set on every call for the field. One `*` replaces each code point
+(or broken UTF-8 unit) on screen, including in a tooltip for cut text. Copy and cut do nothing, paste still works.
+The byte limit, caret, selection and commit rules apply to the original text. A value too long to edit shows at most
+4096 stars. The length can be seen. Input events, application strings and edit buffers can contain plain text; they
+are not securely erased. Do not repeat the value in keys, labels, hints, error messages or other UI. Switching between
+masked and plain fields under one key drops the pending edit and input routed to the old field, not the value you supply.
 
 ### Colors and shortcuts
 
@@ -624,8 +645,8 @@ host's until the last mouse press was on the UI.
 
 ## Themes, scale and density
 
-A style is a theme (color roles), metrics (sizes), motion and an optional painter. There are eight presets (`azure`, the
-default, `slate`, `vermilion`, `basalt`, `cinder`, `tundra`, `nebula`, `mint`) and two densities. A new style changes neither focus nor values.
+A style is a theme (color roles), metrics (sizes), motion and an optional painter. There are nine presets (`azure`, the
+default, `slate`, `vermilion`, `basalt`, `cinder`, `tundra`, `nebula`, `mint`, `light`) and two densities. A new style changes neither focus nor values.
 
 The **painter** draws the parts of controls; text is always drawn by the control. Handle the parts you want and pass the rest
 to `paint_default`. It must not change values, focus or input. [ui_style.h](../flashgui/include/flashgui/ui_style.h)
@@ -800,18 +821,16 @@ bool icon_button(fgui::c_ui_context& ui, fgui::image_handle sheet, int index) {
 - Only U+0020 to U+00FF is drawn, in one font family; everything else shows as `?` (the value keeps it).
 - A text field is one line, moves by code points, and has **no undo**.
 - **No IME support of its own**: no composition text in the field, and Windows is not told where to put the candidate window.
-- **No password field.**
 
 **Things that take one frame**
 
 - A new control takes its first press in the next frame; a new popup is measured unseen first.
 - `content` tracks and group backgrounds use the size of the last frame.
 - A change can show in a control further up only in the next frame.
-- A click, Space or Enter that follows the end of a text edit in the same frame counts in the next one. While it waits:
-  - On the track of a slider in a popup that closes in that frame too, the value is that of the press, not of where the pointer
-    went after it.
-  - If your program moves a text field sideways in between, the caret can land some letters off.
-  - Escape or a lost focus right after a click on a track or a stepper does not close the popup around it. The value is right.
+- After an edit ends, input for a control called earlier waits for the next frame. A click in a text field keeps its
+  distance from the left edge if you move the field. It is not a bookmark in text that you replace or restyle.
+- A slider drag that waits while its popup closes uses the last movement before it closed. If you reopen the popup in
+  the same frame, a press still held from the old popup is discarded. [Order and exceptions](public_api.md#ui-order).
 
 **Around recording a shortcut**, when several inputs arrive in one frame:
 
@@ -824,8 +843,8 @@ bool icon_button(fgui::c_ui_context& ui, fgui::image_handle sheet, int index) {
 - AltGr is recorded as Ctrl + Alt; Print and keys that Windows keeps (Win + L) cannot be recorded.
 
 **Capacity**: 32 windows, 8 popups in each other, 64 open scopes, 8 tracks, 4 columns, `s_ui_config::m_max_entries` (4096)
-controls. A tooltip keeps 512 bytes, a notice 512 of text and 128 of heading. An `int` slider calculates in `float`, so
-beyond 2^24 it skips numbers. Lists size themselves by their first 256 entries.
+controls. A tooltip keeps 512 bytes, a notice 512 of text and 128 of heading. The single-value `int` slider and stepper take `float` limits and steps, so
+beyond 2^24 the limits and steps can lose precision. Lists size themselves by their first 256 entries.
 
 **Not there**: accessibility interface, docking, tables, plots, virtualized lists.
 

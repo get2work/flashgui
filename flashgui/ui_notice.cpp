@@ -53,6 +53,7 @@ namespace {
 		if (text.empty())
 			return false;
 
+		state.check_fonts();
 		const std::wstring_view family = state.m_style.m_family;
 		uint64_t key = c_ui_key(text).hash(bits(size, state.m_scale));
 		key = c_ui_key(std::string_view(reinterpret_cast<const char*>(family.data()), family.size() * sizeof(wchar_t))).hash(key);

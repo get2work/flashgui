@@ -234,7 +234,9 @@ that exist today.
   or an unloaded font it converts again by itself. No backend, shader or lifetime rule changes, and everything can be tested without a device. After a copy both batches take the ids from before it, and
   each alone those of its later items.
 - **Tradeoff and compatibility.** The copy and the upload remain. A buffer on the GPU is worth another look when a real program spends more than about 100 µs per frame on repeating unchanged
-  batches; the public calls would stay. Left out: removing single items, tint, scale and rotation of a whole batch, automatic batching.
+  batches; the public calls would stay. Left out: tint, scale and rotation of a whole batch, automatic batching.
+- **Single items (2026-12-28).** `remove` keeps the replay arrays dense and in paint order. Ids keep their original numbers, not the current array positions. Removal takes linear time so that
+  replay needs no extra lookup and repeated additions and removals do not leave a growing list of holes.
 
 ## Gate decisions
 

@@ -50,7 +50,8 @@ namespace fgui {
 		/*
 		* @param desc - as for draw_quad_desc and the others, in logical units from the origin of the batch.
 		* @brief Lies above everything added before. Nothing is checked here: what the draw calls would ignore draws nothing, see
-		* missing_items. std::bad_alloc leaves the batch as it was, also from the set_ calls.
+		* missing_items. std::bad_alloc leaves the batch as it was, also from the set_ calls. add_ throws std::length_error
+		* if there is no id left.
 		*/
 		c_batch_item add_quad(const s_fill_desc& desc);
 		c_batch_item add_circle(const s_fill_desc& desc);
@@ -78,10 +79,17 @@ namespace fgui {
 		bool set_text(c_batch_item item, std::string_view text); // costs next to nothing if it is the same text
 
 		/*
-		* @brief A hidden item keeps its place. There is no removal: hide it, set it anew later, or clear.
+		* @brief A hidden item keeps its place and can be shown again.
 		* @return false for an id that is not one of this batch.
 		*/
 		bool set_visible(c_batch_item item, bool visible) noexcept;
+
+		/*
+		* @param item - id from an add_ call.
+		* @brief Removes one item from future draws of this batch. Other ids, paint order and open clips stay.
+		* @return false for an empty, foreign or already removed id. On success this batch refuses the id from now on.
+		*/
+		bool remove(c_batch_item item) noexcept;
 
 		/*
 		* @param bounds - as for push_clip_rect_f, from the origin of the batch. Moves with it.
@@ -121,6 +129,7 @@ namespace fgui {
 			std::variant<s_fill_desc, s_outline_desc, s_rounded_quad_desc, s_line_desc, s_triangle_desc, s_image_desc, s_text> m_desc;
 			uint32_t m_type;
 			uint32_t m_list = 0; // m_list of the batch that added it
+			uint32_t m_index = 0; // original number within that list, even after a removal
 			font_handle m_font{}; // of a text that was laid out
 		};
 
@@ -142,6 +151,7 @@ namespace fgui {
 		struct s_clip {
 			s_rectf m_bounds;
 			uint32_t m_parent; // like s_range::m_clip, always an earlier one
+			size_t m_users = 0; // items and immediate child clips
 		};
 
 		// for one renderer and scale at a time
@@ -157,11 +167,13 @@ namespace fgui {
 
 		c_batch_item add(s_item&& item);
 		bool set(c_batch_item item, s_item&& value);
-		s_item* find(c_batch_item item) noexcept;
+		uint32_t find(c_batch_item item) const noexcept;
+		void trim_clip(uint32_t clip) noexcept;
 		void mark_changed(uint32_t index);
 		void swap(c_draw_batch& other) noexcept;
 
 		uint32_t m_list; // in the ids of the items added from now on. new for every batch, copy and clear
+		uint32_t m_next = 0;
 		uint32_t m_open_clip = 0;
 		std::vector<s_item> m_items;
 		std::vector<s_range> m_ranges; // one per item
