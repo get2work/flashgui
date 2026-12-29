@@ -1547,6 +1547,81 @@ FGUI_DX12_TEST(hosted_host_draws_dx12) {
 	finish(host);
 }
 
+FGUI_DX12_TEST(hosted_indexed_dx12) {
+	c_dx12_host host;
+	const auto target = host.make_target();
+	const c_painter painter(host);
+	c_dx12_ui ui(host);
+	ui.start();
+	ui.loose();
+	s_path_mesh ring, plate, mark;
+	FGUI_CHECK(fill_path({
+		{ { 12, 8 }, { 56, 8 }, { 56, 40 }, { 12, 40 } },
+		{ { 20, 16 }, { 28, 16 }, { 28, 32 }, { 20, 32 } }
+	}, fill_rule::even_odd, ring));
+	FGUI_CHECK(fill_path({ { { 48, 24 }, { 84, 24 }, { 84, 56 }, { 48, 56 } } }, fill_rule::nonzero, plate));
+	FGUI_CHECK(fill_path({ { { 72, 28 }, { 88, 28 }, { 88, 48 }, { 72, 48 } } }, fill_rule::nonzero, mark));
+
+	for (const auto pass : { hosted_pass::none, hosted_pass::native }) {
+		auto recording = host.record();
+		const auto end_frame = [&] {
+			if (pass == hosted_pass::native) {
+				FGUI_CHECK(!ui.uploads(recording).m_uploads);
+				host.begin_pass(recording, target);
+			}
+			const auto result = ui.end();
+			if (pass == hosted_pass::native)
+				host.end_pass(recording);
+			FGUI_CHECK(result && !result.m_uploads && !result.m_missing_draws && !result.m_dropped_instances);
+		};
+		host.clear(recording, target, background);
+		painter.paint(recording, target, green, 4, 4, 48, 56);
+		FGUI_CHECK(ui.begin(recording, target, pass));
+		const auto first = ui.frame();
+		auto& renderer = ui.renderer();
+		FGUI_CHECK(renderer.draw_path(ring, { 1, 0, 0 }));
+		renderer.draw_quad({ 36, 16 }, { 32, 32 }, { 0, 0, 1, 1 });
+		renderer.push_clip_rect({ 48, 24 }, { 32, 28 });
+		FGUI_CHECK(renderer.draw_path(plate, { 1, 1, 0 }));
+		renderer.pop_clip_rect();
+		end_frame();
+
+		// both the host and the next frame must draw beyond the last scissor
+		const int stripe = pass == hosted_pass::native ? 36 : 32;
+		painter.paint(recording, target, white, 4, stripe, 88, 8);
+		FGUI_CHECK(ui.begin(recording, target, pass));
+		FGUI_CHECK(renderer.draw_path(mark, { 1, 0, 1 }));
+		end_frame();
+		host.capture(recording, target);
+		const auto value = submit_checked(host, recording);
+		FGUI_CHECK(ui.submitted(first, value));
+		FGUI_CHECK(ui.submitted(ui.frame(), value));
+		host.check();
+
+		pixels expected(96 * 64, background);
+		fill(expected, green, 4, 4, 48, 56);
+		fill(expected, red, 12, 8, 44, 32);
+		fill(expected, green, 20, 16, 8, 16);
+		fill(expected, blue, 36, 16, 32, 32);
+		fill(expected, yellow, 48, 24, 32, 28);
+		fill(expected, white, 4, stripe, 88, 8);
+		fill(expected, { 255, 0, 255, 255 }, 72, 28, 16, 20);
+		compare(pass == hosted_pass::native ? "indexed native" : "indexed none", host.read(recording), expected, 96, 64);
+	}
+
+	FGUI_CHECK(ui.shutdown());
+	check_empty(ui.context());
+	auto last = host.record();
+	host.clear(last, target, background);
+	painter.paint(last, target, green, 0, 0, 96, 64);
+	host.capture(last, target);
+	submit_checked(host, last);
+	host.check();
+	compare("after shutdown", host.read(last), pixels(96 * 64, green), 96, 64);
+	finish_checked(host);
+	std::puts("indexed dx12 rebind none native ok");
+}
+
 // the host presents and resizes by itself, nothing of the ui is in its way
 FGUI_DX12_TEST(hosted_swapchain_dx12) {
 	c_dx12_host host;

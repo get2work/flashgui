@@ -977,6 +977,93 @@ FGUI_HOSTED_TEST(hosted_stream_output_dx11) {
 	host.finish();
 }
 
+FGUI_HOSTED_TEST(hosted_indexed_dx11) {
+	c_dx11_host host;
+	const auto target = host.make_target(96, 64);
+	const auto band = [](float top, float bottom) {
+		return s_path_mesh{ { { 0, top }, { 96, top }, { 96, bottom }, { 0, bottom } }, { 0, 1, 2, 0, 2, 3 }, s_rectf::from_edges(0, top, 96, bottom) };
+	};
+	const auto first = band(16, 52), last = band(32, 44);
+	const auto draw = [&](c_renderer& r) {
+		FGUI_CHECK(r.draw_path(first, s_color::from_rgba8(255, 3, 3)));
+		r.draw_quad({ 0, 24 }, { 96, 24 }, { 1, 1, 1, 1.f / 3 });
+		FGUI_CHECK(r.draw_path(last, s_color::from_rgba8(3, 3, 255, 85)));
+	};
+	// exact thirds, then odd channels so the host's half blend is exact too
+	const auto painted = [](pixels& image) {
+		std::fill(image.begin() + 16 * 96, image.begin() + 52 * 96, rgba{ 255, 3, 3, 255 });
+		std::fill(image.begin() + 24 * 96, image.begin() + 48 * 96, rgba{ 255, 87, 87, 255 });
+		std::fill(image.begin() + 32 * 96, image.begin() + 44 * 96, rgba{ 171, 59, 143, 255 });
+	};
+
+	c_context context;
+	auto& renderer = start(context, host);
+	renderer.set_frame_stats(true);
+	const auto check_drawn = [&](uint64_t frame) {
+		s_frame_stats stats{};
+		FGUI_CHECK(renderer.get_frame_stats(stats) && stats.m_frame_id == frame && stats.m_instances == 3 && stats.m_commands == 3);
+		FGUI_CHECK(stats.m_submitted && !stats.m_skipped && !stats.m_abandoned && !stats.m_presented);
+		FGUI_CHECK(stats.m_draw_calls == 3 && stats.m_drawn_instances == 3 && !stats.m_dropped_instances);
+		FGUI_CHECK(stats.m_upload_bytes == 3 * sizeof(s_shape_instance) + 8 * sizeof(s_pointf) + 12 * sizeof(uint32_t));
+	};
+
+	host.clear(target, background);
+	host.bind_everything(target, target_use::input);
+	const c_dx11_state aliased(host.context());
+	const auto counts = host.references();
+	FGUI_RESULT(draw_frame(context, target, draw), ok);
+	FGUI_CHECK(c_dx11_state(host.context()).matches(aliased, "indexed input") && host.references() == counts);
+	check_drawn(1);
+	host.check_messages();
+	host.release_predicate();
+	host.check_counters();
+	pixels expected(96 * 64, background);
+	painted(expected);
+	compare("indexed input", host.read(target), expected, 96, 64);
+
+	host.context()->ClearState();
+	host.draw_background(target);
+	const c_dx11_state visible(host.context());
+	const auto visible_counts = host.references();
+	compare("host background", host.read(target), c_dx11_host::scene(false), 96, 64);
+	FGUI_RESULT(begin_frame_hosted(context, target.frame()), ok);
+	draw(renderer);
+	UINT calls = 0;
+	s_hosted_result result;
+	{
+		// projection first, then the packed instances, vertices and indices
+		const c_refusal_log log;
+		c_dx11_hook hook(host.context(), { map }, c_dx11_hook::refuse(2, E_OUTOFMEMORY, calls));
+		result = end_frame_hosted(context);
+	}
+	FGUI_CHECK(calls == 2 && returns(result, hosted_status::failed) && result.m_error == E_OUTOFMEMORY && !is_device_lost(context));
+	FGUI_CHECK(c_dx11_state(host.context()).matches(visible, "indexed upload failure") && host.references() == visible_counts);
+	s_frame_stats stats{};
+	FGUI_CHECK(renderer.get_frame_stats(stats) && stats.m_frame_id == 2 && stats.m_instances == 3 && stats.m_commands == 3);
+	FGUI_CHECK(stats.m_skipped && !stats.m_submitted && !stats.m_abandoned && !stats.m_presented);
+	FGUI_CHECK(stats.m_dropped_instances == 3 && !stats.m_draw_calls && !stats.m_drawn_instances && !stats.m_upload_bytes);
+	FGUI_CHECK(!stats.m_pipeline_binds && !stats.m_scissor_sets && !stats.m_texture_binds);
+	FGUI_RESULT(end_frame_hosted(context), no_frame);
+	compare("failed indexed upload", host.read(target), c_dx11_host::scene(false), 96, 64);
+
+	FGUI_RESULT(draw_frame(context, target, draw), ok);
+	FGUI_CHECK(c_dx11_state(host.context()).matches(visible, "indexed retry") && host.references() == visible_counts);
+	check_drawn(3);
+	compare("indexed retry", host.read(target), c_dx11_host::scene(false, painted), 96, 64);
+	host.draw_foreground();
+	compare("foreground over indexed", host.read(target), c_dx11_host::scene(true, painted), 96, 64);
+
+	host.draw_background(target);
+	const c_dx11_state before_shutdown(host.context());
+	const auto final_counts = host.references();
+	FGUI_RESULT(shutdown_hosted(context), ok);
+	FGUI_CHECK(c_dx11_state(host.context()).matches(before_shutdown, "indexed shutdown") && host.references() == final_counts);
+	host.draw_foreground();
+	compare("indexed shutdown", host.read(target), c_dx11_host::scene(true), 96, 64);
+	host.finish();
+	std::puts("indexed dx11 restore retry ok");
+}
+
 // 8.1: the calls that can fail come before the first change
 FGUI_HOSTED_TEST(hosted_state_faults_dx11) {
 	const auto draw_many = [](c_renderer& r) {

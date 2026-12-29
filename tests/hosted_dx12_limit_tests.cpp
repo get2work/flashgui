@@ -205,6 +205,97 @@ FGUI_DX12_TEST(hosted_limit_dx12) {
 	finish(host);
 }
 
+// only the last two indices exceed the slot. a mixed list has no drawable prefix
+FGUI_DX12_TEST(hosted_indexed_limit_dx12) {
+	constexpr size_t heap = 1024 * 1024;
+	constexpr int columns = 253, rows = 74;
+	constexpr size_t tile = 4 * sizeof(s_pointf) + 6 * sizeof(uint32_t);
+	constexpr size_t bytes = 2 * sizeof(s_shape_instance) + columns * rows * tile;
+	static_assert(bytes == heap + 8 && bytes - tile == heap - 48);
+
+	c_dx12_host host;
+	const auto target = host.make_target(256, 80);
+	c_dx12_ui ui(host, 1, target.m_format, 1, limited(2 * heap));
+	ui.start();
+	ui.loose();
+	ui.renderer().set_frame_stats(true);
+	auto& watch = c_dx12_watch::get();
+	const auto setup = status(ui);
+	const auto created = watch.created();
+	const auto resources = watch.calls(native::device, create_resource);
+	const auto lines = watch.debug_lines();
+	FGUI_CHECK(setup.m_memory_limit == 2 * heap && setup.m_bytes > heap && setup.m_bytes == watch.live_bytes());
+	check_refusals(ui, 0, capacity_limit::none);
+
+	const auto frame = [&](bool retry) {
+		auto recording = host.record();
+		host.clear(recording, target, background);
+		ui.begin(recording, target);
+		ui.quad(red, 0, 0, 8, 8);
+		// each row fits local 16-bit indices. joined, the rows share one paint and need 32-bit indices
+		s_path_mesh row;
+		for (int y = 0; y < rows; ++y) {
+			const int count = columns - (retry && y == rows - 1);
+			const float top = float(y + 2);
+			row.m_bounds = s_rectf::from_edges(2, top, float(count + 2), top + 1);
+			row.m_vertices.clear();
+			row.m_indices.clear();
+			for (int x = 0; x < count; ++x) {
+				const float left = float(x + 2);
+				row.m_vertices.insert(row.m_vertices.end(), { { left, top }, { left + 1, top }, { left + 1, top + 1 }, { left, top + 1 } });
+				for (const int corner : { 0, 1, 2, 0, 2, 3 })
+					row.m_indices.push_back(static_cast<uint16_t>(4 * x + corner));
+			}
+			FGUI_CHECK(ui.renderer().draw_path(row, { 0, 0, 1 }));
+		}
+		const auto result = ui.end(c_dx12_ui::s_expected{});
+		FGUI_CHECK(!result.m_error && result.m_dropped_instances == (retry ? 0u : 2u));
+		FGUI_CHECK(backend_of(ui).frame_result().m_slot == 0);
+		check_refusals(ui, 1, capacity_limit::context_bytes);
+		const auto now = status(ui);
+		FGUI_CHECK(!now.m_recording_failed && now.m_failure == context_failure::none && !now.m_error);
+		FGUI_CHECK(now.m_bytes == setup.m_bytes && now.m_peak_bytes == setup.m_peak_bytes && watch.live_bytes() == setup.m_bytes);
+		FGUI_CHECK(watch.created() == created && watch.calls(native::device, create_resource) == resources);
+		FGUI_CHECK(watch.debug_lines() == lines + 1);
+
+		s_frame_stats stats{};
+		FGUI_CHECK(ui.renderer().get_frame_stats(stats) && stats.m_frame_id == (retry ? 2u : 1u));
+		FGUI_CHECK(stats.m_submitted && !stats.m_skipped && !stats.m_abandoned && !stats.m_presented);
+		FGUI_CHECK(!stats.m_gpu_valid && stats.m_gpu_missing == stats.m_frame_id && !stats.m_gpu_wait_ns && !stats.m_present_ns);
+		FGUI_CHECK(stats.m_instances == 2 && stats.m_commands == 2 && stats.m_dropped_instances == result.m_dropped_instances);
+		FGUI_CHECK(!stats.m_buffer_growths && stats.m_upload_bytes == (retry ? bytes - tile : 0));
+		FGUI_CHECK(stats.m_draw_calls == (retry ? 2u : 0u) && stats.m_drawn_instances == stats.m_draw_calls);
+		const auto binds = retry ? 1u : 0u;
+		FGUI_CHECK(stats.m_pipeline_binds == binds && stats.m_texture_binds == binds && stats.m_scissor_sets == binds);
+		FGUI_CHECK(!watch.list_calls(list_draw) && watch.list_calls(list_draw_indexed) == stats.m_draw_calls);
+		FGUI_CHECK(watch.recorded(ui.watch_id(ui.frame())) == retry);
+
+		host.capture(recording, target);
+		host.check();
+		const auto value = submit_checked(host, recording);
+		FGUI_RESULT(ui.submitted(ui.frame(), value), ok);
+		FGUI_RESULT(ui.idle(), ok);
+		host.check();
+		FGUI_CHECK(!host.lost());
+		return host.read(recording);
+	};
+
+	pixels expected(target.m_width * target.m_height, background);
+	compare("indexed refusal", frame(false), expected, target.m_width, target.m_height);
+	for (int y = 0; y < 8; ++y)
+		std::fill_n(expected.begin() + y * target.m_width, 8, red);
+	for (int y = 2; y < 76; ++y)
+		std::fill_n(expected.begin() + y * target.m_width + 2, 253, blue);
+	expected[75 * target.m_width + 254] = background;
+	compare("indexed retry", frame(true), expected, target.m_width, target.m_height);
+	FGUI_RESULT(ui.shutdown(), ok);
+	const auto retained = get_retention_stats();
+	FGUI_CHECK(retained.m_rejections == 1 && retained.m_last_rejection == capacity_limit::context_bytes);
+	FGUI_CHECK(!retained.m_retained_bytes && !retained.m_retained_resources && !retained.m_retained_events);
+	finish_checked(host);
+	std::puts("indexed dx12 limit retry ok");
+}
+
 // the new heap has to fit beside the old one, which goes only afterwards
 FGUI_DX12_TEST(hosted_limit_growth_dx12) {
 	c_dx12_host host;

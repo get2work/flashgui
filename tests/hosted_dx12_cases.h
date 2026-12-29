@@ -7,6 +7,7 @@
 #include <imm.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #pragma comment(lib, "imm32.lib")
 
@@ -58,6 +59,22 @@ namespace fgui::tests {
 		FGUI_CHECK(stats.m_entries == entries && stats.m_retained_entries == retained);
 	}
 
+	inline UINT64 submit_checked(c_dx12_host& host, const s_recording& recording) {
+		try {
+			const auto value = host.submit(recording);
+			FGUI_CHECK(value && value != UINT64_MAX);
+			host.wait(value);
+			const c_host_scope scope;
+			FGUI_CHECK(host.fence()->GetCompletedValue() == value && host.device()->GetDeviceRemovedReason() == S_OK);
+			return value;
+		} catch (...) {
+			// the recording must outlive unproven work
+			std::fprintf(stderr, "hosted DX12 submission completion unproven\n");
+			std::fflush(stderr);
+			std::_Exit(1);
+		}
+	}
+
 	// a whole frame: background, ui, a copy of the target, submission and report. returns what the gpu made of it
 	inline s_recording show(c_dx12_host& host, c_dx12_ui& ui, const s_dx12_target& target, const std::function<void()>& draw) {
 		auto recording = host.record();
@@ -97,6 +114,24 @@ namespace fgui::tests {
 		FGUI_CHECK(!watch.live_total());
 		check_custody(0, 0);
 		host.finish();
+	}
+
+	// only for healthy hosts with every submission already drained by submit_checked
+	inline void finish_checked(c_dx12_host& host) {
+		const c_host_scope scope;
+		const ComPtr<ID3D12Device> device(host.device());
+		const ComPtr<ID3D12Fence> fence(host.fence());
+		try {
+			FGUI_CHECK(device && fence && host.queue() && device->GetDeviceRemovedReason() == S_OK);
+			const auto last = fence->GetCompletedValue();
+			FGUI_CHECK(last && last < UINT64_MAX - 1);
+			finish(host);
+			FGUI_CHECK(fence->GetCompletedValue() == last + 1 && device->GetDeviceRemovedReason() == S_OK);
+		} catch (...) {
+			std::fprintf(stderr, "hosted DX12 final completion unproven\n");
+			std::fflush(stderr);
+			std::_Exit(1);
+		}
 	}
 
 	// the d3d11 side of a case is the application's as well
