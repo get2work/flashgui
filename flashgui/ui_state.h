@@ -248,16 +248,34 @@ namespace fgui {
 
 	// the hits in the last picture. a float scroll offset would lose row boundaries at the far end
 	constexpr int ui_table_rows = 64;
+	struct s_ui_table_hit {
+		uint64_t m_key = 0;
+		float m_top = 0.f, m_bottom = 0.f;
+	};
+
 	struct s_ui_table_view {
 		uint64_t m_area = 0, m_anchor = 0;
 		double m_offset = 0., m_limit = 0., m_wheel = 0.;
 		float m_pitch = 0.f, m_top = 0.f;
 		int m_first = 0; // first row after snapping, before an enclosing clip
-		float m_inset = 0.f; // hidden part of that row
+		double m_anchor_top = 0., m_anchor_height = 0.; // unsnapped, for variable heights
+		double m_inset = 0.; // hidden part of that row
+		size_t m_begin = 0, m_end = 0; // variable rows in the frame's hits
 		bool m_enabled = false;
 		uint64_t m_keys[ui_table_rows + 1]{}; // including a partial row
 
-		uint64_t key_at(float y) const noexcept {
+		uint64_t key_at(float y, const std::vector<s_ui_table_hit>& hits) const noexcept {
+			if (m_anchor_height) {
+				size_t first = m_begin, end = m_end;
+				while (first < end) {
+					const size_t mid = first + (end - first) / 2;
+					if (y < hits[mid].m_bottom)
+						end = mid;
+					else
+						first = mid + 1;
+				}
+				return first < m_end && y >= hits[first].m_top ? hits[first].m_key : 0;
+			}
 			for (int i = 0; i <= ui_table_rows; ++i)
 				if (y < m_top + static_cast<float>(i + 1) * m_pitch)
 					return y >= m_top ? m_keys[i] : 0;
@@ -416,6 +434,7 @@ namespace fgui {
 		std::vector<s_ui_record> m_records; // of this frame
 		std::vector<s_ui_record> m_last;    // of the last finished one
 		std::vector<s_ui_table_view> m_tables, m_last_tables; // one per table, swapped with the records
+		std::vector<s_ui_table_hit> m_table_hits, m_last_table_hits;
 		uint64_t m_table_press[2]{}; // row keys at left and right press
 		s_ui_table_view* last_table(uint64_t area) noexcept {
 			for (auto& table : m_last_tables)

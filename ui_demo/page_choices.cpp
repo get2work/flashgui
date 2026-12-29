@@ -103,6 +103,7 @@ namespace {
 	struct s_catalog {
 		static constexpr int count = 1000000;
 		s_ui_table_sort m_sort;
+		double m_pitch;
 		char m_text[32]{};
 
 		int position(int index) const {
@@ -119,8 +120,12 @@ static void draw_catalog(c_ui_context& ui, s_gallery& gallery) {
 		return;
 
 	auto& page = gallery.m_choices;
-	s_catalog catalog{ page.m_sort };
+	s_catalog catalog{ page.m_sort, ui.current_style().m_metrics.m_item };
 	s_ui_table_source source{ catalog.count, &catalog };
+	source.m_row_offset = [](void* user, int edge) {
+		// leave more space between pairs of sheets
+		return static_cast<s_catalog*>(user)->m_pitch * (edge - (edge % 2 ? 0.15 : 0.));
+	};
 	source.m_key = [](void* user, int row) { return static_cast<uint64_t>(static_cast<s_catalog*>(user)->position(row) + 1); };
 	source.m_find = [](void* user, uint64_t key) {
 		return key && key <= s_catalog::count ? static_cast<s_catalog*>(user)->position(static_cast<int>(key) - 1) : -1;

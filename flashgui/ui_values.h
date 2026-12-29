@@ -56,6 +56,7 @@ namespace fgui {
 		size_t m_limit = ui_edit_limit;
 		uint8_t m_number_boxes = 0; // numbers are centred and selected as a whole when opened
 		bool m_password = false;
+		bool m_history = false;
 	};
 
 	/*

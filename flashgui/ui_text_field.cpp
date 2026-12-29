@@ -73,9 +73,13 @@ namespace {
 		if (!wide)
 			return false;
 
-		// each character has at least one byte, so more than that fits into no field
-		const size_t room = (std::min)(static_cast<size_t>(GlobalSize(memory) / sizeof(wchar_t)), ui_edit_limit + 1);
+		// CRLF can shrink to one byte. never treat the end of the scan as a terminator
+		const size_t room = (std::min)(static_cast<size_t>(GlobalSize(memory) / sizeof(wchar_t)), 2 * ui_edit_limit + 1);
 		const int length = static_cast<int>(wcsnlen(wide, room));
+		if (static_cast<size_t>(length) == room) {
+			GlobalUnlock(memory);
+			return false;
+		}
 		const int size = length ? WideCharToMultiByte(CP_UTF8, 0, wide, length, nullptr, 0, nullptr, nullptr) : 0;
 		const size_t start = text.size();
 		try {
@@ -84,8 +88,11 @@ namespace {
 			GlobalUnlock(memory);
 			throw;
 		}
-		if (size)
-			WideCharToMultiByte(CP_UTF8, 0, wide, length, text.data() + start, size, nullptr, nullptr);
+		if (size && WideCharToMultiByte(CP_UTF8, 0, wide, length, text.data() + start, size, nullptr, nullptr) != size) {
+			text.resize(start);
+			GlobalUnlock(memory);
+			return false;
+		}
 		GlobalUnlock(memory);
 		return size > 0;
 	}
@@ -96,12 +103,14 @@ namespace {
 		if (!memory)
 			return false;
 		if (auto* const wide = static_cast<wchar_t*>(GlobalLock(memory))) {
-			MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide, length);
+			const int written = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide, length);
 			wide[length] = 0;
 			GlobalUnlock(memory);
-			const c_open_clipboard opened;
-			if (opened && EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory))
-				return true; // it belongs to the clipboard now
+			if (written == length) {
+				const c_open_clipboard opened;
+				if (opened && EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory))
+					return true; // it belongs to the clipboard now
+			}
 		}
 		GlobalFree(memory);
 		return false;
@@ -127,7 +136,7 @@ c_ui_editor::c_ui_editor(s_ui_state& state, const s_ui_item& item, const s_rectf
 			m_edit = &edit;
 	if (!m_edit)
 		return;
-	if (m_edit->m_password != rules.m_password || m_edit->m_number_boxes != rules.m_number_boxes) {
+	if (m_edit->m_password != rules.m_password || m_edit->m_number_boxes != rules.m_number_boxes || m_edit->m_line.recording() != rules.m_history) {
 		close();
 		state.discard_input(item.m_id);
 		return;
@@ -179,6 +188,10 @@ void c_ui_editor::open(std::string_view value, const s_ui_event* event) {
 	m_opened_by = event;
 	edit.m_password = m_rules.m_password;
 	edit.m_number_boxes = m_rules.m_number_boxes;
+	if (m_rules.m_history)
+		edit.m_line.start_history(m_rules.m_limit);
+	else
+		edit.m_line.clear_history();
 	edit.m_before = value;
 	auto& text = edit.m_line.m_text;
 	text.clear();
@@ -198,6 +211,7 @@ void c_ui_editor::refuse() noexcept {
 }
 
 void c_ui_editor::close() noexcept {
+	m_edit->m_line.clear_history();
 	m_edit->m_id = 0;
 	m_edit = nullptr;
 }
@@ -280,6 +294,10 @@ bool c_ui_editor::key(const s_input_event& event) {
 		return false;
 
 	switch (event.m_key) {
+	case 'Z':
+		return m_rules.m_history && line.restore(shift, m_rules.m_limit, m_edit->m_before.size());
+	case 'Y':
+		return m_rules.m_history && !shift && line.restore(true, m_rules.m_limit, m_edit->m_before.size());
 	case 'A':
 		line.select(0, line.m_text.size());
 		return false;
@@ -523,8 +541,18 @@ s_ui_result c_ui_context::text_field(c_ui_key key, std::string_view label, std::
 
 	s_ui_edit_rules rules;
 	rules.m_password = desc.m_password;
+	rules.m_history = !desc.m_password;
 	rules.m_limit = (std::min)(static_cast<size_t>(desc.m_max_bytes), ui_edit_limit);
 	c_ui_editor editor(state, item, view, font, rules);
+	if (const auto* edit = editor.edit()) {
+		const auto& expected = desc.m_live && edit->m_changed ? edit->value() : edit->m_before;
+		if (value.size() > rules.m_limit) {
+			editor.close();
+			state.discard_input(item.m_id);
+		} else if (value != expected || edit->m_line.m_text.size() > rules.m_limit) {
+			editor.open(value, nullptr); // a new value also replaces the one Escape would restore
+		}
+	}
 	if (item.m_id && !editor.edit() && value.size() > rules.m_limit) {
 		// only shown
 		state.m_records.back().m_keys = 0;
@@ -554,7 +582,7 @@ s_ui_result c_ui_context::text_field(c_ui_key key, std::string_view label, std::
 			if (desc.m_live && edit.m_changed)
 				write(edit.m_before);
 		} else if (edit.m_changed) {
-			const bool written = write(edit.m_line.m_text);
+			const bool written = write(edit.value());
 			result.m_committed |= desc.m_live ? value != edit.m_before : written;
 		}
 		editor.close();
@@ -573,7 +601,7 @@ s_ui_result c_ui_context::text_field(c_ui_key key, std::string_view label, std::
 			if (editor.opened(event))
 				open(&event);
 			if (editor.typed(event) && desc.m_live)
-				write(editor.edit()->m_line.m_text);
+				write(editor.edit()->value());
 		}
 	if (editor.opened_before())
 		open(nullptr);

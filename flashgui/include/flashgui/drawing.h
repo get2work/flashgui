@@ -183,4 +183,18 @@ namespace fgui {
 		// the draw is ignored if the part reaches out of the image or has no area
 		std::optional<s_rectf> m_source{};
 	};
+
+	/*
+	* @brief Margins from the source edges before mirroring, in image pixels. Nonnegative, leaving a positive centre.
+	* Each pixel of a margin takes one logical unit. Opposite margins shrink together to fit each axis before snapping.
+	* Source, tint and mirroring as for s_image_desc. Filtering can mix neighbours across cuts when scaled or unsnapped.
+	*/
+	struct s_nine_slice_desc {
+		image_handle m_image{};
+		s_rectf m_bounds{};
+		float m_left = 0.f, m_top = 0.f, m_right = 0.f, m_bottom = 0.f;
+		s_color m_tint{};
+		pixel_snap m_snap = pixel_snap::none;
+		std::optional<s_rectf> m_source{};
+	};
 }

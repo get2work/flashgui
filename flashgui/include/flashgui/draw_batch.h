@@ -61,6 +61,7 @@ namespace fgui {
 		c_batch_item add_line(const s_line_desc& desc);
 		c_batch_item add_triangle(const s_triangle_desc& desc);
 		c_batch_item add_image(const s_image_desc& desc);
+		c_batch_item add_nine_slice(const s_nine_slice_desc& desc);
 		c_batch_item add_text(std::string_view text, const s_text_desc& desc); // both strings are copied
 
 		/*
@@ -75,6 +76,7 @@ namespace fgui {
 		bool set_line(c_batch_item item, const s_line_desc& desc);
 		bool set_triangle(c_batch_item item, const s_triangle_desc& desc);
 		bool set_image(c_batch_item item, const s_image_desc& desc);
+		bool set_nine_slice(c_batch_item item, const s_nine_slice_desc& desc);
 		bool set_text(c_batch_item item, std::string_view text, const s_text_desc& desc);
 		bool set_text(c_batch_item item, std::string_view text); // costs next to nothing if it is the same text
 
@@ -126,7 +128,7 @@ namespace fgui {
 
 		// c_renderer::shape_type of its instances, a glyph is text_quad
 		struct s_item {
-			std::variant<s_fill_desc, s_outline_desc, s_rounded_quad_desc, s_line_desc, s_triangle_desc, s_image_desc, s_text> m_desc;
+			std::variant<s_fill_desc, s_outline_desc, s_rounded_quad_desc, s_line_desc, s_triangle_desc, s_image_desc, s_text, s_nine_slice_desc> m_desc;
 			uint32_t m_type;
 			uint32_t m_list = 0; // m_list of the batch that added it
 			uint32_t m_index = 0; // original number within that list, even after a removal

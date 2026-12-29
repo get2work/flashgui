@@ -597,6 +597,7 @@ fgui::render->draw_rounded_quad_desc(button);
   a font slot and a texture until unloaded. To release one, take its handle with
   `get_font(family, pixels, weight)` using the same rounded pixel count and call `unload_font`; coordinate that with
   other callers sharing the atlas, as for any family lookup.
+- **CPU paths** (`flashgui/path.h`). `c_curve_builder` appends quadratic and cubic curves and elliptical arcs in device pixels (0.25 pixel tolerance). `fill_path` accepts simple, disjoint or nested contours (even-odd or nonzero); `stroke_path` takes one simple contour and `s_stroke_style`. Both replace `s_path_mesh` with clockwise indexed triangles, not renderer commands. No AA or snapping. Crossing edges, collapsed offsets or exceeding limits (4096 input points, 65536 vertices, 98304 indices) fail without changing output.
 - **Not claimed.** No real-monitor DPI change, mixed-DPI or per-monitor-aware window behavior has been
   exercised, and host-window or swapchain resize beyond the ratio above is not tracked. Per-context DPI
   propagation, cache invalidation (P04-003) and a general transform stack (P05) are planned. Tests
@@ -734,13 +735,13 @@ panel.remove(status);                                 // the next draw shows jus
 - **Copies.** Ids made before a copy or an assignment are valid in both batches, each for its own item. Removing it in one leaves the other intact. Ids made after it belong only to the batch that made them, the other one refuses them (`false`).
 - **Clips.** `push_clip` and `pop_clip` of the batch hold for the items added in between and move with it. Its layer is the one you draw it in.
 - **It looks after itself.** Another DPI scale or renderer converts it again at the next draw, an unloaded font is built again. **An unloaded image is not**: its items draw nothing until
-  `set_image` gives them a live one, also after a shutdown and a new `initialize`. `missing_items()` counts what had nothing to draw with in the last draw.
+  `set_image` or `set_nine_slice` gives them a live one, also after a shutdown and a new `initialize`. `missing_items()` counts what had nothing to draw with in the last draw.
 - **Lifetime.** Any order is fine: fill it before the initialization, change or destroy it right after `draw_batch`, keep it through a shutdown. It holds no GPU memory.
 - **Threads.** One at a time. Filling needs no renderer, so a worker can fill one and hand it over with `std::move`.
 - **Two renderers in turn** convert everything each time. Give each its own copy.
 - **Exceptions.** `std::bad_alloc` leaves the batch as it was. From `draw_batch` it leaves the frame as it was too, and the next call goes on. `add_...` and `push_clip` throw
   `std::length_error` at the 32-bit item or clip limit. If the module exhausts its 32-bit list numbers, `add_...` on a batch needing a new number throws rather than reusing an id.
-- **Rebuild** the static library and its callers together for `remove`: the layout of `c_draw_batch` changed.
+- **Rebuild** the static library and its callers together for `remove` and nine-slice support: batch storage changed.
 - Not possible: scaling, turning or tinting a whole batch, layers or other batches inside, italic text. One very long text is one item, so add it line by line.
 
 ## Images, fonts and numeric handles
@@ -776,8 +777,8 @@ renderer.draw_image_desc(icon);
 
 - **Separate icons: leave one transparent pixel between them** if they are drawn at another size or on fractions of a pixel. Filtering mixes neighbouring pixels of the image, so without it a trace of the next
   icon shows at the edge. One is enough at every size. Drawn 1:1 and snapped, icons need none.
-- **Parts that touch when drawn** (tiles of a map, the pieces of a nine-slice): no transparent pixel there, or a thin seam shows. Draw them on whole pixels and not scaled: one pixel of the image for one of
-  the target, `pixel_snap::nearest`, and an image made for that DPI scale. If they have to be scaled, repeat the border pixels of each part around it in the image.
+- **Nine-slice.** Pass `s_nine_slice_desc` to `draw_nine_slice` or batch `add_nine_slice` / `set_nine_slice`. Nonnegative margins in source pixels must leave a positive centre. Each margin pixel takes one logical unit; opposite margins shrink proportionally to fit before snapping. Invalid input skips the whole draw.
+  Margins refer to the unmirrored source. Reverse source or destination on an axis to mirror, both to cancel. Linear filtering can sample across cuts when scaled or unsnapped. Keep touching parts contiguous; use snapped 1:1 pixels for exact sampling.
 - For sharp icons use `pixel_snap::nearest` and a sheet made for that size: 16 units at a scale of 1.5 need 24 pixels.
 - A reversed axis mirrors, as in `m_bounds`. A part that reaches out of the image or has no area draws nothing.
 - Icons that follow each other share a draw call. Icon, text, icon, text still changes the texture each time, so draw all icons, then all texts.
@@ -798,6 +799,7 @@ vec2f measure_text(std::string_view text, const wchar_t* font_family, int px_siz
                    DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL) const;
 ```
 
+- **Optional CPU layout** (`flashgui/text_layout.h`). `c_text_layout::create` borrows up to 65535 UTF-8 bytes for the call and returns an owned immutable DirectWrite layout or null. Use one thread at a time. Lines, clusters, fallback runs, wrapping, alignment, `hit_test` and `caret` use top-left DIPs and original byte offsets. `rasterize` returns straight white RGBA via `s_text_bitmap` for manual `load_image`; add the pixel offsets for overhang. Neither renderer text nor UI editing uses this layout.
 - Enumerate installed family names as wide strings. `get_font` accepts a wide
   view and positive pixel em size. Family-based draw/measure take a null-terminated
   wide name; null means no draw or zero size. Use UTF-8 for the **text**. The
@@ -1116,7 +1118,7 @@ Everything that `ui.h` declares is built.
 | Containers | `window`, `group`, `row`, `check_row`, `columns`, `scroll_area`, `popup`, `open_popup`, `close_popup`, `push_id`, `disabled` | |
 | Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `table`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper`, `range_slider` (`float`, `int`), `text_field`, `color_field`, `keybind`, `space` | |
 | Display | `plot(key, samples, count, desc = {})` returns `s_ui_plot_result` | [Read-only line or bars](ui.md#plots), CPU recording only so far |
-| Notices | `tooltip`, `notify`, `shortcut_text` | |
+| Notices | `tooltip`, `notify`, `dismiss_notice`, `clear_notices`, `shortcut_text` | |
 | Look | `set_style`, `style`, `current_style`, `override_style`, `override_color`, `override_metric`, `override_painter`, `s_ui_style::set_painter` | [Custom styles](ui.md#themes-scale-and-density), nine presets in two densities |
 | Your own controls | `item`, `item_at`, `button_behavior`, `slider_behavior`, `draw_text`, `measure`, `paint`, `paint_default` | |
 
@@ -1155,13 +1157,15 @@ Call `open_popup("menu")` when it should open and `popup("menu")` in **every** f
 closes the innermost. `m_modal` makes a dialog: centered, everything else is dimmed, a press outside does not close it, and while it is open every key press belongs to the UI, also `Ctrl + S`. Up to 8 in each other. A popup lies
 over all windows, whatever is called later. After it closes the focus goes back to the control that opened it.
 
-### Fixed-height tables
+<a id="fixed-height-tables"></a>
+
+### Keyed tables
 
 `table(key, uint64_t& selected, const s_ui_table_source&, const s_ui_table_desc&)` returns an `s_ui_table_result`:
 `s_ui_result` for the body plus `m_request` (`s_ui_table_sort`, column -1 when absent). Header actions request a sort,
 never change the model. Supply the actual sort in `m_sort`. Data, callbacks and the array of `s_ui_table_column` are
 borrowed for the call only. Each cell text is consumed before another callback. Use zero-based `int` indices, nonzero
-stable row keys and an inverse lookup. Zero selected means no selection. See [keyed tables](ui.md#keyed-tables) for
+stable row keys and an inverse lookup. Zero selected means no selection. Optional `m_row_offset` supplies cumulative heights with logarithmic lookup; null keeps fixed-height rows. See [keyed tables](ui.md#keyed-tables) for
 limits, keyboard commands, scroll anchoring, invalidation and the example. Recording backend only so far.
 
 ### Values and text
@@ -1173,7 +1177,7 @@ limits, keyboard commands, scroll anchoring, invalidation and the example. Recor
 - **A click waits one frame** if something typed in a control that you call later has to be saved first. The value is written in the frame of the click, what was clicked reports in the next one
   ([order](#ui-order)).
 - `text_field` edits a copy: Enter, Tab or a press elsewhere commits, Escape drops. Only Enter also gives `m_activated`, also with an unchanged text, so it can confirm a dialog. With `m_live` it writes at every key. A value longer than `m_max_bytes` is
-  shown but cannot be edited.
+  shown but cannot be edited. Plain fields support bounded undo and redo for the current edit; replacing the caller value resets history.
 - `s_ui_text_field_desc::m_password` masks the value for display and disables copy and cut. It is **not secure storage**; see [Text](ui.md#text).
 - Copy and paste use the Windows clipboard, or your functions in `s_ui_config`. While something is typed, `output().m_wants_text` is true.
 
@@ -1205,7 +1209,7 @@ limits, keyboard commands, scroll anchoring, invalidation and the example. Recor
 
 `tooltip(text)` belongs to the control before it and appears after 350 ms, also for the keyboard focus. The reason of `disabled` and cut texts appear by themselves.
 
-`notify(level, text, seconds, heading)` can be called at any time, for 1 to 10 seconds, at most four at once. They stand at the bottom right; `s_ui_metrics::m_notice_bottom` keeps room below them, for example for a status line. The heading is the level in **English** (Info, Success,
+`notify(level, text, seconds, heading)` queues up to four notices for 1 to 10 seconds. Repeating the newest resets its timer. `dismiss_notice()` removes the newest if present; `clear_notices()` empties the queue. Changes are ignored while painting notices or tooltips. Notices appear at the bottom right; `s_ui_metrics::m_notice_bottom` keeps room below them, for example for a status line. The heading is the level in **English** (Info, Success,
 Warning, Error) unless you pass your own: `ui.notify(ui_level::error, text, 5.f, "Fehler")`. Blanks and line breaks alone count as nothing: a heading like that is the
 level, and a text like that is only shown if there is a heading. In a target less than about 100 units wide or 75 high nothing is drawn, but the time runs.
 
@@ -1345,7 +1349,7 @@ the UI.** Tab belongs to the UI from the start; a left click outside of the UI t
 
 ### Limits
 
-- Text is U+0020 to U+00FF in one font family. A text field has no undo, no IME window and moves by code points.
+- Text is U+0020 to U+00FF in one font family. Text fields edit one line by code point, without an IME window. Passwords and numeric editors have no history.
 - Single-value sliders and steppers use `s_ui_range` even for `int`: `float` limits and steps can lose precision beyond 2^24.
 - Tooltips keep 512 bytes, notifications 512 of the text and 128 of the heading. Lists and combos look at their first 256 entries for their natural width.
 - The per-context text measurement cache uses 64-bit fingerprints, not retained strings. Under pressure it keeps recent entries and grows to at most 131,072 slots (65,536 entries). Further misses still measure without caching. A successful font unload invalidates measurements and wrapped notice layouts before reuse.
@@ -1378,7 +1382,7 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
   `c_context` with their own `s_context_config`. No value waits forever, `m_wait_timeout_ms = 600000` comes closest.
 - **Input events (P10-002.a, implemented and reviewed):** additive ([Input events](#input-events)). `c_input` and `c_context` are about 25 KB larger.
   **Migration:** rebuild every consumer, the linker does not notice an old object file.
-- **Optional UI (in development):** see [Optional UI](#ui). No core header or function changed for it, a program that does not use it notices nothing. `notify` has a fourth, optional parameter since slice S6.
+- **Optional UI (in development):** see [Optional UI](#ui). `notify` has a fourth, optional parameter since slice S6. Rebuild UI consumers for the trailing `s_ui_table_source::m_row_offset` and update structured bindings.
 - **Opt-in controls and light look (implemented):** `make_theme(make_palette(ui_preset::light))` keeps light surfaces (`m_lifted`) and uses dark marks and status colors (`m_light`). Azure remains the default; earlier preset numbers are unchanged.
   **Migration:** rebuild UI consumers. `s_ui_text_field_desc` and `s_ui_palette` each have another trailing bool, default false. Update structured bindings and use an explicit type when taking the address of `range_slider`, now overloaded.
 - **Look of the optional UI (2026-12-24): not additive.** Rebuild every consumer, `s_ui_theme`, `s_ui_palette` and `s_ui_metrics` grow and the linker does not notice an old object file.
@@ -1420,7 +1424,6 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
   the DPI scale are callable (see [Descriptors and DPI](#descriptors-and-dpi-p04-implemented)).
   Legacy calls are unchanged and `vec2f` overloads were not added to the existing `{x, y}` calls; the two
   legacy outlines still order width and rotation differently. Remaining P04 work is in the roadmap.
-- **Later modules:** shaped text, effects and embedded 3D
-  are not methods on today's renderer. The optional UI is a class of its own beside it.
+- **Later modules:** effects and embedded 3D are planned. Shaped layout is CPU-only, not a renderer method. The optional UI is a class of its own beside it.
   Keep rendering independently usable. See [design system](design_system.md),
   [coding standards](coding_standards.md) and [testing](testing.md).

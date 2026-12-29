@@ -33,10 +33,15 @@ static void draw_own_notice(c_ui_context& ui, s_gallery& gallery) {
 	note(gallery, "Heading", ui.text_field("heading", "Heading", page.m_heading, heading));
 	note(gallery, "Text", ui.text_field("text", "Text", page.m_text));
 	note(gallery, "Seconds", ui.slider("seconds", "Seconds", page.m_seconds, { 1.f, 10.f, 0.5f, " s" }));
-	s_ui_button_desc primary;
-	primary.m_primary = true;
-	if (note(gallery, "Show it", ui.button("show", "Show it", primary)).m_activated)
-		ui.notify(static_cast<ui_level>(page.m_level), page.m_text, page.m_seconds, page.m_heading); // an empty heading is the level
+	if (auto row = ui.row("actions", { s_ui_track::flex(), s_ui_track::flex() })) {
+		s_ui_button_desc primary;
+		primary.m_primary = true;
+		if (note(gallery, "Show it", ui.button("show", "Show it", primary)).m_activated)
+			ui.notify(static_cast<ui_level>(page.m_level), page.m_text, page.m_seconds, page.m_heading);
+		if (note(gallery, "Dismiss", ui.button("dismiss", "Dismiss")).m_activated)
+			ui.dismiss_notice();
+		ui.tooltip("Dismiss the newest notification.");
+	}
 }
 
 static void draw_tooltips(c_ui_context& ui, s_gallery& gallery) {

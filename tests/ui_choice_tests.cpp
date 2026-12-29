@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <string>
 
 namespace {
@@ -1697,11 +1698,17 @@ FGUI_TEST(ui_list_box) {
 }
 
 namespace {
+	double alternating(int edge) {
+		return 42.25 * (edge / 2) + (edge % 2 ? 17.25 : 0.);
+	}
+
 	struct s_rows {
 		static constexpr uint64_t base = 0x9000000000000000ull;
 		int m_count = 1000000, m_inserted = 0;
 		bool m_reverse = false, m_duplicate = false, m_swap = false, m_bad_find = false, m_first_match = false;
 		int m_keys = 0, m_finds = 0, m_cells = 0, m_first = -1, m_last = -1;
+		std::function<double(int)> m_offset;
+		int m_offsets = 0;
 		char m_buffer[32]{};
 		uint64_t m_selected = 0;
 		s_ui_table_column m_columns[2]{ { "Name", 0.f, ui_align::start, true }, { "Bytes", 82.f, ui_align::end, true } };
@@ -1746,9 +1753,255 @@ namespace {
 				std::snprintf(rows.m_buffer, sizeof(rows.m_buffer), column ? "%d" : "Report %d", index);
 				return rows.m_buffer;
 			};
+			m_offsets = 0;
+			if (m_offset)
+				source.m_row_offset = [](void* user, int edge) {
+					auto& rows = *static_cast<s_rows*>(user);
+					FGUI_CHECK(edge >= 0 && edge <= rows.m_count && ++rows.m_offsets <= 256);
+					return rows.m_offset(edge);
+				};
 			m_result = ui.table("files", m_selected, source, m_desc);
 		}
 	};
+}
+
+FGUI_TEST(ui_table_variable_pixel) {
+	s_stage stage(1.5f);
+	s_rows rows;
+	const int last = rows.m_count - 5;
+	rows.m_offset = [last](int edge) {
+		// repeat the same near-half-pixel edges at both ends of a long scroll
+		constexpr double edges[]{ 0., 2.3307292, 2.9973960, 3.6640628, 4.3307296, 140. };
+		if (edge <= 5)
+			return edges[edge];
+		const double base = 140. + 32. * ((std::min)(edge, last) - 5);
+		return edge < last ? base : base + edges[edge - last];
+	};
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	const auto check = [&](int first) {
+		FGUI_CHECK(!stage.ui().stats().m_problem_count && rows.m_first == first && rows.m_cells == 10);
+		const auto view = stage.bounds_of(id_of({ "w", "files" }));
+		for (int i = 1; i <= 3; ++i) {
+			const auto row = stage.m_fixture.part(ui_part::item, 2 + i).m_bounds;
+			FGUI_CHECK(near_to((row.m_top - view.m_top) * 1.5, 3 + i));
+			FGUI_CHECK(near_to((row.m_bottom - view.m_top) * 1.5, 4 + i));
+		}
+	};
+	check(0);
+	stage.click(stage.m_fixture.middle(ui_part::item, 6));
+	FGUI_CHECK(stage.press(VK_END) && rows.m_selected == rows.key(rows.m_count - 1));
+	check(last);
+}
+
+FGUI_TEST(ui_table_variable_reference) {
+	s_stage stage(1.25f);
+	s_rows rows;
+	rows.m_count = 10003;
+	rows.m_offset = alternating;
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	auto& fixture = stage.m_fixture;
+	const auto view = stage.bounds_of(id_of({ "w", "files" }));
+	FGUI_CHECK(rows.m_first == 0 && rows.m_last == 6 && rows.m_cells == 14 && rows.m_keys >= 8);
+	double offset = 0.;
+	for (float notches : { 0.f, -1.f, -0.125f, -117.f, 15.f, -3000.f, 0.5f, 4000.f }) {
+		fixture.wheel(mid(view), notches);
+		stage.frame();
+		offset = std::clamp(offset - 96. * notches, 0., alternating(rows.m_count) - 140.);
+		const auto pixel = [&](int edge) { return std::floor((alternating(edge) - offset) * 1.25 + 0.5 + 1. / 256.); };
+		int count = 0;
+		for (int i = 0; i < rows.m_count; ++i) {
+			if (pixel(i + 1) <= 0. || pixel(i) >= 175.)
+				continue;
+			FGUI_CHECK(rows.m_first + count == i);
+			const auto row = fixture.part(ui_part::item, 2 + count).m_bounds;
+			FGUI_CHECK(near_to((row.m_top - view.m_top) * 1.25, pixel(i)) && near_to((row.m_bottom - view.m_top) * 1.25, pixel(i + 1)));
+			++count;
+		}
+		FGUI_CHECK(count > 0 && rows.m_cells == 2 * count && stage.shown(ui_part::item, count + 2));
+		FGUI_CHECK(!stage.ui().stats().m_problem_count);
+	}
+	const auto second = fixture.part(ui_part::item, 3).m_bounds;
+	stage.click({ mid(second).m_x, second.m_top - 0.8f });
+	FGUI_CHECK(rows.m_selected == rows.key(0) && rows.m_result.m_activated);
+	stage.click({ mid(second).m_x, second.m_top });
+	FGUI_CHECK(rows.m_selected == rows.key(1) && rows.m_result.m_committed);
+	fixture.down(mid(second));
+	rows.m_offset = [](int edge) { return edge ? alternating(edge) + 25. : 0.; };
+	stage.frame();
+	fixture.up(mid(second));
+	stage.frame();
+	FGUI_CHECK(!rows.m_result.m_activated && rows.m_selected == rows.key(1));
+	fixture.down(mid(second), 1);
+	fixture.up(mid(second), 1);
+	stage.frame();
+	FGUI_CHECK(rows.m_result.m_context && rows.m_selected == rows.key(0));
+	const auto pressed = rows.key(1);
+	fixture.down(fixture.middle(ui_part::item, 3));
+	rows.m_swap = true;
+	stage.frame();
+	fixture.up(fixture.middle(ui_part::item, 4));
+	stage.frame();
+	FGUI_CHECK(rows.m_result.m_activated && rows.m_selected == pressed && rows.find(pressed) == 2);
+}
+
+FGUI_TEST(ui_table_variable_anchor) {
+	s_stage stage;
+	s_rows rows;
+	rows.m_count = 300;
+	rows.m_offset = alternating;
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	auto& fixture = stage.m_fixture;
+	fixture.wheel(fixture.middle(ui_part::list), -1.f);
+	stage.frame();
+	const auto anchor = rows.key(4);
+	const auto inset = [&] { return fixture.part(ui_part::item).m_bounds.m_bottom - fixture.part(ui_part::item, 2).m_bounds.m_top; };
+	FGUI_CHECK(rows.m_first == 4 && near_to(inset(), 11.)); // 11.5 units hidden out of 17.25
+	rows.m_inserted = 3;
+	rows.m_count += 3;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 7 && rows.key(rows.m_first) == anchor && near_to(inset(), 17.));
+	rows.m_offset = [](int edge) { return alternating(edge) + (edge ? 30. : 0.) + (edge > 7 ? 9.5 : 0.); };
+	stage.frame(3);
+	FGUI_CHECK(rows.m_first == 7 && near_to(inset(), 23.));
+	rows.m_reverse = true;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == rows.find(anchor) && near_to(inset(), 17.));
+	rows.m_reverse = false;
+	rows.m_inserted = 0;
+	rows.m_count -= 3;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 4 && near_to(inset(), 11.));
+	rows.m_selected = anchor;
+	rows.m_inserted = -5;
+	rows.m_count -= 5;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 4 && rows.m_selected == anchor && !rows.m_result.m_committed && !stage.ui().stats().m_problem_count);
+	rows.m_count = 0;
+	stage.frame();
+	FGUI_CHECK(!rows.m_cells && !rows.m_offsets && !rows.m_keys && stage.shown(ui_part::scroll_thumb, 0));
+	rows.m_count = 100;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 0 && near_to(inset(), 0.));
+}
+
+FGUI_TEST(ui_table_variable_million) {
+	s_stage stage;
+	s_rows rows;
+	rows.m_offset = alternating;
+	rows.m_selected = rows.key(999998);
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	const auto entries = stage.ui().stats().m_entries;
+	const auto bounded = [&] {
+		FGUI_CHECK(rows.m_offsets > 0 && rows.m_offsets <= 128 && rows.m_keys <= 16 && rows.m_finds <= 16 && rows.m_cells <= 16);
+		FGUI_CHECK(stage.ui().stats().m_entries == entries && !stage.ui().stats().m_problem_count);
+	};
+	FGUI_CHECK(rows.m_last == 999998 && stage.press(VK_TAB) && stage.press(VK_TAB) && stage.press(VK_TAB));
+	FGUI_CHECK(stage.press(VK_HOME) && rows.m_selected == rows.key(0) && rows.m_first == 0);
+	bounded();
+	FGUI_CHECK(stage.press(VK_NEXT) && rows.m_selected == rows.key(5));
+	bounded();
+	FGUI_CHECK(stage.press(VK_PRIOR) && rows.m_selected == rows.key(0));
+	FGUI_CHECK(stage.press(VK_END) && rows.m_selected == rows.key(999999) && rows.m_last == 999999);
+	bounded();
+	auto& fixture = stage.m_fixture;
+	fixture.wheel(fixture.middle(ui_part::list), 400.f);
+	stage.frame();
+	FGUI_CHECK(rows.m_last < 999998 && rows.m_result.m_focused);
+	FGUI_CHECK(stage.press(VK_UP) && rows.m_selected == rows.key(999998) && rows.m_last == 999998);
+	bounded();
+	rows.m_count = INT_MAX;
+	FGUI_CHECK(stage.press(VK_END) && rows.m_last == INT_MAX - 1 && rows.m_selected == rows.key(INT_MAX - 1));
+	bounded();
+	stage.click(fixture.middle(ui_part::item, 3));
+	FGUI_CHECK(rows.m_result.m_activated && rows.m_selected == rows.key(rows.m_first + 1));
+	rows.m_offset = [](int edge) { return 240. * edge; };
+	FGUI_CHECK(stage.press(VK_HOME) && rows.m_first == 0 && rows.m_last == 0);
+	FGUI_CHECK(stage.press(VK_NEXT) && rows.m_selected == rows.key(1) && rows.m_first == 1 && rows.m_last == 1);
+	FGUI_CHECK(stage.press(VK_PRIOR) && rows.m_selected == rows.key(0));
+}
+
+FGUI_TEST(ui_table_variable_nested) {
+	s_stage stage;
+	s_rows rows;
+	rows.m_count = 10;
+	rows.m_offset = alternating;
+	stage.m_draw = [&] {
+		if (auto area = stage.ui().scroll_area("outer", 112.f)) {
+			rows.draw(stage.ui());
+			stage.ui().space(400.f);
+		}
+	};
+	stage.settle();
+	FGUI_CHECK(rows.m_first == 0 && rows.m_last == 3 && rows.m_cells == 8);
+	const auto body = stage.bounds_of(id_of({ "w", "outer", "files" }));
+	stage.click({ mid(body).m_x, body.m_bottom - 10.f });
+	FGUI_CHECK(!rows.m_selected && !rows.m_result.m_activated);
+	auto& fixture = stage.m_fixture;
+	const auto outer = [&] { return stage.state().find(scope_hash("outer", scope_hash("w", 0)))->m_values[0]; };
+	fixture.wheel(fixture.middle(ui_part::item, 3), -1.f);
+	stage.frame();
+	FGUI_CHECK(near_to(outer(), 24.75) && rows.m_first == 3 && rows.m_last < 9);
+	stage.click(fixture.middle(ui_part::item, fixture.count(ui_part::item) - 2));
+	FGUI_CHECK(stage.press(VK_END) && rows.m_selected == rows.key(9));
+	stage.frame();
+	FGUI_CHECK(rows.m_last == 9 && outer() > 24.75);
+	FGUI_CHECK(stage.press(VK_HOME) && rows.m_selected == rows.key(0));
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 0 && !stage.ui().stats().m_problem_count);
+}
+
+FGUI_TEST(ui_table_variable_dense) {
+	s_stage stage;
+	s_rows rows;
+	rows.m_offset = [](int edge) { return edge * 2.; };
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	auto& fixture = stage.m_fixture;
+	FGUI_CHECK(rows.m_first == 0 && rows.m_last == 69 && rows.m_cells == 140);
+	FGUI_CHECK(stage.state().m_last_table_hits.size() == 70);
+	stage.click(fixture.middle(ui_part::item, 71));
+	FGUI_CHECK(rows.m_selected == rows.key(69) && rows.m_result.m_activated);
+	for (int i = 0; i < 8; ++i) {
+		fixture.wheel(fixture.middle(ui_part::list), -1.f / 384.f);
+		stage.frame();
+	}
+	FGUI_CHECK(rows.m_first == 1 && rows.m_last == 70 && stage.state().m_last_table_hits.size() == 70);
+	rows.m_offset = {};
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 1 && rows.m_last == 5 && !rows.m_offsets && stage.state().m_last_table_hits.empty());
+	rows.m_offset = alternating;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 1 && rows.m_selected == rows.key(69));
+	rows.m_count = 2;
+	stage.frame();
+	stage.click(fixture.middle(ui_part::list));
+	FGUI_CHECK(rows.m_first == 0 && rows.m_last == 1 && !rows.m_result.m_activated && !stage.ui().stats().m_problem_count);
+}
+
+FGUI_TEST(ui_table_variable_invalid) {
+	s_stage stage;
+	s_rows rows;
+	rows.m_count = 100;
+	rows.m_selected = rows.key(0);
+	rows.m_offset = alternating;
+	stage.m_draw = [&] { rows.draw(stage.ui()); };
+	stage.settle();
+	const auto second = stage.m_fixture.middle(ui_part::item, 3);
+	for (int edge : { 0, 2, 8, 50, 100 }) {
+		for (double value : { -1., (std::numeric_limits<double>::infinity)(), (std::numeric_limits<double>::quiet_NaN)(), 1.e80, alternating(edge ? edge - 1 : 1) }) {
+			rows.m_offset = [=](int i) { return i == edge ? value : alternating(i); };
+			stage.click(second);
+			FGUI_CHECK(stage.ui().stats().m_problem_count && stage.ui().problem(0).m_problem == ui_problem::bad_table);
+			FGUI_CHECK(!rows.m_cells && !rows.m_result.m_activated && !rows.m_result.m_changed && rows.m_selected == rows.key(0));
+			rows.m_offset = alternating;
+			stage.click(second);
+			FGUI_CHECK(!stage.ui().stats().m_problem_count && !rows.m_result.m_activated && rows.m_selected == rows.key(0) && rows.m_first == 0);
+		}
+	}
 }
 
 FGUI_TEST(ui_table_million) {

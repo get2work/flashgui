@@ -41,5 +41,6 @@ namespace fgui {
 
 		s_ui_notice m_list[ui_notice_limit]{}; // the oldest first
 		uint32_t m_count = 0;
+		bool m_drawing = false; // a painter must not change the queue under draw_notices
 	};
 }

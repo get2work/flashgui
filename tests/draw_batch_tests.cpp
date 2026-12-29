@@ -1838,3 +1838,221 @@ FGUI_TEST(image_part_values) {
 	stale.m_source = s_rectf::from_edges(0, 0, 4, 4);
 	FGUI_CHECK(fixture.shot([&](c_renderer& r) { r.draw_image_desc(stale); }).instances.empty());
 }
+
+FGUI_TEST(draw_batch_nine) {
+	c_fixture fixture;
+	auto& renderer = fixture.m_renderer;
+	const auto bounds = s_rectf::from_edges(10.25f, 12.5f, 50.75f, 40.25f);
+	const auto source = s_rectf::from_edges(2.5f, 4, 30, 20);
+	s_nine_slice_desc panel{ fixture.m_images[0], bounds, 3, 2, 5, 6 };
+	panel.m_tint = { 0.25f, 0.5f, 1.f, 0.75f };
+	panel.m_source = source;
+	c_draw_batch batch;
+	const auto id = batch.add_nine_slice(panel);
+	FGUI_CHECK(id && batch.size() == 1 && !batch.set_image(id, {}));
+	const auto check = [&](const float (&x)[4], const float (&y)[4], const float (&u)[4], const float (&v)[4], size_t count) {
+		const auto expected = fixture.shot([&](c_renderer& r) {
+			for (int j = 0; j < 3; ++j)
+				for (int i = 0; i < 3; ++i) {
+					const auto cell = s_rectf::from_edges(x[i], y[j], x[i + 1], y[j + 1]);
+					const auto part = s_rectf::from_edges(u[i], v[j], u[i + 1], v[j + 1]);
+					r.draw_image_desc({ panel.m_image, cell, panel.m_tint, panel.m_snap, part });
+				}
+		});
+		FGUI_CHECK(expected.instances.size() == count && expected.cmds.size() == 1);
+		FGUI_CHECK(same(fixture.shot([&](c_renderer& r) { r.draw_nine_slice(panel); }), expected));
+		FGUI_CHECK(same(fixture.shot(batch), expected) && !batch.missing_items());
+	};
+	const float u[]{ 2.5f, 5.5f, 25, 30 }, v[]{ 4, 6, 14, 20 };
+	for (const auto snap : { pixel_snap::none, pixel_snap::nearest }) {
+		panel.m_snap = snap;
+		FGUI_CHECK(batch.set_nine_slice(id, panel));
+		for (const auto scale : scales) {
+			FGUI_CHECK(renderer.set_dpi_scale(scale));
+			check({ 10.25f, 13.25f, 45.75f, 50.75f }, { 12.5f, 14.5f, 34.25f, 40.25f }, u, v, 9);
+		}
+	}
+	FGUI_CHECK(renderer.set_dpi_scale(1.f));
+	panel.m_snap = pixel_snap::none;
+	panel.m_source = s_rectf::from_edges(30, 20, 2.5f, 4);
+	panel.m_bounds = s_rectf::from_edges(50, 10, 20, 30);
+	FGUI_CHECK(batch.set_nine_slice(id, panel));
+	check({ 50, 45, 23, 20 }, { 10, 16, 28, 30 }, { 30, 25, 5.5f, 2.5f }, { 20, 14, 6, 4 }, 9);
+
+	panel.m_source = source;
+	panel.m_bounds = s_rectf::from_edges(14, 10, 10, 12);
+	FGUI_CHECK(batch.set_nine_slice(id, panel));
+	check({ 14, 12.5f, 12.5f, 10 }, { 10, 10.5f, 10.5f, 12 }, u, v, 4);
+	panel.m_snap = pixel_snap::nearest;
+	panel.m_bounds = s_rectf::from_edges(10, 10, 11, 40);
+	FGUI_CHECK(batch.set_nine_slice(id, panel));
+	check({ 10, 10, 10, 11 }, { 10, 12, 34, 40 }, u, v, 3);
+	panel = { fixture.m_images[1], bounds, 0, 3, 4, 0 };
+	FGUI_CHECK(batch.set_nine_slice(id, panel));
+	check({ 10.25f, 10.25f, 46.75f, 50.75f }, { 12.5f, 15.5f, 40.25f, 40.25f }, { 0, 0, 60, 64 }, { 0, 3, 32, 32 }, 4);
+
+	const auto clip = s_rectf::from_edges(10, 10, 45, 35);
+	c_draw_batch clipped;
+	clipped.push_clip(clip);
+	const auto marked = clipped.add_nine_slice(panel);
+	clipped.pop_clip();
+	const auto image = clipped.add_image({ fixture.m_images[0], bounds });
+	FGUI_CHECK(!clipped.set_nine_slice(image, panel) && !clipped.set_nine_slice(id, panel));
+	const auto scene = [&](bool replay) {
+		return fixture.shot([&](c_renderer& r) {
+			r.begin_layer(3);
+			r.push_clip_rect({ 21, 12 }, { 35, 30 });
+			if (replay) {
+				r.draw_batch(clipped, { 5, 4 }, 0.5f);
+			} else {
+				auto moved = panel;
+				moved.m_bounds = s_rectf::from_edges(15.25f, 16.5f, 55.75f, 44.25f);
+				moved.m_tint.m_a = 0.5f;
+				r.push_clip_rect({ 15, 14 }, { 35, 25 });
+				r.draw_nine_slice(moved);
+				r.pop_clip_rect();
+				r.draw_image_desc({ fixture.m_images[0], moved.m_bounds, moved.m_tint });
+			}
+			r.pop_clip_rect();
+			r.end_layer();
+			r.begin_layer(1);
+			r.draw_quad_desc(box(10, 10));
+			r.end_layer();
+		});
+	};
+	const auto expected = scene(false);
+	FGUI_CHECK(expected.cmds.size() == 4 && !expected.cmds.back().instance_count);
+	FGUI_CHECK(expected.cmds[0].first_instance == 5 && expected.cmds[1].instance_count == 4 && expected.cmds[1].scissor == s_rect({ 21, 14, 50, 39 }));
+	FGUI_CHECK(same(scene(true), expected));
+	FGUI_CHECK(clipped.set_visible(marked, false) && fixture.shot(clipped).instances.size() == 1);
+	FGUI_CHECK(clipped.set_nine_slice(marked, { fixture.m_images[0], bounds, 2, 2, 2, 2 }));
+	FGUI_CHECK(fixture.shot(clipped).instances.size() == 1 && clipped.set_visible(marked, true));
+	FGUI_CHECK(fixture.shot(clipped).instances.size() == 10 && clipped.remove(marked));
+	FGUI_CHECK(!clipped.set_nine_slice(marked, panel) && fixture.shot(clipped).instances.size() == 1);
+
+	const auto adjacent = fixture.shot([&](c_renderer& r) {
+		r.draw_batch(batch);
+		FGUI_CHECK(batch.set_nine_slice(id, { panel.m_image, bounds }));
+		r.draw_batch(batch);
+		r.draw_image_desc({ panel.m_image, bounds });
+	});
+	FGUI_CHECK(adjacent.cmds.size() == 1 && adjacent.cmds.front().instance_count == 6);
+	FGUI_CHECK(adjacent.instances[0].size.y == 3 && adjacent.instances[4].size.y == 27.75f);
+#ifdef _DEBUG
+	const auto frame = [&] {
+		renderer.begin_frame();
+		renderer.draw_nine_slice(panel);
+		batch.set_nine_slice(id, panel);
+		renderer.draw_batch(batch);
+		renderer.abandon_frame();
+	};
+	frame();
+	FGUI_CHECK(allocated_by(frame) == 0);
+#endif
+}
+
+FGUI_TEST(draw_batch_nine_edges) {
+	c_fixture fixture;
+	const auto check = [&](float left, float top, float end, float offset) {
+		s_nine_slice_desc panel{ fixture.m_images[0], s_rectf::from_edges(left, top, end, end), 0, 0, 1, 1 };
+		c_draw_batch batch;
+		batch.add_nine_slice(panel);
+		const auto edges = [&](const s_draw_list& list, const s_rectf& bounds) {
+			const auto& cells = list.instances;
+			FGUI_CHECK(cells.size() == 4);
+			for (int i = 0; i < 2; ++i) {
+				const auto& a = cells[2 * i];
+				const auto& b = cells[2 * i + 1];
+				const auto& c = cells[i];
+				const auto& d = cells[i + 2];
+				// reconstruct vertex.hlsl's endpoints, not the descriptor's ideal cuts
+				FGUI_CHECK(a.pos.x == bounds.m_left && a.pos.x + a.size.x == b.pos.x && b.pos.x + b.size.x == bounds.m_right);
+				FGUI_CHECK(c.pos.y == bounds.m_top && c.pos.y + c.size.y == d.pos.y && d.pos.y + d.size.y == bounds.m_bottom);
+				FGUI_CHECK(std::abs(b.size.x - 1.f) < 0.1f && std::abs(d.size.y + 1.f) < 0.1f);
+			}
+		};
+		edges(fixture.shot([&](c_renderer& r) { r.draw_nine_slice(panel); }), panel.m_bounds);
+		edges(fixture.shot(batch), panel.m_bounds);
+		panel.m_bounds = s_rectf::from_edges(left + offset, top - offset, end + offset, end - offset);
+		const auto translated = fixture.shot(batch, { offset, -offset });
+		edges(translated, panel.m_bounds);
+		const auto direct = fixture.shot([&](c_renderer& r) { r.draw_nine_slice(panel); });
+		edges(direct, panel.m_bounds);
+		FGUI_CHECK(same(translated, direct) && !batch.missing_items());
+	};
+	check(-524288.f, 524288.f, 11.515625f, 3.f);
+	// a two-pixel translation crosses a power of two, so moving only the origins would reopen the join
+	check(-524287.96875f, 524287.96875f, 11.5f, -2.f);
+	check(-53.7f, 89.6f, 14.3f, 4.f);
+
+	// the long span itself ends at the outer edge; only its opposite direction can reach both ends
+	const s_nine_slice_desc panel{ fixture.m_images[0], s_rectf::from_edges(-524289, 5, 11.515625f, 15), 1 };
+	c_draw_batch batch;
+	batch.add_nine_slice(panel);
+	const auto direct = fixture.shot([&](c_renderer& r) { r.draw_nine_slice(panel); });
+	FGUI_CHECK(direct.instances.size() == 2 && same(fixture.shot(batch), direct));
+	const auto& first = direct.instances[0];
+	const auto& last = direct.instances[1];
+	FGUI_CHECK(first.pos.x == -524289.f && first.pos.x + first.size.x == last.pos.x + last.size.x);
+	FGUI_CHECK(last.pos.x == 11.515625f && last.uv.x == 1.f && last.uv.z == first.uv.z);
+}
+
+FGUI_TEST(draw_batch_nine_invalid) {
+	c_fixture fixture, other;
+	const auto bounds = s_rectf::from_edges(10, 10, 90, 60);
+	s_nine_slice_desc panel{ fixture.m_images[0], bounds, 2, 4, 6, 8 };
+	c_draw_batch batch;
+	const auto id = batch.add_nine_slice(panel);
+	const auto bad = [&](const s_nine_slice_desc& desc) {
+		FGUI_CHECK(fixture.shot([&](c_renderer& r) { r.draw_nine_slice(desc); }).instances.empty());
+		FGUI_CHECK(batch.set_nine_slice(id, desc));
+		FGUI_CHECK(fixture.shot(batch).instances.empty() && batch.missing_items() == 1);
+	};
+	for (float value : { -1.f, not_a_number, std::numeric_limits<float>::infinity(), 32.f }) {
+		auto invalid = panel;
+		invalid.m_bottom = value;
+		bad(invalid);
+	}
+	auto invalid = panel;
+	invalid.m_tint = bad_color;
+	bad(invalid);
+	invalid = panel;
+	invalid.m_snap = static_cast<pixel_snap>(42);
+	bad(invalid);
+	invalid.m_snap = pixel_snap::nearest;
+	invalid.m_bounds = s_rectf::from_edges(10, 10, 10.25f, 20);
+	bad(invalid);
+	invalid.m_bounds = s_rectf::from_edges(10, 10, 90, not_a_number);
+	bad(invalid);
+	invalid.m_bounds = s_rectf::from_edges(10, 10, 1048577, 60);
+	bad(invalid);
+	invalid = panel;
+	invalid.m_bounds.m_bottom = 1048576;
+	invalid.m_bottom = 0.01f; // only the final row collapses on packing
+	bad(invalid);
+	invalid = panel;
+	for (const auto part : { s_rectf::from_edges(0, 0, 65, 32), s_rectf::from_edges(10, 0, 2, 32),
+		s_rectf::from_edges(0, 0, 64, 11), s_rectf::from_edges(0, 0, not_a_number, 32), s_rectf() }) {
+		invalid.m_source = part;
+		bad(invalid);
+	}
+	invalid = panel;
+	invalid.m_image = {};
+	bad(invalid);
+	FGUI_CHECK(batch.set_nine_slice(id, panel));
+	FGUI_CHECK(other.shot(batch).instances.empty() && batch.missing_items() == 1);
+	const auto expected = fixture.shot(batch);
+	FGUI_CHECK(expected.instances.size() == 9 && !batch.missing_items());
+	const auto before = fixture.shot([&](c_renderer& r) {
+		r.draw_batch(batch);
+		r.unload_image(panel.m_image);
+		r.draw_batch(batch);
+		r.draw_nine_slice(panel);
+	});
+	FGUI_CHECK(same(before, expected) && batch.missing_items() == 1);
+	panel.m_image = fixture.load();
+	FGUI_CHECK(fixture.shot(batch).instances.empty() && batch.missing_items() == 1);
+	FGUI_CHECK(batch.set_visible(id, false) && fixture.shot(batch).instances.empty() && !batch.missing_items());
+	FGUI_CHECK(batch.set_visible(id, true) && batch.set_nine_slice(id, panel));
+	FGUI_CHECK(fixture.shot(batch).instances.size() == 9 && !batch.missing_items());
+}

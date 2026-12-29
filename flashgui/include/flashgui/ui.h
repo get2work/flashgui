@@ -297,6 +297,14 @@ namespace fgui {
 		uint64_t (*m_key)(void* user, int row) = nullptr;
 		int (*m_find)(void* user, uint64_t key) = nullptr;
 		std::string_view (*m_cell)(void* user, int row, int column) = nullptr;
+		/*
+		* @param edge - 0 through m_count inclusive. Not called on an empty source.
+		* @return Cumulative logical height before edge, from zero to total. Each row spans at least one target pixel
+		* and at most 65536 logical units. At most 4096 rows may intersect the clipped viewport.
+		* @brief Optional random access for variable rows. Null uses the snapped item height. Supply an updated index
+		* each call. Only sampled offsets are checked. Errors report bad_table and suppress body actions.
+		*/
+		double (*m_row_offset)(void* user, int edge) = nullptr;
 	};
 
 	struct s_ui_table_column {
@@ -314,7 +322,7 @@ namespace fgui {
 	struct s_ui_table_desc {
 		const s_ui_table_column* m_columns = nullptr;
 		int m_count = 0; // columns, 1..8. keep their order stable for this table key
-		int m_visible_rows = 6; // 1..64, each one m_item high
+		int m_visible_rows = 6; // viewport height in snapped m_item units, 1..64
 		s_ui_table_sort m_sort{};
 		std::string_view m_empty = "No rows";
 	};
@@ -530,8 +538,8 @@ namespace fgui {
 		s_ui_result list_box(c_ui_key key, int& index, const c_ui_items& items, int visible_rows = 6);
 		/*
 		* @param selected - the row key, zero or absent for no selection. Written only by a user choice.
-		* @param source - externally indexed rows, read only for the viewport, anchor and input.
-		* @brief Fixed-height rows with a pinned header. Sorting is a request, not a change to the source or selection.
+		* @param source - externally indexed rows, with logarithmic offset probes when heights vary.
+		* @brief Keyed rows with a pinned header. Sorting is a request, not a change to the source or selection.
 		*/
 		s_ui_table_result table(c_ui_key key, uint64_t& selected, const s_ui_table_source& source, const s_ui_table_desc& desc);
 		s_ui_result tabs(c_ui_key key, int& index, const c_ui_items& items);
@@ -585,6 +593,8 @@ namespace fgui {
 		// also outside a frame. a heading without anything to see is the level in english, a text without anything to see is only shown
 		// with a heading of its own. 512 bytes of the text are kept, 128 of the heading
 		void notify(ui_level level, std::string_view text, float seconds = 3.5f, std::string_view heading = {});
+		bool dismiss_notice() noexcept; // remove the most recent, false if none
+		void clear_notices() noexcept;
 
 		// controls of your own ------------------------------------------------------------------------------------
 

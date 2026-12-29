@@ -597,6 +597,77 @@ namespace {
 	struct s_table_rows {
 		const s_ui_table_source& m_source;
 		bool m_bad = false;
+		double m_total = 0., m_pixel = 0.;
+
+		bool variable() const { return m_source.m_row_offset != nullptr; }
+
+		double offset(int edge) const { return m_source.m_row_offset(m_source.m_user, edge); }
+
+		bool span(double height, int count = 1) const {
+			if (!count)
+				return height == 0.;
+			// subtracting large cumulative offsets can cost a low bit of a one-pixel row
+			return height > 0. && height + m_total * DBL_EPSILON >= count * m_pixel && height <= count * 65536.;
+		}
+
+		void measure(float scale) {
+			if (!variable() || !m_source.m_count)
+				return;
+			m_pixel = 1. / scale;
+			const int count = m_source.m_count;
+			m_total = offset(count);
+			if (offset(0) != 0. || !span(m_total, count) || !span(m_total - offset(count - 1))) {
+				m_bad = true;
+				m_total = 0.;
+			}
+		}
+
+		struct s_range { double m_top, m_bottom; };
+
+		s_range range(int index) {
+			const double top = offset(index), bottom = offset(index + 1);
+			if (span(top, index) && span(bottom - top) && span(m_total - bottom, m_source.m_count - index - 1))
+				return { top, bottom };
+			m_bad = true;
+			return {};
+		}
+
+		// first edge in [1, count] not before the target, or count. check the bracket and the sampled row together
+		template <typename fn>
+		int lower(fn before) {
+			int lo = 0, hi = m_source.m_count;
+			double left = 0., right = m_total;
+			while (!m_bad && hi - lo > 1) {
+				const int mid = lo + (hi - lo) / 2;
+				const auto edge = range(mid - 1);
+				if (!span(edge.m_top - left, mid - 1 - lo) || !span(right - edge.m_bottom, hi - mid)) {
+					m_bad = true;
+					break;
+				}
+				if (before(edge.m_bottom)) {
+					lo = mid;
+					left = edge.m_bottom;
+				} else {
+					hi = mid;
+					right = edge.m_bottom;
+				}
+			}
+			return hi;
+		}
+
+		int page(int index, bool down, double height) {
+			const auto row = range(index);
+			if (down) {
+				const double end = row.m_top + height;
+				if (end >= m_total || index == m_source.m_count - 1)
+					return m_source.m_count - 1;
+				return (std::max)(index + 1, lower([&](double y) { return y <= end; }) - 2);
+			}
+			const double start = row.m_bottom - height;
+			if (start <= 0. || !index)
+				return 0;
+			return (std::min)(index - 1, lower([&](double y) { return y < start; }));
+		}
 
 		int find(uint64_t key) {
 			if (!key || !m_source.m_count)
@@ -617,7 +688,7 @@ namespace {
 		}
 	};
 
-	bool read_table(s_ui_state& state, uint64_t id, s_table_rows& rows, int visible, int& index, s_ui_table_result& result) {
+	bool read_table(s_ui_state& state, uint64_t id, s_table_rows& rows, int visible, double height, int& index, s_ui_table_result& result) {
 		const s_ui_choice choice{ rows.m_source.m_count, (std::max)(visible - 1, 1) };
 		bool reveal = false;
 		for (const auto& event : state.m_events) {
@@ -639,7 +710,10 @@ namespace {
 					result.m_activated = !result.m_context;
 				} else {
 					if (input.m_key != VK_ESCAPE) {
-						index = stepped_entry(choice, index, input.m_key);
+						if (rows.variable() && index >= 0 && (input.m_key == VK_NEXT || input.m_key == VK_PRIOR))
+							index = rows.page(index, input.m_key == VK_NEXT, height);
+						else
+							index = stepped_entry(choice, index, input.m_key);
 						reveal = index >= 0;
 					}
 					continue;
@@ -651,6 +725,75 @@ namespace {
 			return true;
 		}
 		return reveal;
+	}
+
+	float table_edge(const s_ui_state& state, const s_ui_table_view& table, float origin, double edge) {
+		// match layout snapping without losing a narrow row to the origin or a large scroll offset
+		const double scale = state.m_scale;
+		const double pixels = std::floor((edge - table.m_offset) * scale + 0.5 + 1. / 256.);
+		return static_cast<float>((std::round(origin * scale) + pixels) / scale);
+	}
+
+	int variable_rows(s_ui_state& state, const s_ui_item& item, s_ui_table_view& table, s_table_rows& rows) {
+		if (rows.m_bad)
+			return 0;
+		const int count = rows.m_source.m_count;
+		const float origin = state.snap(item.m_bounds.m_top);
+		const auto y = [&](double edge) { return table_edge(state, table, origin, edge); };
+		const auto first_at = [&](float top) { return rows.lower([&](double edge) { return y(edge) <= top; }) - 1; };
+
+		// anchor the body itself, not whichever part an enclosing scroll area exposes
+		table.m_first = first_at(origin);
+		if (rows.m_bad)
+			return 0;
+		const auto anchor = rows.range(table.m_first);
+		table.m_anchor_top = anchor.m_top;
+		table.m_anchor_height = anchor.m_bottom - anchor.m_top;
+		table.m_inset = (std::max)(table.m_offset - anchor.m_top, 0.);
+		table.m_anchor = rows.key(table.m_first);
+		const float top = state.snap(state.m_layout.m_clip.m_top), bottom = state.snap(state.m_layout.m_clip.m_bottom);
+		if (rows.m_bad || !item.m_visible || bottom <= top || y(rows.m_total) <= top)
+			return 0;
+
+		const int first = top > origin ? first_at(top) : table.m_first;
+		if (first > 0) {
+			rows.range(first - 1);
+			rows.key(first - 1);
+		}
+		if (rows.m_bad)
+			return 0;
+		auto& hits = state.m_table_hits;
+		table.m_begin = hits.size();
+		double edge = first == table.m_first ? anchor.m_top : rows.range(first).m_top;
+		float start = y(edge);
+		if (first < table.m_first || start > top)
+			rows.m_bad = true;
+		for (int i = first; !rows.m_bad && i < count; ++i) {
+			const double next = rows.offset(i + 1);
+			if (!rows.span(next - edge) || !rows.span(rows.m_total - next, count - i - 1)) {
+				rows.m_bad = true;
+				break;
+			}
+			const float end = y(next);
+			const auto key = i == table.m_first ? table.m_anchor : rows.key(i);
+			if (end <= start || end <= top) {
+				rows.m_bad = true;
+				break;
+			}
+			if (start >= bottom) // checked one row beyond the clip
+				break;
+			if (i - first >= 4096) {
+				rows.m_bad = true;
+				break;
+			}
+			hits.push_back({ key, start, end });
+			start = end;
+			edge = next;
+		}
+		if (rows.m_bad)
+			hits.resize(table.m_begin);
+		table.m_end = hits.size();
+		return first;
 	}
 
 	void draw_table(s_ui_state& state, const s_ui_item& item, s_ui_table_view& table, const s_table_columns& columns,
@@ -665,6 +808,45 @@ namespace {
 			return;
 		}
 
+		const auto paint_row = [&](int index, uint64_t key, float top, float bottom) {
+			const auto row = s_rectf::from_edges(view.m_left, top, view.m_right, bottom);
+			const bool under = item.m_hovered && row.contains(state.m_pointer);
+			s_ui_paint face;
+			face.m_part = ui_part::item;
+			face.m_bounds = row;
+			face.m_enabled = item.m_enabled && key;
+			face.m_selected = key && key == selected;
+			face.m_hover = under && key ? 1.f : 0.f;
+			face.m_press = under && key && item.m_active && state.m_table_press[0] == key ? 1.f : 0.f;
+			state.paint(face);
+			const auto ink = !face.m_enabled ? ui_color::text_disabled : face.m_selected || under ? ui_color::text_primary : ui_color::text_secondary;
+			// short rows must not put their text on the next one
+			struct s_row_clip {
+				c_renderer* m_renderer;
+				~s_row_clip() { if (m_renderer) m_renderer->pop_clip_rect(); }
+			};
+			const bool clip = rows.variable() && row.height() < 1.5f * metrics.m_text;
+			if (clip)
+				state.m_renderer->push_clip_rect_f(row);
+			const s_row_clip clipped{ clip ? state.m_renderer : nullptr };
+			for (int j = 0; j < desc.m_count; ++j) {
+				const auto text = columns.cell(row, j, metrics.m_control_padding);
+				if (state.visible(text))
+					state.draw_text(0, text, source.m_cell(source.m_user, index, j), font, ink, desc.m_columns[j].m_align);
+			}
+		};
+
+		if (rows.variable()) {
+			const int first = variable_rows(state, item, table, rows);
+			for (size_t i = table.m_begin; i < table.m_end; ++i) {
+				const auto& hit = state.m_table_hits[i];
+				paint_row(first + static_cast<int>(i - table.m_begin), hit.m_key, hit.m_top, hit.m_bottom);
+			}
+			if (!item.m_id && table.m_end > table.m_begin)
+				state.m_table_hits.resize(table.m_begin);
+			return;
+		}
+
 		int start = static_cast<int>(table.m_offset / table.m_pitch);
 		table.m_inset = state.snap(static_cast<float>(table.m_offset - static_cast<double>(start) * table.m_pitch));
 		// a subpixel sliver snapped out of view cannot anchor the next picture
@@ -673,7 +855,7 @@ namespace {
 			table.m_inset = 0.f;
 		}
 		table.m_first = start;
-		table.m_top = view.m_top - table.m_inset;
+		table.m_top = view.m_top - static_cast<float>(table.m_inset);
 		const int count = (std::min)(source.m_count - start, desc.m_visible_rows + 1);
 		const auto y = [&](int i) { return table.m_top + static_cast<float>(i) * table.m_pitch; };
 		const auto& clip = state.m_layout.m_clip;
@@ -697,25 +879,8 @@ namespace {
 		// a broken inverse can return the first of two equal keys. neither is a safe target
 		if (rows.m_bad)
 			std::fill(std::begin(table.m_keys), std::end(table.m_keys), 0);
-		for (int i = begin; i < end; ++i) {
-			const auto key = table.m_keys[i];
-			const auto row = s_rectf::from_edges(view.m_left, y(i), view.m_right, y(i + 1));
-			const bool under = item.m_hovered && row.contains(state.m_pointer);
-			s_ui_paint face;
-			face.m_part = ui_part::item;
-			face.m_bounds = row;
-			face.m_enabled = item.m_enabled && key;
-			face.m_selected = key && key == selected;
-			face.m_hover = under && key ? 1.f : 0.f;
-			face.m_press = under && key && item.m_active && state.m_table_press[0] == key ? 1.f : 0.f;
-			state.paint(face);
-			const auto ink = !face.m_enabled ? ui_color::text_disabled : face.m_selected || under ? ui_color::text_primary : ui_color::text_secondary;
-			for (int j = 0; j < desc.m_count; ++j) {
-				const auto text = columns.cell(row, j, metrics.m_control_padding);
-				if (state.visible(text))
-					state.draw_text(0, text, source.m_cell(source.m_user, start + i, j), font, ink, desc.m_columns[j].m_align);
-			}
-		}
+		for (int i = begin; i < end; ++i)
+			paint_row(start + i, table.m_keys[i], y(i), y(i + 1));
 	}
 }
 
@@ -737,8 +902,9 @@ s_ui_table_result c_ui_context::table(c_ui_key key, uint64_t& selected, const s_
 	const auto bounds = state.centred(state.place(height + 2.f * metrics.m_focus), height);
 	const float left = state.snap(bounds.m_left + inset), right = (std::max)(left, state.snap(bounds.m_right - inset));
 	const float top = state.snap(bounds.m_top + inset);
-	const auto header = s_rectf::from_edges(left, top, right, top + pitch);
-	const auto view = s_rectf::from_edges(left, header.m_bottom, right, header.m_bottom + pitch * static_cast<float>(desc.m_visible_rows));
+	const auto edge = [&](float y) { return source.m_row_offset ? state.snap(y) : y; };
+	const auto header = s_rectf::from_edges(left, top, right, edge(top + pitch));
+	const auto view = s_rectf::from_edges(left, header.m_bottom, right, edge(header.m_bottom + pitch * static_cast<float>(desc.m_visible_rows)));
 	const float lane = (std::min)(state.snap(metrics.m_scrollbar + 4.f), (right - left) * 0.5f);
 	s_table_columns columns;
 	if (!columns.arrange(state, desc, left, right - lane)) {
@@ -773,8 +939,10 @@ s_ui_table_result c_ui_context::table(c_ui_key key, uint64_t& selected, const s_
 	table_header(state, key, owned ? id : 0, desc, columns, header, blocked, result);
 
 	s_table_rows rows{ source };
+	rows.measure(state.m_scale);
+	const double viewport = static_cast<double>(pitch) * desc.m_visible_rows;
 	int index = rows.find(selected);
-	const bool reveal = owned && old && !blocked && state.m_has_owned && read_table(state, id, rows, desc.m_visible_rows, index, result);
+	const bool reveal = owned && old && !blocked && !rows.m_bad && state.m_has_owned && read_table(state, id, rows, desc.m_visible_rows, viewport, index, result);
 	uint64_t value = selected;
 	if (reveal) {
 		if (const auto chosen = rows.key(index))
@@ -787,19 +955,32 @@ s_ui_table_result c_ui_context::table(c_ui_key key, uint64_t& selected, const s_
 	table.m_area = area;
 	table.m_enabled = owned && !blocked;
 	table.m_pitch = pitch;
-	table.m_limit = static_cast<double>((std::max)(source.m_count - desc.m_visible_rows, 0)) * pitch;
-	if (old) {
+	table.m_limit = rows.variable() ? (std::max)(rows.m_total - viewport, 0.) : static_cast<double>((std::max)(source.m_count - desc.m_visible_rows, 0)) * pitch;
+	if (old && source.m_count && !rows.m_bad) {
 		const int anchor = rows.find(old->m_anchor);
-		const int first = anchor >= 0 ? anchor : old->m_first;
-		// keep subpixel wheel travel while stationary, but move the row as it was shown
+		const int first = anchor >= 0 ? anchor : (std::min)(old->m_first, source.m_count - 1);
+		const double previous = old->m_anchor_height ? old->m_anchor_height : old->m_pitch;
 		double offset = old->m_offset;
-		if (first != old->m_first || pitch != old->m_pitch || state.m_rescaled)
-			offset = (first + static_cast<double>(old->m_inset) / old->m_pitch) * pitch;
+		if (rows.variable()) {
+			const auto row = rows.range(first);
+			const double span = row.m_bottom - row.m_top;
+			if (row.m_top != old->m_anchor_top || span != old->m_anchor_height)
+				offset = row.m_top + old->m_inset / previous * span;
+		} else if (old->m_anchor_height || first != old->m_first || pitch != old->m_pitch || state.m_rescaled) {
+			offset = (first + old->m_inset / previous) * pitch;
+		}
 		table.m_offset = std::clamp(offset + (blocked ? 0. : old->m_wheel), 0., table.m_limit);
 	}
-	if (index >= 0 && (!old || reveal)) {
-		const double row = static_cast<double>(index) * pitch;
-		table.m_offset = std::clamp(table.m_offset, row - (desc.m_visible_rows - 1.) * pitch, row);
+	s_table_rows::s_range target_row{};
+	if (index >= 0 && (!old || reveal) && !rows.m_bad) {
+		if (rows.variable()) {
+			target_row = rows.range(index);
+			const double start = (std::min)(target_row.m_bottom - viewport, target_row.m_top);
+			table.m_offset = std::clamp(table.m_offset, start, target_row.m_top);
+		} else {
+			const double row = static_cast<double>(index) * pitch;
+			table.m_offset = std::clamp(table.m_offset, row - (desc.m_visible_rows - 1.) * pitch, row);
+		}
 	}
 
 	auto* scope = state.open(ui_scope::scroll);
@@ -823,16 +1004,21 @@ s_ui_table_result c_ui_context::table(c_ui_key key, uint64_t& selected, const s_
 		draw_table(state, item, table, columns, rows, desc, value);
 		if (item.m_id) {
 			if (rows.m_bad) {
-				table.m_anchor = 0;
 				value = selected;
 				result.m_activated = result.m_context = false;
 				state.discard_input(id);
+			} else {
+				state.m_tables.push_back(table);
 			}
-			state.m_tables.push_back(table);
 			if (reveal && item.m_show_focus && !rows.m_bad) {
 				auto target = state.m_records.back();
-				target.m_bounds.m_top = view.m_top + static_cast<float>(static_cast<double>(index) * pitch - table.m_offset);
-				target.m_bounds.m_bottom = target.m_bounds.m_top + pitch;
+				if (rows.variable()) {
+					target.m_bounds.m_top = table_edge(state, table, view.m_top, target_row.m_top);
+					target.m_bounds.m_bottom = table_edge(state, table, view.m_top, target_row.m_bottom);
+				} else {
+					target.m_bounds.m_top = view.m_top + static_cast<float>(static_cast<double>(index) * pitch - table.m_offset);
+					target.m_bounds.m_bottom = target.m_bounds.m_top + pitch;
+				}
 				state.reveal(state.m_records, target);
 			}
 		}

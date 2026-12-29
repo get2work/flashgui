@@ -24,13 +24,14 @@ baseline = {
 	'include/flashgui/handles.h': 'aca12146a0e328722a2aa0cb02730923a82a73c5619d4ac358b37f7d1fc0b9dd',
 	'include/flashgui/window.h': '1915b1248621c1d7aead13158773e2333707046d721dda066a3a0bd06b243be1',
 	'window.cpp': '0c9f026822afb423e8cb1dc0f33426e9066c6cbc24b462e06bf84b1a2d72d482',
-	'renderer.cpp': '539995f8e33bbf9da4c1097239405ab48ca65e564cc9386da91415e0924061f7',
+	'renderer.cpp': '6dd865b020a0c7bda3c43deb2ca6cb5c264a2d2cbd1542c257efe31df2a7e80d',
 	'tests/runner.cpp': 'b43fc86c4638b832a66643bac0c494c26dbf91a14f796c22cf6287e86641239e',
 }
 v2 = {
 	'dx12_backend.cpp': '3e2041b8555b08b43002cf75dd7cb519860d05a477d1e5662018ee59b8a769e2',
 	'dx12_backend.h': '57ca305d9e23b24698aa93292454e386020a6a4ce0f45f64f7bfe6ca2305b34d',
 	'flashgui.cpp': '713fcbcf14a06310f2bc616ff2d37ad0386bd0ebb653c025fe8f0416b5a92508',
+	'renderer.cpp': '539995f8e33bbf9da4c1097239405ab48ca65e564cc9386da91415e0924061f7',
 }
 candidate_inventory = 'abed57f7d58fab137d2ffb097937d19ca4bb0553569168bb011932d5e1b47152'
 
@@ -106,14 +107,19 @@ def sources(candidate=None):
 	return result
 
 
-def shared(src):
+def shared(src, paired=None):
+	def renderer(first, last=None):
+		text = src['renderer.cpp'].span(first, last)
+		if paired is not None and text != paired['renderer.cpp'].span(first, last):
+			raise ValueError('renderer span differs: ' + first)
+		return text
+
 	backend = src['backend.h'].span
 	custody = src['dx12_custody.h'].span
 	account = src['dx12_custody.cpp'].span
 	header = src['dx12_backend.h'].span
 	window = src['include/flashgui/window.h'].span
 	frame = src['dx12_frame_resource.h'].span
-	renderer = src['renderer.cpp'].span
 	retry = backend('class c_resize_retry {')
 	common = ''.join([
 		src['tests/runner.cpp'].span('static void crash_without_dialogs()'),
@@ -247,15 +253,16 @@ def scratch(path):
 
 def inputs(candidate):
 	before = sources()
-	includes, retry, base = shared(before)
+	path = scratch(candidate) if candidate else None
+	after = sources(path) if path else None
+	includes, retry, base = shared(before, after)
 	tracks = {'before': track(before)}
 	files = {name: read(here / name).replace(b'\r\n', b'\n') for name in handwritten}
 	files['build.cmd'] = files['build.cmd'].replace(b'\n', b'\r\n')
 	manifest = ['before']
-	if candidate:
-		path = scratch(candidate)
+	if after is not None:
 		manifest = ['candidate ' + path.relative_to(root).as_posix(), 'inventory ' + candidate_inventory]
-		tracks['candidate'] = track(sources(path), True)
+		tracks['candidate'] = track(after, True)
 		if digest(tracks['candidate'].encode()) != '0fa3e63b7b9cce939bc642a5889ac4524f760c588a67e6e4789f3982aaa5d912':
 			raise ValueError('candidate extraction differs from reviewed spans')
 		data = read(here / 'mutations.py').replace(b'\r\n', b'\n')

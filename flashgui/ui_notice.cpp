@@ -271,6 +271,16 @@ namespace {
 		return top - metrics.m_control_gap;
 	}
 
+	bool remove_notices(s_ui_state& state, bool all) noexcept {
+		auto& own = state.m_notices;
+		if (own.m_drawing || !own.m_count)
+			return false;
+		own.m_count = all ? 0 : own.m_count - 1;
+		if (!state.m_in_frame)
+			state.redraw_after(0.f);
+		return true;
+	}
+
 	void show_notifications(s_ui_state& state) {
 		auto& own = state.m_notices;
 		const float fade = fade_time(state.m_style.m_motion);
@@ -304,6 +314,11 @@ namespace {
 }
 
 void s_ui_state::draw_notices() {
+	struct s_guard {
+		bool& m_drawing;
+		~s_guard() { m_drawing = false; }
+	} guard{ m_notices.m_drawing };
+	m_notices.m_drawing = true;
 	const float after = m_output.m_redraw_after;
 	show_tooltip(*this);
 	show_notifications(*this);
@@ -336,6 +351,8 @@ void c_ui_context::tooltip(std::string_view text) {
 
 void c_ui_context::notify(ui_level level, std::string_view text, float seconds, std::string_view heading) {
 	auto& own = m_state->m_notices;
+	if (own.m_drawing)
+		return;
 	char copy[ui_notice_bytes], heading_copy[ui_heading_bytes];
 	heading = heading.substr(0, heading.find_last_not_of(blanks) + 1);
 	heading.remove_prefix((std::min)(heading.find_first_not_of(blanks), heading.size()));
@@ -348,8 +365,9 @@ void c_ui_context::notify(ui_level level, std::string_view text, float seconds, 
 	seconds = seconds >= least_time ? (std::min)(seconds, most_time) : least_time; // also what is not a number
 
 	auto* newest = own.m_count ? own.m_list + own.m_count - 1 : nullptr;
-	if (!newest || newest->m_level != level || std::string_view(newest->m_text, newest->m_size) != std::string_view(copy, size) ||
-		std::string_view(newest->m_heading, newest->m_heading_size) != std::string_view(heading_copy, heading_size)) {
+	const bool fresh = !newest || newest->m_level != level || std::string_view(newest->m_text, newest->m_size) != std::string_view(copy, size) ||
+		std::string_view(newest->m_heading, newest->m_heading_size) != std::string_view(heading_copy, heading_size);
+	if (fresh) {
 		if (own.m_count == ui_notice_limit)
 			std::copy(own.m_list + 1, own.m_list + own.m_count--, own.m_list);
 		newest = own.m_list + own.m_count++;
@@ -359,11 +377,15 @@ void c_ui_context::notify(ui_level level, std::string_view text, float seconds, 
 		std::memcpy(newest->m_text, copy, size);
 		newest->m_heading_size = heading_size;
 		std::memcpy(newest->m_heading, heading_copy, heading_size);
-		m_state->redraw_after(0.f);
 	}
+	if (!m_state->m_in_frame && (fresh || newest->m_left != seconds))
+		m_state->redraw_after(0.f);
 	newest->m_left = seconds;
 	newest->m_starts = true;
 }
+
+bool c_ui_context::dismiss_notice() noexcept { return remove_notices(*m_state, false); }
+void c_ui_context::clear_notices() noexcept { remove_notices(*m_state, true); }
 
 // drawing only -----------------------------------------------------------------------------------------------------
 

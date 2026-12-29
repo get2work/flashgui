@@ -272,7 +272,7 @@ namespace {
 		const uint64_t owner = has(*top, record_enabled | record_press) ? top->m_id : 0;
 		if (button <= 1) {
 			const auto* table = owner && !state.m_rescaled && top->m_role == ui_role::table ? state.last_table(top->m_parent) : nullptr;
-			state.m_table_press[button] = table ? table->key_at(event.m_position.m_y) : 0;
+			state.m_table_press[button] = table ? table->key_at(event.m_position.m_y, state.m_last_table_hits) : 0;
 		}
 		if (button == 1)
 			state.m_right_press = owner;
@@ -324,7 +324,7 @@ namespace {
 		if (event.m_inside && top->m_role == ui_role::table && button <= 1) {
 			// resolve both ends against the pictures actually shown, before pass can delay the click
 			if (const auto* table = state.last_table(top->m_parent)) {
-				event.m_row_name = state.m_rescaled ? 0 : table->key_at(event.m_position.m_y);
+				event.m_row_name = state.m_rescaled ? 0 : table->key_at(event.m_position.m_y, state.m_last_table_hits);
 				event.m_inside = event.m_row_name && event.m_row_name == state.m_table_press[button];
 			}
 		}
@@ -589,7 +589,9 @@ namespace {
 		const s_ui_event* const begin = m_state.m_events.data();
 		if (std::any_of(begin, &event, [id](const s_ui_event& before) { return before.m_owner == id && types(before.m_input); }))
 			return true;
-		const auto* const edit = std::find_if(std::begin(edits), std::end(edits), [id](const s_ui_edit& e) { return e.m_id == id; });
+		const auto* const edit = std::find_if(std::begin(edits), std::end(edits), [this, id](const s_ui_edit& e) {
+			return e.m_id == id && e.m_frame >= m_state.m_last_frame;
+		});
 		if (edit != std::end(edits))
 			return edit->m_changed;
 		return event.m_ending == ui_ending::commit && std::none_of(begin, &event, [id](const s_ui_event& before) { return before.m_opened == id; });

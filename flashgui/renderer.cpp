@@ -284,18 +284,19 @@ namespace {
 		return true;
 	}
 
+	bool settle_source(double& edge, double extent) {
+		// a view that ends at the border can miss it a little when it was computed in floats
+		constexpr double slack = 1. / 256.;
+		const bool inside = edge >= -slack && edge <= extent + slack;
+		edge = inside ? std::clamp(edge, 0., extent) : edge;
+		return inside;
+	}
+
 	// size: of the whole image. params are how far from each border the outermost sample may lie, which the shader does not read yet
 	bool set_source(s_shape_instance& instance, s_rectf part, s_pointf size) {
 		const double width = size.m_x, height = size.m_y;
-		const auto settle = [](double& edge, double extent) {
-			// a view that ends at the border can miss it a little when it was computed in floats
-			constexpr double slack = 1. / 256.;
-			const bool inside = edge >= -slack && edge <= extent + slack;
-			edge = inside ? std::clamp(edge, 0., extent) : edge;
-			return inside;
-		};
 		double left = part.m_left, top = part.m_top, right = part.m_right, bottom = part.m_bottom;
-		if (!settle(left, width) || !settle(right, width) || !settle(top, height) || !settle(bottom, height) || left == right || top == bottom)
+		if (!settle_source(left, width) || !settle_source(right, width) || !settle_source(top, height) || !settle_source(bottom, height) || left == right || top == bottom)
 			return false;
 
 		instance.uv = { static_cast<float>(left / width), static_cast<float>(top / height),
@@ -311,6 +312,90 @@ namespace {
 	bool make_image(s_shape_instance& instance, t_shape type, const s_image_desc& desc, s_pointf size, double scale) {
 		return make_box(instance, type, desc.m_bounds, desc.m_tint, desc.m_snap, 0.f, 0.f, scale) &&
 			(!desc.m_source || set_source(instance, *desc.m_source, size));
+	}
+
+	struct s_slice_axis {
+		struct s_span {
+			float m_pos, m_size, m_from, m_to;
+		};
+		s_span m_spans[3]{};
+
+		bool split(double start, double end, double from, double to, double extent, double first, double last, double scale, pixel_snap snap, int32_t offset) {
+			if (!settle_source(from, extent) || !settle_source(to, extent) || !(first >= 0. && last >= 0. && first + last < std::abs(to - from)))
+				return false;
+			const double direction = to < from ? -1. : 1.;
+			if (to < from)
+				std::swap(first, last);
+			const float source[]{ static_cast<float>(from), static_cast<float>(from + direction * first),
+				static_cast<float>(to - direction * last), static_cast<float>(to) };
+			if (source[1] == source[2] || (first > 0. && source[0] == source[1]) || (last > 0. && source[2] == source[3]))
+				return false;
+
+			double edges[]{ start * scale, 0., 0., end * scale };
+			if (!(std::abs(edges[0]) <= draw_limit && std::abs(edges[3]) <= draw_limit) || start == end)
+				return false;
+			if (std::abs(end - start) <= first + last) {
+				// use one cut even if the two computed ends would round differently
+				edges[1] = edges[2] = last == 0. ? edges[3] : (start + (end - start) * first / (first + last)) * scale;
+			} else {
+				const double sign = end < start ? -1. : 1.;
+				edges[1] = (start + sign * first) * scale;
+				edges[2] = (end - sign * last) * scale;
+			}
+			if (snap == pixel_snap::nearest)
+				for (auto& edge : edges)
+					edge = std::floor(edge + 0.5);
+			if (edges[0] == edges[3])
+				return false;
+
+			// the next span starts exactly where the vertex shader ends this one, even after translation
+			float pos = static_cast<float>(edges[0] + offset);
+			for (int i = 0; i < 3; ++i) {
+				if (edges[i] == edges[i + 1])
+					continue;
+				const float target = static_cast<float>(edges[i + 1] + offset);
+				const float span = target - pos;
+				const float reached = pos + span;
+				if (end > start ? reached <= pos : reached >= pos)
+					return false;
+				// if only the opposite direction can hit the outer edge, reverse both the span and its UVs
+				if (edges[i + 1] == edges[3] && reached != target && target - span == pos)
+					m_spans[i] = { target, -span, source[i + 1], source[i] };
+				else {
+					if (std::abs(reached - double(offset)) > draw_limit)
+						return false;
+					m_spans[i] = { pos, span, source[i], source[i + 1] };
+				}
+				pos = reached;
+			}
+			return true;
+		}
+	};
+
+	uint32_t make_nine_slice(s_shape_instance (&parts)[9], uint32_t type, const s_nine_slice_desc& desc, s_pointf size, double scale, int32_t dx = 0, int32_t dy = 0) {
+		const auto source = desc.m_source.value_or(s_rectf::from_edges(0, 0, size.m_x, size.m_y));
+		const auto& bounds = desc.m_bounds;
+		s_slice_axis x, y;
+		if (!set_paint(parts[0], desc.m_tint, desc.m_snap) ||
+			!x.split(bounds.m_left, bounds.m_right, source.m_left, source.m_right, size.m_x, desc.m_left, desc.m_right, scale, desc.m_snap, dx) ||
+			!y.split(bounds.m_top, bounds.m_bottom, source.m_top, source.m_bottom, size.m_y, desc.m_top, desc.m_bottom, scale, desc.m_snap, dy))
+			return 0;
+
+		uint32_t count = 0;
+		for (const auto& row : y.m_spans) {
+			for (const auto& col : x.m_spans) {
+				if (col.m_size == 0.f || row.m_size == 0.f)
+					continue;
+				auto& cell = parts[count++];
+				cell.shape_type = type;
+				cell.clr = parts[0].clr;
+				cell.pos = { col.m_pos, row.m_pos };
+				cell.size = { col.m_size, row.m_size };
+				if (!set_source(cell, s_rectf::from_edges(col.m_from, row.m_from, col.m_to, row.m_to), size))
+					return 0;
+			}
+		}
+		return count;
 	}
 
 	const s_font_atlas* text_atlas(c_fonts& fonts, const s_text_desc& desc, double scale, s_pointf& pos, font_handle* used = nullptr) {
@@ -1285,6 +1370,26 @@ void c_renderer::draw_image_desc(const s_image_desc& desc) {
 		push_instance(instance, texture);
 }
 
+void c_renderer::draw_nine_slice(const s_nine_slice_desc& desc) {
+	const auto& scissor = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
+	if (!m_frame_open || m_skip_frame || scissor.empty())
+		return;
+	const auto texture = m_resources->resolve(desc.m_image);
+	if (!texture)
+		return;
+
+	s_shape_instance parts[9];
+	const auto count = make_nine_slice(parts, image_quad, desc, m_resources->size(desc.m_image), m_dpi_scale);
+	if (!count)
+		return;
+
+	// grow before append can change the preceding command's texture
+	auto& instances = m_draw_list.instances;
+	if (instances.capacity() - instances.size() < count)
+		instances.reserve((std::max)(instances.size() * 2, instances.size() + count));
+	m_draw_list.append(parts, count, texture, scissor);
+}
+
 void c_renderer::draw_text_desc(std::string_view text, const s_text_desc& desc) {
 	if (!m_frame_open || m_skip_frame || text.empty() || m_target_rect.empty() || (!m_clip_stack.empty() && m_clip_stack.back().empty()))
 		return;
@@ -1370,6 +1475,15 @@ void c_renderer::build_item(c_draw_batch& batch, uint32_t index) {
 			make_text(shape, *atlas, text->m_text, desc, pos, emit);
 		}
 		made = true;
+	} else if (const auto* panel = std::get_if<s_nine_slice_desc>(&item.m_desc)) {
+		texture = m_resources->resolve(panel->m_image);
+		if (texture) {
+			s_shape_instance parts[9];
+			const auto total = make_nine_slice(parts, image_quad, *panel, m_resources->size(panel->m_image), m_dpi_scale);
+			for (uint32_t i = 0; i < total; ++i)
+				emit(parts[i]);
+			made = total != 0;
+		}
 	} else {
 		if (const auto* fill = std::get_if<s_fill_desc>(&item.m_desc))
 			made = make_box(shape, type, fill->m_bounds, fill->m_color, fill->m_snap, 0.f, fill->m_rotation_radians, m_dpi_scale);
@@ -1430,6 +1544,9 @@ void c_renderer::build_batch(c_draw_batch& batch) {
 			const auto& item = batch.m_items[i];
 			if (const auto* image = std::get_if<s_image_desc>(&item.m_desc)) {
 				if (!m_resources->resolve(image->m_image))
+					ranges[i].m_state = item_state::missing;
+			} else if (const auto* panel = std::get_if<s_nine_slice_desc>(&item.m_desc)) {
+				if (!m_resources->resolve(panel->m_image))
 					ranges[i].m_state = item_state::missing;
 			} else if (item.m_font && !m_resources->resolve(item.m_font)) {
 				ranges[i].m_state = item_state::changed;
@@ -1514,10 +1631,21 @@ void c_renderer::draw_batch(c_draw_batch& batch, s_pointf offset, float opacity)
 			if (!range.m_count || scissor.empty() || !touches(range.m_area, dx, dy, scissor))
 				continue;
 
-			auto* const shapes = m_draw_list.append(&batch.m_built.m_instances[range.m_first], range.m_count, range.m_texture, scissor);
 			const auto type = static_cast<shape_type>(batch.m_items[i].m_type);
-			if (dx || dy)
-				move_shapes(shapes, range.m_count, type, static_cast<float>(dx), static_cast<float>(dy));
+			const auto* panel = (dx || dy) && type == image_quad ? std::get_if<s_nine_slice_desc>(&batch.m_items[i].m_desc) : nullptr;
+			s_shape_instance* shapes;
+			if (panel && panel->m_snap == pixel_snap::none) {
+				s_shape_instance parts[9];
+				if (make_nine_slice(parts, type, *panel, m_resources->size(panel->m_image), m_dpi_scale, dx, dy) != range.m_count) {
+					++missing;
+					continue;
+				}
+				shapes = m_draw_list.append(parts, range.m_count, range.m_texture, scissor);
+			} else {
+				shapes = m_draw_list.append(&batch.m_built.m_instances[range.m_first], range.m_count, range.m_texture, scissor);
+				if (dx || dy)
+					move_shapes(shapes, range.m_count, type, static_cast<float>(dx), static_cast<float>(dy));
+			}
 			if (opacity != 1.f)
 				fade_shapes(shapes, range.m_count, type, opacity);
 		}

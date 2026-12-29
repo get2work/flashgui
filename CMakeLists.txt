@@ -39,6 +39,7 @@ add_library(flashgui STATIC
     flashgui/input.cpp
     flashgui/pch.cpp
     flashgui/renderer.cpp
+    flashgui/text_layout.cpp
     flashgui/win32_input.cpp
     flashgui/ui.cpp
     flashgui/ui_basic.cpp

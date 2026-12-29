@@ -580,6 +580,413 @@ FGUI_TEST(ui_field_clipboard) {
 	FGUI_CHECK(press(VK_RETURN, 0) == "no edit" && name == "1234567890" && trace.is(1, 1, 0, 1));
 }
 
+FGUI_TEST(ui_field_history) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	const std::string original = "a\xc3\xa4\xf0\x9f\x98\x80z";
+	std::string value = original;
+	s_ui_trace trace;
+	const auto draw = [&] { stage.show([&] { trace.add(stage.m_ui.text_field("name", {}, value)); }); };
+	const auto check = [&](std::string_view text, size_t anchor, size_t caret) {
+		fixture.frame(draw);
+		FGUI_CHECK(stage.edit() && stage.edit()->m_line.m_text == text);
+		FGUI_CHECK(stage.edit()->m_line.m_anchor == anchor && stage.edit()->m_line.m_caret == caret);
+		FGUI_CHECK(stage.edit()->m_places.size() == text.size() + 1 && trace.is(0, 0, 0));
+	};
+	fixture.settle(draw);
+	fixture.key(VK_TAB);
+	fixture.key(VK_END);
+	fixture.key(VK_LEFT);
+	fixture.key(VK_LEFT, modifier_shift);
+	fixture.key(VK_LEFT, modifier_shift);
+	fixture.m_input.add_text(L"\u20ac");
+	fixture.key('Z', modifier_ctrl | modifier_alt);
+	fixture.key('Z', modifier_ctrl | modifier_super);
+	fixture.key('Z');
+	check("a\xe2\x82\xacz", 4, 4);
+	fixture.key(VK_HOME);
+	fixture.key('Z', modifier_ctrl);
+	check(original, 7, 1);
+	FGUI_CHECK(stage.selected() == "\xc3\xa4\xf0\x9f\x98\x80");
+	fixture.key(VK_END);
+	fixture.key('Y', modifier_ctrl);
+	check("a\xe2\x82\xacz", 4, 4);
+	fixture.key(VK_BACK);
+	fixture.key(VK_DELETE);
+	fixture.key_down('Z', modifier_ctrl);
+	fixture.key_down('Z', modifier_ctrl, true);
+	fixture.key_up('Z', modifier_ctrl);
+	check("a\xe2\x82\xacz", 4, 4);
+	fixture.key('Z', modifier_ctrl | modifier_shift);
+	check("az", 1, 1);
+	stage.type("x");
+	fixture.key('Y', modifier_ctrl);
+	check("axz", 2, 2);
+	FGUI_CHECK(value == original);
+	fixture.key(VK_RETURN);
+	fixture.frame(draw);
+	FGUI_CHECK(value == "axz" && !stage.edit() && trace.is(1, 1, 0, 1));
+
+	// erasing the separator joins two malformed units. undo must split them again at the original byte
+	trace = {};
+	value = "\xc3-\xa4";
+	fixture.key(VK_RETURN);
+	fixture.key(VK_HOME);
+	fixture.key(VK_RIGHT);
+	fixture.key(VK_DELETE);
+	check("\xc3\xa4", 0, 0);
+	fixture.key('Z', modifier_ctrl);
+	check(value, 1, 1);
+	fixture.key('Y', modifier_ctrl);
+	check("\xc3\xa4", 0, 0);
+}
+
+FGUI_TEST(ui_field_history_clipboard) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& clipboard = stage.m_clipboard;
+	std::string value = "abc";
+	s_ui_text_field_desc desc;
+	desc.m_max_bytes = 4;
+	const auto draw = [&] { stage.show([&] { stage.m_ui.text_field("name", {}, value, desc); }); };
+	const auto press = [&](uint8_t key, std::string_view expected, std::string_view selected = {}) {
+		fixture.key(key, modifier_ctrl);
+		fixture.frame(draw);
+		FGUI_CHECK(value == "abc" && stage.edit() && stage.edit()->m_line.m_text == expected && stage.selected() == selected);
+	};
+	fixture.settle(draw);
+	fixture.key(VK_TAB);
+	fixture.key(VK_END);
+	fixture.key(VK_LEFT, modifier_shift);
+	press('X', "ab");
+	FGUI_CHECK(clipboard.m_text == "c" && clipboard.m_writes == 1);
+	press('Z', "abc", "c");
+	FGUI_CHECK(stage.edit()->m_line.m_caret == 2);
+	clipboard.m_works = false;
+	press('X', "abc", "c");
+	press('V', "abc", "c");
+	clipboard.m_works = true;
+	clipboard.m_text.clear();
+	press('V', "abc", "c");
+	clipboard.m_text = "\xff"; // three bytes after replacement, only two fit
+	press('V', "abc", "c");
+	clipboard.m_text.assign(9, 'x');
+	press('V', "abc", "c");
+	fixture.m_input.add_text(L"\u20ac");
+	press('C', "abc", "c");
+	press('Y', "ab");
+	FGUI_CHECK(clipboard.m_writes == 3 && clipboard.m_reads == 4);
+	clipboard.m_text = "\r\n!";
+	press('V', "ab !");
+	press('Z', "ab");
+	clipboard.m_text = "xx";
+	press('Y', "ab !");
+	press('Z', "ab");
+	press('Z', "abc", "c");
+	FGUI_CHECK(clipboard.m_text == "xx" && clipboard.m_writes == 3 && clipboard.m_reads == 5);
+}
+
+FGUI_TEST(ui_field_history_limits) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	std::string value;
+	s_ui_text_field_desc desc;
+	desc.m_max_bytes = 4096;
+	const auto draw = [&] { stage.show([&] { stage.m_ui.text_field("name", {}, value, desc); }); };
+	fixture.settle(draw);
+	fixture.key(VK_TAB);
+	stage.type(std::string(34, 'a'));
+	fixture.frame(draw);
+	for (int i = 0; i < 33; ++i)
+		fixture.key('Z', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.edit() && stage.edit()->m_line.m_text == "aa" && stage.edit()->m_line.m_caret == 2);
+	fixture.key('Y', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.edit()->m_line.m_text == "aaa");
+	desc.m_max_bytes = 3;
+	fixture.key('Y', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.edit()->m_line.m_text == "aaa" && stage.edit()->m_line.m_caret == 3);
+	desc.m_max_bytes = 4096;
+	fixture.key('Y', modifier_ctrl);
+	fixture.key(VK_RETURN);
+	fixture.frame(draw);
+	FGUI_CHECK(value == "aaaa");
+
+	// 16 KiB holds two full replacements, and rejecting one more must not evict either
+	value.assign(4096, 'a');
+	fixture.key(VK_RETURN);
+	for (const char c : { 'b', 'c', 'd', 'e' }) {
+		stage.m_clipboard.m_text.assign(c == 'e' ? 4097 : 4096, c);
+		fixture.key('A', modifier_ctrl);
+		fixture.key('V', modifier_ctrl);
+		fixture.frame(draw);
+	}
+	FGUI_CHECK(stage.selected() == std::string(4096, 'd'));
+	for (const char c : { 'c', 'b', 'b' }) {
+		fixture.key('Z', modifier_ctrl);
+		fixture.frame(draw);
+		FGUI_CHECK(stage.selected() == std::string(4096, c));
+	}
+	fixture.key(VK_RETURN);
+	fixture.frame(draw);
+	FGUI_CHECK(value == std::string(4096, 'b'));
+}
+
+FGUI_TEST(ui_field_history_live) {
+	for (const bool live : { false, true }) {
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		const std::string original = "a\r\nb";
+		std::string value = original;
+		s_ui_text_field_desc desc;
+		desc.m_live = live;
+		s_ui_trace trace;
+		bool disabled = false;
+		const auto draw = [&] {
+			stage.show([&] {
+				auto off = stage.m_ui.disabled(disabled);
+				trace.add(stage.m_ui.text_field("name", {}, value, desc));
+			});
+		};
+		fixture.settle(draw);
+		fixture.key(VK_TAB);
+		stage.type("x");
+		fixture.frame(draw);
+		FGUI_CHECK(value == (live ? "x" : original) && trace.is(live, 0, 0));
+		fixture.key('Z', modifier_ctrl);
+		fixture.frame(draw);
+		FGUI_CHECK(value == original && stage.selected() == "a b" && trace.is(live ? 2 : 0, 0, 0));
+		fixture.key(VK_RETURN);
+		fixture.frame(draw);
+		FGUI_CHECK(value == original && trace.is(live ? 2 : 0, 0, 0, 1));
+
+		trace = {};
+		fixture.key(VK_RETURN);
+		fixture.key('A', modifier_ctrl);
+		stage.type("y");
+		fixture.key('Z', modifier_ctrl);
+		fixture.frame(draw);
+		FGUI_CHECK(value == original && trace.is(0, 0, 0));
+		fixture.key('Y', modifier_ctrl);
+		fixture.frame(draw);
+		FGUI_CHECK(value == (live ? "y" : original) && trace.is(live, 0, 0));
+		fixture.key(VK_RETURN);
+		fixture.frame(draw);
+		FGUI_CHECK(value == "y" && trace.is(1, 1, 0, 1));
+		value = original;
+		for (int end = 0; end < 3; ++end) {
+			trace = {};
+			fixture.settle(draw);
+			fixture.click(stage.box());
+			fixture.key('A', modifier_ctrl);
+			stage.type("xy");
+			fixture.key('Z', modifier_ctrl);
+			fixture.frame(draw);
+			FGUI_CHECK(stage.edit() && stage.edit()->m_line.m_text == "x" && value == (live ? "x" : original));
+			if (end == 0)
+				fixture.key(VK_ESCAPE);
+			else if (end == 1)
+				disabled = true;
+			else {
+				stage.type("z");
+				fixture.frame_without_ui();
+			}
+			fixture.frame(draw);
+			FGUI_CHECK(!stage.edit() && value == original && trace.is(live ? 2 : 0, 0, 1));
+			disabled = false;
+		}
+	}
+}
+
+FGUI_TEST(ui_field_history_reset) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	std::string value = "a", other = "other";
+	s_ui_text_field_desc desc;
+	float number = 3.f;
+	bool shown = true;
+	const auto draw = [&] {
+		stage.show([&] {
+			if (shown)
+				stage.m_ui.text_field("name", {}, value, desc);
+			stage.m_ui.text_field("other", {}, other);
+			stage.m_ui.slider("number", {}, number, { 0.f, 10.f });
+		});
+	};
+	fixture.settle(draw);
+	fixture.key(VK_TAB);
+	stage.type("b");
+	fixture.frame(draw);
+	value = "c";
+	fixture.key('Z', modifier_ctrl);
+	fixture.key('Y', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.edit() && stage.edit()->m_line.m_text == "c");
+	fixture.key('A', modifier_ctrl);
+	stage.type("d");
+	fixture.key(VK_TAB);
+	fixture.key('Z', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(value == "d" && stage.selected() == other);
+	fixture.key(VK_ESCAPE);
+	fixture.frame(draw);
+	desc.m_live = true;
+	fixture.click(stage.box());
+	fixture.key('A', modifier_ctrl);
+	stage.type("xy");
+	fixture.frame(draw);
+	FGUI_CHECK(value == "xy");
+	value = "zz";
+	fixture.key('Z', modifier_ctrl);
+	fixture.key(VK_ESCAPE);
+	fixture.frame(draw);
+	FGUI_CHECK(value == "zz" && !stage.edit());
+	fixture.click(stage.box());
+	fixture.key('A', modifier_ctrl);
+	stage.type("q");
+	fixture.frame(draw);
+	shown = false;
+	fixture.frame(draw);
+	FGUI_CHECK(value == "q" && stage.m_ui.output().m_lost_id);
+	shown = true;
+	fixture.settle(draw);
+	fixture.click(stage.box());
+	fixture.key('Z', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.edit() && stage.edit()->m_line.m_text == "q");
+	fixture.key(VK_ESCAPE);
+	fixture.frame(draw);
+	desc.m_password = true;
+	fixture.settle(draw);
+	fixture.click(stage.box());
+	fixture.key('A', modifier_ctrl);
+	stage.type("pw");
+	fixture.key('Z', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(value == "pw" && stage.edit() && stage.edit()->m_password);
+	value.clear();
+	desc.m_password = false;
+	fixture.key('Y', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(!stage.edit() && value.empty());
+	fixture.click(stage.box(2));
+	stage.type("7");
+	fixture.key('Z', modifier_ctrl);
+	fixture.key(VK_RETURN);
+	fixture.frame(draw);
+	FGUI_CHECK(number == 7.f && !stage.m_clipboard.m_writes && !stage.m_clipboard.m_reads);
+
+	fixture.click(stage.box());
+	stage.type("a");
+	fixture.frame(draw);
+	FGUI_CHECK(value == "a");
+	value.assign(257, 'x');
+	fixture.key('Z', modifier_ctrl);
+	fixture.key('V', modifier_ctrl);
+	fixture.key(VK_RETURN);
+	fixture.frame(draw);
+	FGUI_CHECK(value == std::string(257, 'x') && !stage.edit() && !stage.m_clipboard.m_reads);
+}
+
+FGUI_TEST(ui_field_history_order) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	std::string value = "initial", saved;
+	s_ui_trace trace;
+	const auto draw = [&] {
+		stage.show([&] {
+			if (stage.m_ui.button("save", "Save").m_activated)
+				saved = value;
+			trace.add(stage.m_ui.text_field("name", {}, value));
+		});
+	};
+	fixture.settle(draw);
+	fixture.click(stage.box());
+	fixture.key('A', modifier_ctrl);
+	stage.type("x");
+	fixture.key('Z', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(stage.selected() == value);
+	fixture.m_input.clear_for(input_cancel::focus_loss);
+	fixture.frame(draw);
+	fixture.key('Y', modifier_ctrl);
+	fixture.click(fixture.middle(ui_part::button));
+	fixture.frame(draw);
+	FGUI_CHECK(value == "x" && saved.empty() && trace.is(1, 1, 0));
+	fixture.frame(draw);
+	FGUI_CHECK(saved == "x" && trace.is(1, 1, 0));
+}
+
+FGUI_TEST(ui_field_history_reused_id) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	std::string value = "initial", saved;
+	s_ui_trace trace;
+	const char* field = nullptr;
+	const auto draw = [&] {
+		stage.show([&] {
+			if (stage.m_ui.button("save", "Save").m_activated)
+				saved = value;
+			if (field)
+				trace.add(stage.m_ui.text_field(field, {}, value));
+		});
+	};
+	// leave an unchanged edit in each slot, then reopen C in the oldest one
+	for (const char* id : { "a", "b", "c" }) {
+		field = id;
+		fixture.settle(draw);
+		fixture.click(stage.box());
+		fixture.frame(draw);
+		FGUI_CHECK(stage.edit() && !stage.edit()->m_changed);
+		field = nullptr;
+		fixture.frame(draw);
+		FGUI_CHECK(stage.m_ui.output().m_lost_id);
+	}
+	field = "c";
+	fixture.settle(draw);
+	fixture.click(stage.box());
+	fixture.key('A', modifier_ctrl);
+	stage.type("x");
+	fixture.key('Z', modifier_ctrl);
+	fixture.frame(draw);
+	FGUI_CHECK(value == "initial" && trace.is(0, 0, 0));
+	fixture.key('Y', modifier_ctrl);
+	fixture.click(fixture.middle(ui_part::button));
+	fixture.frame(draw);
+	FGUI_CHECK(value == "x" && saved.empty() && trace.is(1, 1, 0));
+	fixture.frame(draw);
+	FGUI_CHECK(saved == "x" && trace.is(1, 1, 0));
+}
+
+FGUI_TEST(ui_field_history_live_limit) {
+	for (const std::string original : { "original", "\r\nx" }) {
+		s_stage stage;
+		auto& fixture = stage.m_fixture;
+		std::string value = original;
+		s_ui_text_field_desc desc;
+		desc.m_live = true;
+		s_ui_trace trace;
+		const auto draw = [&] { stage.show([&] { trace.add(stage.m_ui.text_field("name", {}, value, desc)); }); };
+		fixture.settle(draw);
+		fixture.key(VK_TAB);
+		stage.type("x");
+		fixture.frame(draw);
+		FGUI_CHECK(value == "x" && trace.is(1, 0, 0));
+		desc.m_max_bytes = 2;
+		if (original == "\r\nx") {
+			// the displayed line fits, but the value undo would publish does not
+			fixture.key('Z', modifier_ctrl);
+			fixture.frame(draw);
+			FGUI_CHECK(value == "x" && stage.edit() && stage.edit()->m_line.m_caret == 1 && trace.is(1, 0, 0));
+		}
+		fixture.key(VK_ESCAPE);
+		fixture.frame(draw);
+		FGUI_CHECK(value == original && !stage.edit() && trace.is(2, 0, 1));
+	}
+}
+
 FGUI_TEST(ui_field_limits) {
 	s_stage stage;
 	auto& fixture = stage.m_fixture;

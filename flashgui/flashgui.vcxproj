@@ -211,7 +211,9 @@
     <ClInclude Include="include\flashgui\handles.h" />
     <ClInclude Include="include\flashgui\hosted.h" />
     <ClInclude Include="include\flashgui\input.h" />
+    <ClInclude Include="include\flashgui\path.h" />
     <ClInclude Include="include\flashgui\renderer.h" />
+    <ClInclude Include="include\flashgui\text_layout.h" />
     <ClInclude Include="include\flashgui\vec2.h" />
     <ClInclude Include="include\flashgui\win32_input.h" />
     <ClInclude Include="include\flashgui\window.h" />
@@ -259,6 +261,7 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="renderer.cpp" />
+    <ClCompile Include="text_layout.cpp" />
     <ClCompile Include="win32_input.cpp" />
     <ClCompile Include="window.cpp" />
     <ClCompile Include="window_control.cpp" />

@@ -109,7 +109,7 @@ void c_draw_batch::mark_changed(uint32_t index) {
 bool c_draw_batch::set(c_batch_item item, s_item&& value) {
 	static_assert(std::is_nothrow_move_assignable_v<s_item>);
 	const auto index = find(item);
-	if (index == UINT32_MAX || m_items[index].m_type != value.m_type)
+	if (index == UINT32_MAX || m_items[index].m_type != value.m_type || m_items[index].m_desc.index() != value.m_desc.index())
 		return false;
 
 	mark_changed(index);
@@ -127,6 +127,7 @@ c_batch_item c_draw_batch::add_rounded_quad(const s_rounded_quad_desc& desc) { r
 c_batch_item c_draw_batch::add_line(const s_line_desc& desc) { return add({ desc, c_renderer::line }); }
 c_batch_item c_draw_batch::add_triangle(const s_triangle_desc& desc) { return add({ desc, c_renderer::triangle }); }
 c_batch_item c_draw_batch::add_image(const s_image_desc& desc) { return add({ desc, c_renderer::image_quad }); }
+c_batch_item c_draw_batch::add_nine_slice(const s_nine_slice_desc& desc) { return add({ desc, c_renderer::image_quad }); }
 c_batch_item c_draw_batch::add_text(std::string_view text, const s_text_desc& desc) { return add({ s_text(text, desc), c_renderer::text_quad }); }
 
 bool c_draw_batch::set_quad(c_batch_item item, const s_fill_desc& desc) { return set(item, { desc, c_renderer::quad }); }
@@ -137,6 +138,7 @@ bool c_draw_batch::set_rounded_quad(c_batch_item item, const s_rounded_quad_desc
 bool c_draw_batch::set_line(c_batch_item item, const s_line_desc& desc) { return set(item, { desc, c_renderer::line }); }
 bool c_draw_batch::set_triangle(c_batch_item item, const s_triangle_desc& desc) { return set(item, { desc, c_renderer::triangle }); }
 bool c_draw_batch::set_image(c_batch_item item, const s_image_desc& desc) { return set(item, { desc, c_renderer::image_quad }); }
+bool c_draw_batch::set_nine_slice(c_batch_item item, const s_nine_slice_desc& desc) { return set(item, { desc, c_renderer::image_quad }); }
 bool c_draw_batch::set_text(c_batch_item item, std::string_view text, const s_text_desc& desc) { return set(item, { s_text(text, desc), c_renderer::text_quad }); }
 
 bool c_draw_batch::set_text(c_batch_item item, std::string_view text) {

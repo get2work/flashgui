@@ -801,6 +801,13 @@ FGUI_TEST(ui_notices) {
 	stage.frame(1.f);
 	FGUI_CHECK(!stage.notices() && stage.after() < 0.f);
 
+	ui.notify(ui_level::info, "repeat", 10.f);
+	stage.frame();
+	FGUI_CHECK(stage.notices() == 1 && stage.after() == 10.f);
+	ui.notify(ui_level::info, "repeat", 1.f);
+	FGUI_CHECK(stage.after() == 0.f);
+	FGUI_CHECK(near_to(stage.sleep(), 1.f, 2.f * step) && !stage.notices());
+
 	// they leave out what the program keeps free at the bottom, also one that hardly fits
 	const auto show = [&](std::string_view text) {
 		ui.notify(ui_level::info, text, 1.f);
@@ -818,6 +825,116 @@ FGUI_TEST(ui_notices) {
 	stage.change([](s_ui_style& style) { style.m_metrics.m_notice_bottom = 450.f; });
 	stage.frame();
 	FGUI_CHECK(inside(show(std::string(250, 'x') + ' ' + std::string(250, 'y')), s_rectf::from_edges(0.f, 0.f, 800.f, 150.f)));
+}
+
+FGUI_TEST(ui_notice_dismiss) {
+	c_stage stage;
+	auto& ui = stage.ui();
+	stage.change([](s_ui_style& style) { style.m_motion.m_enabled = false; });
+	stage.settle();
+	ui.clear_notices();
+	FGUI_CHECK(!ui.dismiss_notice() && stage.after() < 0.f);
+
+	for (const char* text : { "one", "two", "three", "four", "five", "five" })
+		ui.notify(ui_level::info, text, 6.f);
+	FGUI_CHECK(ui.dismiss_notice());
+	stage.frame(10.f);
+	FGUI_CHECK(stage.notices() == 3 && stage.notice(0) == "two" && stage.notice(2) == "four");
+	ui.notify(ui_level::info, "four", 1.f);
+	stage.frame();
+	FGUI_CHECK(stage.notices() == 3 && stage.after() == 1.f);
+	stage.frame(1.f);
+	FGUI_CHECK(stage.notices() == 2 && stage.notice(1) == "three");
+	FGUI_CHECK(ui.dismiss_notice() && stage.after() == 0.f);
+	stage.frame(0.5f);
+	FGUI_CHECK(stage.notices() == 1 && stage.notice(0) == "two" && near_to(stage.after(), 4.5f - step, 1e-4));
+	ui.clear_notices();
+	FGUI_CHECK(stage.after() == 0.f && !ui.dismiss_notice());
+	stage.frame();
+	FGUI_CHECK(!stage.notices() && stage.after() < 0.f);
+
+	const auto buttons = stage.m_content;
+	stage.m_content = [&] {
+		buttons();
+		ui.notify(ui_level::info, "keep", 3.f);
+		ui.notify(ui_level::info, "drop", 1.f);
+		FGUI_CHECK(ui.dismiss_notice());
+	};
+	stage.frame();
+	FGUI_CHECK(stage.notices() == 1 && stage.notice(0) == "keep" && stage.after() == 3.f);
+	stage.m_content = [&] {
+		buttons();
+		ui.notify(ui_level::error, "another");
+		ui.clear_notices();
+		FGUI_CHECK(!ui.dismiss_notice());
+	};
+	stage.frame();
+	FGUI_CHECK(!stage.notices() && stage.after() < 0.f);
+}
+
+FGUI_TEST(ui_notice_dismiss_focus) {
+	c_stage stage;
+	auto& ui = stage.ui();
+	auto& fixture = stage.m_fixture;
+	stage.m_content = [&, buttons = stage.m_content] {
+		buttons();
+		if (stage.m_results[0].m_activated)
+			FGUI_CHECK(ui.dismiss_notice());
+	};
+	stage.settle();
+	fixture.key(VK_TAB);
+	stage.frame();
+	ui.notify(ui_level::info, "first", 5.f);
+	ui.notify(ui_level::info, "second", 5.f);
+	stage.frame(fade);
+	stage.frame(fade);
+	FGUI_CHECK(stage.notices() == 2 && stage.m_results[0].m_focused);
+	ui.clear_notices();
+	stage.frame();
+	FGUI_CHECK(!stage.notices() && stage.m_results[0].m_focused && !stage.m_results[0].m_activated);
+	FGUI_CHECK(near_to(stage.after(), delay - 2.f * fade - step, 1e-4));
+	stage.sleep();
+	FGUI_CHECK(stage.shown() == "first");
+
+	ui.notify(ui_level::info, "first", 5.f);
+	ui.notify(ui_level::info, "second", 5.f);
+	fixture.key(VK_SPACE);
+	stage.frame();
+	FGUI_CHECK(stage.m_results[0].m_focused && stage.m_results[0].m_activated);
+	stage.frame(fade);
+	FGUI_CHECK(stage.notices() == 1 && stage.notice(0) == "first" && !stage.m_results[0].m_activated);
+	FGUI_CHECK(stage.m_results[0].m_focused && fixture.count(ui_part::focus) == 1);
+
+	const auto outside = fixture.middle(ui_part::notification);
+	fixture.down(outside);
+	fixture.up(outside);
+	FGUI_CHECK(ui.dismiss_notice());
+	stage.frame();
+	FGUI_CHECK(!stage.notices() && !ui.output().m_wants_mouse && !ui.event_used(0) && !ui.event_used(1));
+}
+
+FGUI_TEST(ui_notice_dismiss_painter) {
+	c_stage stage;
+	int calls = 0;
+	stage.change([&](s_ui_style& style) {
+		style.m_motion.m_enabled = false;
+		style.set_painter(ui_part::notification, [](c_ui_context& ui, const s_ui_paint& paint, void* user) {
+			++*static_cast<int*>(user);
+			FGUI_CHECK(!ui.dismiss_notice());
+			ui.clear_notices();
+			ui.notify(ui_level::error, "extra");
+			ui.paint_default(paint);
+		}, &calls);
+	});
+	stage.settle();
+	stage.ui().notify(ui_level::info, "first", 3.f);
+	stage.ui().notify(ui_level::info, "second", 3.f);
+	stage.frame();
+	FGUI_CHECK(calls == 2 && stage.after() == 3.f && stage.state().m_notices.m_count == 2);
+	FGUI_CHECK(stage.notice(0) == "first" && stage.notice(1) == "second");
+	FGUI_CHECK(stage.ui().dismiss_notice());
+	stage.frame();
+	FGUI_CHECK(calls == 3 && stage.notice(0) == "first");
 }
 
 // whatever a program sets as the room below them, a short one is seen in full

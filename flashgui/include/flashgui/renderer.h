@@ -187,6 +187,12 @@ namespace fgui {
 		void draw_image_desc(const s_image_desc& desc);
 
 		/*
+		* @param desc - a live image and its margins, in directed logical bounds.
+		* @brief Stretch the edges and centre. Invalid input ignores the whole draw.
+		*/
+		void draw_nine_slice(const s_nine_slice_desc& desc);
+
+		/*
 		* @param text - utf-8, with the same layout and fallback as draw_text.
 		* @param desc - family, logical em size, logical top-left, straight RGBA and weight.
 		* @brief Snap the origin to whole target pixels. Both calls use the frozen scale and require

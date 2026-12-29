@@ -135,6 +135,7 @@ void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
 	m_texts_swept = false;
 	m_records.clear();
 	m_tables.clear();
+	m_table_hits.clear();
 	m_layout = {};
 	m_scope_id = 0;
 	m_thrown = nullptr;
@@ -200,6 +201,7 @@ void s_ui_state::begin_frame(c_renderer& renderer, float elapsed_seconds) {
 			m_interrupted = true;
 			m_last.clear();
 			m_last_tables.clear();
+			m_last_table_hits.clear();
 		}
 		route();
 	}
@@ -231,6 +233,7 @@ void s_ui_state::end_frame() {
 
 	m_last.swap(m_records);
 	m_last_tables.swap(m_tables);
+	m_last_table_hits.swap(m_table_hits);
 	m_last_frame = m_frame;
 	m_in_frame = false;
 	auto& renderer = *std::exchange(m_renderer, nullptr);

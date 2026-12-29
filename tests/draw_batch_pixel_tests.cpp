@@ -147,6 +147,63 @@ namespace {
 		renderer.unload_image(assets.m_icon);
 	}
 
+	void check_nine(c_renderer& renderer, const shooter& shot) {
+		constexpr rgba tiles[3][3]{
+			{ red, green, blue }, { yellow, white, { 0, 255, 255, 255 } }, { { 255, 0, 255, 255 }, { 0, 0, 0, 255 }, { 128, 64, 32, 255 } }
+		};
+		pixels sheet(32 * 32);
+		for (int y = 0; y < 20; ++y)
+			for (int x = 0; x < 24; ++x)
+				sheet[size_t(y + 6) * 32 + x + 4] = tiles[y < 4 ? 0 : y < 14 ? 1 : 2][x < 6 ? 0 : x < 16 ? 1 : 2];
+		const auto image = renderer.load_image(sheet[0].data(), 32, 32);
+		FGUI_CHECK(image);
+		s_nine_slice_desc plain{ image, s_rectf::from_edges(2, 2, 26, 22), 6, 4, 8, 6 };
+		plain.m_source = s_rectf::from_edges(4, 6, 28, 26);
+		plain.m_snap = pixel_snap::nearest;
+		auto large = plain, tiny = plain;
+		large.m_source = s_rectf::from_edges(28, 6, 4, 26);
+		large.m_bounds = s_rectf::from_edges(34, 32, 68, 2);
+		tiny.m_bounds = s_rectf::from_edges(12, 40, 5, 35);
+		const auto clip = s_rectf::from_edges(36, 0, 68, 31);
+		const auto immediate = shot([&](c_renderer& r) {
+			r.draw_nine_slice(plain);
+			r.push_clip_rect_f(clip);
+			r.draw_nine_slice(large);
+			r.pop_clip_rect();
+			r.draw_nine_slice(tiny);
+		});
+		FGUI_CHECK(immediate.size() == 96 * 64);
+		for (int y = 0; y < 64; ++y) {
+			for (int x = 0; x < 96; ++x) {
+				rgba expected = background;
+				if (x >= 2 && x < 26 && y >= 2 && y < 22) {
+					expected = tiles[y < 6 ? 0 : y < 16 ? 1 : 2][x < 8 ? 0 : x < 18 ? 1 : 2];
+				} else if (x >= 36 && x < 68 && y >= 2 && y < 31) {
+					// the doubled centre samples its neighbours at its first and last pixel
+					if (x == 42 || x == 61 || y == 8 || y == 27)
+						continue;
+					expected = tiles[y < 8 ? 2 : y < 28 ? 1 : 0][x < 42 ? 2 : x < 62 ? 1 : 0];
+				} else if (x >= 5 && x < 12 && y >= 35 && y < 40) {
+					expected = tiles[y < 38 ? 2 : 0][x < 9 ? 2 : 0];
+				}
+				const auto& got = immediate[size_t(y) * 96 + x];
+				if (got != expected)
+					std::printf("nine-slice (%d,%d): got [%d,%d,%d,%d], expected [%d,%d,%d,%d]\n", x, y,
+						got[0], got[1], got[2], got[3], expected[0], expected[1], expected[2], expected[3]);
+				FGUI_CHECK(got == expected);
+			}
+		}
+		c_draw_batch batch;
+		batch.add_nine_slice(plain);
+		batch.push_clip(clip);
+		batch.add_nine_slice(large);
+		batch.pop_clip();
+		batch.add_nine_slice(tiny);
+		compare("nine-slice", shot([&](c_renderer& r) { r.draw_batch(batch); }), immediate, 96, 64);
+		FGUI_CHECK(!batch.missing_items());
+		renderer.unload_image(image);
+	}
+
 	template <typename t_shot>
 	void check_hosted_mode(c_context& context, const t_shot& shot) {
 		FGUI_CHECK(get_render_mode(context) == render_mode::hosted && get_render_mode() == render_mode::none);
@@ -195,6 +252,49 @@ FGUI_TEST(draw_batch_pixels_dx11) {
 		run_dx11(check_batches);
 }
 FGUI_DX12_TEST(draw_batch_pixels_dx12) { run_dx12(check_batches); }
+
+FGUI_TEST(draw_batch_pixels_nine_dx11) {
+	if (!owned_worker("draw_batch_pixels_nine_dx11"))
+		return;
+	run_dx11(check_nine);
+	std::puts("nine-slice hosted dx11 ok");
+}
+
+FGUI_DX12_TEST(draw_batch_pixels_nine_dx12) {
+	c_dx12_host host;
+	const auto target = host.make_target();
+	c_dx12_ui ui(host);
+	ui.start();
+	ui.loose();
+	check_nine(ui.renderer(), [&](const painting& paint) {
+		auto recording = host.record();
+		host.clear(recording, target, background);
+		FGUI_CHECK(ui.begin(recording, target));
+		paint(ui.renderer());
+		const auto result = ui.end();
+		FGUI_CHECK(result && result.m_uploads == (ui.frame() ? 0u : 1u) && !result.m_missing_draws && !result.m_dropped_instances);
+		host.capture(recording, target);
+		UINT64 value = 0;
+		try {
+			value = host.submit(recording);
+			FGUI_CHECK(value && value != UINT64_MAX && !host.lost());
+			host.wait(value);
+			const c_host_scope scope;
+			FGUI_CHECK(host.fence()->GetCompletedValue() == value && host.device()->GetDeviceRemovedReason() == S_OK);
+		} catch (...) {
+			// the recording must outlive unproven work
+			std::fprintf(stderr, "hosted DX12 submission completion unproven\n");
+			std::fflush(stderr);
+			std::_Exit(1);
+		}
+		FGUI_CHECK(ui.submitted(ui.frame(), value));
+		host.check();
+		return host.read(recording);
+	});
+	FGUI_CHECK(ui.shutdown());
+	finish(host);
+	std::puts("nine-slice hosted dx12 ok");
+}
 
 FGUI_TEST(image_part_pixels_dx11) {
 	if (owned_worker("image_part_pixels_dx11"))

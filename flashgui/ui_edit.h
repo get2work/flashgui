@@ -47,6 +47,25 @@ namespace fgui {
 		void move_to(size_t at, bool extend) noexcept { select(extend ? m_anchor : at, at); }
 		bool insert(std::string_view text, size_t limit); // instead of the selection. false: it does not fit, nothing changed
 		bool erase_to(size_t at); // the selection, or without one up to there. false: there is nothing
+
+		void start_history(size_t limit);
+		void clear_history() noexcept;
+		bool restore(bool redo, size_t limit, size_t original_size);
+		bool recording() const noexcept { return m_record; }
+		bool at_start() const noexcept { return m_record && !m_evicted && !m_applied; }
+
+	private:
+		struct s_step {
+			size_t m_anchor, m_caret, m_begin;
+			size_t m_offset, m_removed, m_inserted; // old and new bytes together in m_bytes
+		};
+		static constexpr size_t max_steps = 32, max_bytes = 4 * ui_edit_limit;
+		std::vector<s_step> m_steps;
+		std::string m_bytes;
+		size_t m_applied = 0;
+		bool m_record = false, m_evicted = false;
+
+		void replace(s_ui_span span, std::string_view text);
 	};
 
 	enum class ui_selecting : uint8_t { none, units, words };
@@ -63,13 +82,16 @@ namespace fgui {
 		float m_scroll = 0.f;
 		float m_blink = 0.f;  // seconds since the last event
 		bool m_asleep = false; // the window lost the focus
-		bool m_changed = false; // by the user
+		bool m_changed = false; // includes edits since undone: the router must also order a redo
 		bool m_password = false; // never hand this edit to a plain field
 		ui_selecting m_selecting = ui_selecting::none;
 		s_ui_span m_word;     // that a double click began with
 		vec2i m_aim;          // pointer at the last step of the selection, in pixels. at rest it selects nothing new
 		bool m_beyond = false; // the pointer went past an edge, where the selection goes on by itself
 		float m_beat = 0.f;   // seconds since its last step
+
+		// the original can contain line breaks that the editor shows as spaces
+		const std::string& value() const noexcept { return m_line.at_start() ? m_before : m_line.m_text; }
 	};
 
 	// a member of s_ui_state

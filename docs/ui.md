@@ -440,7 +440,7 @@ Escape dismisses and returns focus to the opener. Typing alone does not open a c
 
 ### Keyed tables
 
-Use `table` for a long list with a fixed row height. One model, a million pages, no array of a million labels:
+Use `table` for a long list with fixed or variable row heights. One model, a million pages, no array of a million labels:
 
 <!--code:table-->
 ```cpp
@@ -481,7 +481,8 @@ void draw_pages(fgui::c_ui_context& ui, s_pages& pages) {
 - Keep `s_pages` between frames. Call `draw_pages` inside a window or group. The [Choices page](../ui_demo/page_choices.cpp) sorts on two columns.
 - **Keys, not positions.** Use unique, nonzero `uint64_t` keys. Update both lookups before calling `table`, never during it. `m_find` must return -1 for absent **or ambiguous** keys. Use an index, not a linear search. The UI checks the rows it visits, not global uniqueness. Broken mappings report `ui_problem::bad_table`. A missing selection shows none and stays yours until a new choice.
 - **Cost.** Only visible cells supply text. One extra key above and below the clipped range is checked, plus the anchor, selection and input targets. The UI keeps no callbacks, labels or cell views. One reusable buffer suffices until the next callback. Supply `m_empty` for your own message while there are no rows.
-- **Sizing.** One to eight columns, one to 64 visible rows. Width zero shares the remainder, positive widths request logical units up to 65536. When crowded all shrink together and text is cut. Each row is one `m_item` rounded to pixels. No wrapping, variable heights or resizing by drag. Keep the column order stable for this table key.
+- **Sizing.** Keep one to eight columns in stable order. Width zero shares the remainder; positive widths request up to 65536 logical units. Crowded columns shrink and clip text. No wrapping or drag resizing. `m_visible_rows` sets viewport height in 1–64 snapped `m_item` units, the default row height.
+- **Variable heights.** Supply `m_row_offset(user, edge)` for random access to cumulative logical height at edges 0 through `m_count`, starting at zero. Update the index before each call. Each row must span at least one target pixel and at most 65536 logical units; at most 4096 rows may intersect the clipped viewport. Only sampled offsets are checked. Errors report `bad_table` and suppress body actions.
 - **Navigation.** Tab visits sortable headers, then the body as one stop. Click or Space/Enter on a header requests ascending order, or toggles the current direction. A row click chooses and activates. A right click chooses for `m_context`. Up/Down, Page Up/Down and Home/End move and reveal the selection. Enter or Space activates it. Only a release on the same displayed key counts; an input delayed by an edit keeps that key.
 - **After changes.** The first call reveals the selection. Then the top row key and fraction scrolled into it survive insertion, reorder, scale and height changes, clamped to the new range. A deleted anchor falls back to its old position. Emptying the source resets the offset. Omitting the table for a frame drops its viewport. Focus stays on the body when the chosen row scrolls away; the next navigation key starts at that key's current position. Keyboard reveal in an enclosing area can take one more frame.
 
@@ -543,7 +544,8 @@ if (ui.text_field("new", "New profile", fields.m_new, short_name).m_activated) /
   Escape still restores.
 - One line. Double click selects a word, Ctrl + arrows move by words, Ctrl + A, C, X, V work. The clipboard is Windows' own,
   or your two functions in `s_ui_config`.
-- `m_max_bytes` counts UTF-8 bytes, at most 4096. A longer value is shown but cannot be edited.
+- `m_max_bytes` counts UTF-8 bytes, at most 4096. A longer value is shown but cannot be edited. Line breaks paste as spaces; a paste that does not fit is rejected in full.
+- Ctrl + Z undoes; Ctrl + Y or Ctrl + Shift + Z redoes. Plain text fields keep up to 32 steps (16 KiB of changes) for the current edit only. A new edit after undo drops redo. Replacing the value externally resets history and the value Escape restores.
 
 **Masking is not secure storage.** Keep `m_password` set on every call for the field. One `*` replaces each code point
 (or broken UTF-8 unit) on screen, including in a tooltip for cut text. Copy and cut do nothing, paste still works.
@@ -723,8 +725,8 @@ ui.button("upload", "Upload");
 <!--/code-->
 
 - `tooltip` appears after 350 ms, also for the keyboard focus. Cut texts and `disabled` reasons show by themselves.
-- `notify(level, text, seconds, heading)` works at any time, also outside a frame: 1 to 10 seconds (3.5 by default), at most
-  four at once. Without a heading it is the level **in English**.
+- `notify(level, text, seconds, heading)` queues up to four notices for 1 to 10 seconds (default 3.5). The default heading is the level **in English**. Repeating the newest notice (same level, stored heading and text) restarts its timer; adding to a full queue drops the oldest.
+- `dismiss_notice()` removes the newest and returns whether it did; `clear_notices()` removes all. Queue changes work between frames too, but are ignored while painting tooltips and notices.
 - `disabled` takes a condition first: `ui.disabled(!online, "reason")`.
 
 ## Keyboard
@@ -965,7 +967,7 @@ bool icon_button(fgui::c_ui_context& ui, fgui::image_handle sheet, int index) {
 **Text**
 
 - Only U+0020 to U+00FF is drawn, in one font family; everything else shows as `?` (the value keeps it).
-- A text field is one line, moves by code points, and has **no undo**.
+- Text fields edit one line by code point. Passwords and numeric editors have no undo history.
 - **No IME support of its own**: no composition text in the field, and Windows is not told where to put the candidate window.
 
 **Things that take one frame**
@@ -992,7 +994,7 @@ bool icon_button(fgui::c_ui_context& ui, fgui::image_handle sheet, int index) {
 controls. A tooltip keeps 512 bytes, a notice 512 of text and 128 of heading. The single-value `int` slider and stepper take `float` limits and steps, so
 beyond 2^24 the limits and steps can lose precision. Lists size themselves by their first 256 entries.
 
-**Not there**: accessibility interface, docking, variable-height virtualized lists.
+**Not there**: accessibility interface, docking, variable-height rows in `list_box`. Use [`table`](#keyed-tables) for variable heights.
 
 ## Coming from ImGui
 
@@ -1008,7 +1010,7 @@ beyond 2^24 the limits and steps can lose precision. Lists size themselves by th
 | `InputFloat`, `InputInt` | `stepper`, or typing into a slider |
 | `InputText` with `char[]` | `text_field` with `std::string`, writes when the edit ends |
 | `SameLine` | `row` with tracks |
-| `Columns`, `Tables` for a form | `columns` with `group`s for a form; [`table`](#keyed-tables) for fixed-height data rows |
+| `Columns`, `Tables` for a form | `columns` with `group`s for a form; [`table`](#keyed-tables) for keyed data rows |
 | `CollapsingHeader` | `group` |
 | `TreeNode` / `TreePop` | `tree_row` with `m_depth`, you keep `m_open` |
 | `BeginChild` | `scroll_area` |

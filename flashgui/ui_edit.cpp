@@ -159,8 +159,7 @@ bool s_ui_edit_text::insert(std::string_view text, size_t limit) {
 	const size_t kept = m_text.size() - (span.m_end - span.m_begin);
 	if (text.size() > limit || kept > limit - text.size())
 		return false;
-	m_text.replace(span.m_begin, span.m_end - span.m_begin, text);
-	select(span.m_begin + text.size(), span.m_begin + text.size());
+	replace(span, text);
 	return true;
 }
 
@@ -170,7 +169,79 @@ bool s_ui_edit_text::erase_to(size_t at) {
 		span = { (std::min)(m_caret, at), (std::max)(m_caret, at) };
 	if (span.empty())
 		return false;
-	m_text.erase(span.m_begin, span.m_end - span.m_begin);
-	select(span.m_begin, span.m_begin);
+	replace(span, "");
+	return true;
+}
+
+void s_ui_edit_text::start_history(size_t limit) {
+	clear_history();
+	m_steps.reserve(max_steps);
+	m_bytes.reserve((std::min)(max_bytes, 2 * limit * max_steps));
+	m_record = true;
+}
+
+void s_ui_edit_text::clear_history() noexcept {
+	m_steps.clear();
+	m_bytes.clear();
+	m_applied = 0;
+	m_record = m_evicted = false;
+}
+
+void s_ui_edit_text::replace(s_ui_span span, std::string_view text) {
+	const size_t removed = span.m_end - span.m_begin;
+	if (m_record) {
+		// a field's limit can grow after opening. reserve before touching the redo branch
+		const size_t size = m_text.size() - removed + text.size();
+		if (size > m_text.capacity())
+			m_text.reserve(size);
+		const size_t needed = (std::min)(max_bytes, m_bytes.size() + removed + text.size());
+		if (needed > m_bytes.capacity())
+			m_bytes.reserve(needed);
+		if (m_applied < m_steps.size()) {
+			m_bytes.resize(m_steps[m_applied].m_offset);
+			m_steps.resize(m_applied);
+		}
+		// two complete lines always fit. discard only whole steps, and only after accepting the edit
+		size_t skip = 0, bytes = 0;
+		while (m_steps.size() - skip >= max_steps || m_bytes.size() - bytes + removed + text.size() > max_bytes) {
+			const auto& step = m_steps[skip++];
+			bytes += step.m_removed + step.m_inserted;
+		}
+		if (skip) {
+			m_evicted = true;
+			m_steps.erase(m_steps.begin(), m_steps.begin() + skip);
+			m_bytes.erase(0, bytes);
+			for (auto& step : m_steps)
+				step.m_offset -= bytes;
+		}
+		m_steps.push_back({ m_anchor, m_caret, span.m_begin, m_bytes.size(), removed, text.size() });
+		m_bytes.append(m_text, span.m_begin, removed);
+		m_bytes += text;
+		m_applied = m_steps.size();
+	}
+	m_text.replace(span.m_begin, removed, text);
+	move_to(span.m_begin + text.size(), false);
+}
+
+bool s_ui_edit_text::restore(bool redo, size_t limit, size_t original_size) {
+	if (redo ? m_applied == m_steps.size() : !m_applied)
+		return false;
+	if (!redo && !m_evicted && m_applied == 1 && original_size > limit)
+		return false;
+	const auto& step = m_steps[redo ? m_applied : m_applied - 1];
+	const size_t removed = redo ? step.m_removed : step.m_inserted;
+	const size_t inserted = redo ? step.m_inserted : step.m_removed;
+	if (m_text.size() - removed + inserted > limit)
+		return false;
+
+	// after a deletion the splice can be inside a newly formed unit. restore bytes before snapping the caret
+	m_text.replace(step.m_begin, removed, m_bytes, step.m_offset + (redo ? step.m_removed : 0), inserted);
+	if (redo) {
+		move_to(step.m_begin + inserted, false);
+		++m_applied;
+	} else {
+		select(step.m_anchor, step.m_caret);
+		--m_applied;
+	}
 	return true;
 }

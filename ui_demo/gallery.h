@@ -58,6 +58,13 @@ struct s_values_page {
 	float m_heat = 40.f;
 };
 
+struct s_text_sample {
+	const fgui::c_renderer* m_renderer = nullptr; // cache key only
+	float m_scale = 0.f;
+	fgui::image_handle m_image;
+	fgui::s_pointf m_offset, m_size;
+};
+
 struct s_text_page {
 	std::string m_name = "Ada";
 	std::string m_mail;
@@ -67,6 +74,7 @@ struct s_text_page {
 	bool m_searched = false;
 	std::vector<std::string_view> m_found;
 	std::string_view m_city;
+	s_text_sample m_sample;
 };
 
 struct s_folder {

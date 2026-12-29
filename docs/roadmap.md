@@ -4,6 +4,8 @@
 
 **2026-12-28 integration before tables and plots: independently reviewed and CPU-checked, not phase acceptance.** [Evidence and open checks](handoff.md#december-28-integration). The visible WARP results apply to `9191dd8`, not the redesigned Notes page. The attempted atlas filter change is excluded; the original image spacing limits still apply.
 
+**2026-12-29 integration (`7c784c9` plus local code changes).** Rebuild library and consumers together. Six MSBuild targets built in x64 Debug and Release; 20 public headers passed C++17 checks. CPU selectors: 403 passed in Debug; 398 passed in Release, five skipped for lack of the Debug heap. The Debug gallery ran on CPU, not natively. All 11 Debug WARP selectors passed: drawing-mode matrix, `draw_batch_pixels_nine_dx11/12` and separate `ui_pixels_dx11/12` scenes (24 frame comparisons, worst difference 0/255). No hardware or visible test; not performance or phase acceptance. Local logs under `_scratch/final29/`: `integrated/logs`, `release/logs`, `gallery/d4`, `pixels`.
+
 ## Start here
 
 1. Read the [documentation index](README.md), [standing brief](standing_brief.md) and [agent assignments](agents.md). From the root run `git status --short`, `git log -1 --oneline` and `git diff --stat`; inspect affected untracked files too. Preserve other work. Check for drift before relying on this baseline.
@@ -242,9 +244,9 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 - [ ] P06-001 Implement normalized per-corner radii, independent border styling and linear/radial gradient stops; define duplicate stops, interpolation and AA coverage. *Rounded quads with per-corner radii, one inside border and a two-color fade are implemented (`draw_rounded_quad_desc`, `rounded_*` cases, WARP only) and reviewed. Open: gradient stops, other directions, radial, per-side and dashed borders.*
 - [ ] P06-002 Generate bounded path geometry.
-  - [ ] P06-002.a Flatten curves and arcs at device-space tolerance with bounded recursion. *CPU preparation only: private `c_curve_builder` takes device coordinates for quadratic and cubic curves and elliptical arcs. Tolerance 0.25 pixel, at most 12 subdivisions in depth and 4,096 points including the existing contour. `curve_*` CPU cases passed. No public path API, tessellation or renderer submission.*
-  - [ ] P06-002.b Tessellate contours with explicit fill rules, joins, caps and miter limits. Reject unsupported topology before emitting partial ranges.
-- [ ] P06-003 Add image source regions, explicit sampling, rotation, mirroring and nine-slice margins; define edge clamping and small-destination behavior. *Source regions are implemented (`s_image_desc::m_source`, `image_part_values`, CPU backend only). Open: the line in the shared pixel shader that keeps samples inside of the part, which needs pixel tests and a timing run on a card; until then sheets need one transparent pixel between separate icons, and parts that touch when drawn whole pixels without scaling.*
+  - [ ] P06-002.a Flatten curves and arcs at device-space tolerance with bounded recursion. *Public `c_curve_builder` in `flashgui/path.h` takes device coordinates for quadratic and cubic curves and elliptical arcs. Tolerance 0.25 pixel, at most 12 subdivisions in depth and 4,096 points including the existing contour. Earlier private `curve_*` CPU cases passed.*
+  - [ ] P06-002.b Tessellate contours with explicit fill rules, joins, caps and miter limits. Reject unsupported topology before emitting partial ranges. *CPU `fill_path` and `stroke_path` build bounded meshes for simple contours. No renderer submission or AA.*
+- [ ] P06-003 Add image source regions, explicit sampling, rotation, mirroring and nine-slice margins; define edge clamping and small-destination behavior. *Source regions (`s_image_desc::m_source`, `image_part_values`, CPU backend only), mirroring and immediate/batched nine-slice with shrinking margins are implemented. Rotation, sampler choice and per-region clamping remain open. Linear filtering can cross cuts; see [image parts](public_api.md#image-parts). Hosted DX11/12 Debug WARP verified exact nine-slice interior samples and immediate/batch pixel parity, not atlas clamping or hardware timing.*
 
 **Acceptance:** No visible seams, out-of-range indices or atlas bleed in reference scenes; transparent intersections retain order. **Required tests:** Extreme radii, degenerate curves, holes, winding, acute joins, fractional rotations, repeated stops and tiny mirrored slices on both backends.
 
@@ -275,7 +277,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P08 — Dynamic glyphs, Unicode and layout
 
-**Status:** Planned as a phase; P08-001.a/.b accepted by Core 2026-12-21 after independent reviewer PASS (P08-001 complete). P08-002 and later remain gated. Private CPU preparation below does not complete a layout task. **Objective:** Share accurate shaped layout between text measurement, rendering and editing.
+**Status:** Planned as a phase; P08-001.a/.b accepted by Core 2026-12-21 after independent reviewer PASS (P08-001 complete). P08-002 and later remain gated. **Objective:** Share accurate shaped layout between text measurement, rendering and editing.
 
 **Exists today:** DirectWrite fixed U+0020–U+00FF atlas per cached font, `?` fallback, advance-based measurement. **Required changes:** Harden the current path first, then introduce paged glyphs and reusable layout.
 
@@ -294,7 +296,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [ ] P08-003 Build dynamic pages after both guards pass.
   - [ ] P08-003.a Cache glyph IDs by actual face, size, raster parameters and scale; verify hits and key separation.
   - [ ] P08-003.b Pack padded pages within budget, evict only safe versions and report pressure during in-flight draws.
-- [ ] P08-004 Share reusable layout across consumers.
+- [ ] P08-004 Share reusable layout across consumers. *Standalone CPU `c_text_layout` exposes shaped runs, wrapping, clusters, hit tests, carets and bitmap rasterization. Renderer and UI still use the fixed atlas.*
   - [ ] P08-004.a Shape DirectWrite runs with fallback, bidi, clusters, ligatures and kerning; inspect mixed-script glyph order.
   - [ ] P08-004.b Share wrapping, alignment and line metrics across measurement and rendering; invalidate on scale or content change.
   - [ ] P08-004.c Map caret positions to clusters and verify round trips at line and direction boundaries.
@@ -353,7 +355,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [ ] P11-002 Coordinate scrolling and input.
   - [ ] P11-002.a Apply scroll offsets to drawing and hit testing; intersect clips. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): windows, `scroll_area` and popups, also in each other.*
   - [ ] P11-002.b Route residual wheel movement and reveal focused descendants. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): both, and the scroll keys.*
-- [ ] P11-003 Virtualize keyed rows with visible ranges, overscan and stable anchors; define invalidation for changed heights, insertions and offscreen focus. *2026-12-28: [fixed-height table](ui.md#keyed-tables) slice, one key of overscan per side. Recheck the anchor and selection each call. Variable heights and visual checks remain open.*
+- [ ] P11-003 Virtualize keyed rows with visible ranges, overscan and stable anchors; define invalidation for changed heights, insertions and offscreen focus. *[Keyed tables](ui.md#keyed-tables) support fixed heights or caller-indexed variable heights (`m_row_offset`), one key of overscan per side and anchor/selection checks each call. Visual checks remain open.*
 
 **Acceptance:** Arranged bounds match interactive regions after resize, scale or scroll; fixed-height list submission scales with visible rows. **Required tests:** Conflicting constraints, empty groups, fractional DPI, nested wheel limits, keyboard reveal, insertion above viewport and large-list comparison to nonvirtual reference.
 
@@ -391,10 +393,10 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
   - [ ] P13-002.a Implement sliders and numeric fields; test range bounds and captured drags. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): slider and stepper for `float` and `int`, range slider, with mouse, keys and typing.* The integer `range_slider` overload takes `s_ui_int_range`. Changing the control kind or number type rejects stale input (CPU-tested).
   - [ ] P13-002.b Add selection lists and combo boxes; verify popup dismissal restores focus. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): list and combo, also tabs, navigation and tree rows.* Opt-in [typeahead](ui.md#typeahead) for list boxes and open combos has recording checks only. Filtering and native focus checks remain open.
   - [ ] P13-002.c Combine color picker and keybind capture inline with a checkbox; ensure distinct IDs and shortcut cancellation. *Built (slice S5, 2026-12-23, `ui_color_*` and `ui_key_*` cases, recording backend): both also as children of a check row. A look at a real window is open.*
-- [ ] P13-003 Add editable text fields after P08-004. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): one line, U+0020 to U+00FF, moves by code points, clipboard. Clusters, undo and an IME window are open ([ADR-013](decisions.md)).*
+- [ ] P13-003 Add editable text fields after P08-004. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): one line, U+0020 to U+00FF, moves by code points, clipboard. Clusters and an IME window are open ([ADR-013](decisions.md)).*
   - CPU-tested: opt-in `m_password` masks displayed text and disables copy and cut. It does not protect stored text or change the unit of editing.
   - [ ] P13-003.a Implement cluster-safe caret and selection; test mixed-direction navigation.
-  - [ ] P13-003.b Handle clipboard and undo within application limits; reject oversized edits without partial mutation.
+  - [ ] P13-003.b Handle clipboard and undo within application limits; reject oversized edits without partial mutation. *Bounded undo/redo within one plain text edit; not passwords or numeric editors.*
   - [ ] P13-003.c Separate composition, commit and cancel; test interruption on focus loss.
 
 **Acceptance:** Mouse and keyboard paths produce matching value changes exactly once; custom painters preserve behavior. **Required tests:** Boundary values, drag outside, popup cancellation, shortcut conflicts, mixed-script editing, paste/undo, composition interruption and visual checks across DPI/themes.
@@ -403,7 +405,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P14 — Advanced UI and visualization
 
-**Status:** In progress: windows, tabs, tree rows, menus, dialogs, tooltips and notifications are built (see P10). Fixed-height tables and line and bar plots have separate CPU recording checks, not native verification. **Objective:** Support complete tools with predictable navigation and bounded data work.
+**Status:** In progress: windows, tabs, tree rows, menus, dialogs, tooltips and notifications are built (see P10). Tables support fixed or caller-indexed variable heights. The gallery’s tables and line/bar plots have CPU recording checks, not native gallery verification. **Objective:** Support complete tools with predictable navigation and bounded data work.
 
 **Exists today:** Windows with z-order, popups and notices in `c_ui_context`; [keyed tables](ui.md#keyed-tables) on the Choices page and [plots](ui.md#plots) on Notices. **Required changes:** Check the combined controls and their behavior at high DPI on both backends before acceptance.
 
@@ -412,7 +414,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [ ] P14-001 Add movable/resizable windows, panels, tabs, trees, menus and modal navigation; preserve z-order, restore focus and constrain resizing.
 - [ ] P14-002 Implement virtualized tables with column sizing, sorting requests, selection by stable row key and keyboard traversal; keep model ownership external. *2026-12-28: independent fixed-height slice, `ui_table_{million,anchor,keys,headers,reference,nested}` on the recording backend. No phase waiver. Visual review on both backends and phase gates remain open.*
 - [ ] P14-003 Add notifications, tooltips and plots.
-  - [ ] P14-003.a Queue bounded dismissible notifications and tooltips without stealing focus.
+  - [ ] P14-003.a Queue bounded dismissible notifications and tooltips without stealing focus. *`dismiss_notice` removes the newest; `clear_notices` removes all.*
   - [ ] P14-003.b Line/bar plots with axis ranges, clipping, hover lookup and dense-series reduction: implemented with lines and quads, no path dependency. `ui_plot_*` checks CPU recording. Visual inspection of Notices at high DPI on both backends remains open.
 
 **Acceptance:** Navigation cannot escape a modal, sorting preserves selection identity and plots reflect visible data. **Required tests:** Overlapping windows, removed focused tab, nested popup escape, large reordered tables, expiring notifications, empty/constant/nonfinite series and high-DPI visual inspection.

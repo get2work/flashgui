@@ -30,6 +30,16 @@ class c_extraction(unittest.TestCase):
 		self.assertEqual(files['tracks.inc'], b'namespace before {\n#include "before.inc"\n}\n')
 		self.assertEqual(set(files), {*prepare.handwritten, 'tracks.inc', 'inputs.txt', *(name + '.inc' for name in expected)})
 
+	def test_paired_renderer_drift(self):
+		before = prepare.sources()
+		data = ''.join(before['renderer.cpp'].m_lines).encode()
+		for site in (b'm_resize_retry.done();', b'm_backend->release_resources();', b'++m_frame_count;', b'finish_frame(drain::abandoned);'):
+			changed = data.replace(site, site + b' ')
+			after = {**before, 'renderer.cpp': prepare.c_source('renderer.cpp', changed)}
+			with self.subTest(site=site), patch.object(prepare, 'sources', side_effect=[before, after]):
+				with self.assertRaisesRegex(ValueError, 'renderer span differs'):
+					prepare.inputs('_scratch/candidate')
+
 	def test_anchors(self):
 		body = b'void draw() {\n\tif (ready) {\n\t\trun();\n\t}\n}\n'
 		source = prepare.c_source('x', b'\n// moved\n' + body + b'void end();\n')

@@ -267,6 +267,34 @@ namespace {
 		FGUI_RESULT(shutdown_hosted(context), ok);
 		return frames;
 	}
+
+	pixels show_dx12(c_dx12_host& host, c_dx12_ui& ui, const s_dx12_target& target, const std::function<void()>& draw) {
+		auto recording = host.record();
+		host.clear(recording, target, background);
+		FGUI_CHECK(ui.begin(recording, target));
+		draw();
+		const auto result = ui.end();
+		FGUI_CHECK(result && !result.m_missing_draws && !result.m_dropped_instances);
+		host.capture(recording, target);
+		UINT64 value = 0;
+		try {
+			value = host.submit(recording);
+			FGUI_CHECK(value && value != UINT64_MAX);
+			host.open();
+			host.wait(value);
+			const c_host_scope scope;
+			const auto completed = host.fence()->GetCompletedValue();
+			FGUI_CHECK(completed == value);
+			FGUI_CHECK(host.device()->GetDeviceRemovedReason() == S_OK);
+		} catch (...) {
+			std::fprintf(stderr, "hosted DX12 submission completion unproven\n");
+			std::fflush(stderr);
+			std::_Exit(1);
+		}
+		FGUI_CHECK(ui.submitted(ui.frame(), value));
+		host.check();
+		return host.read(recording);
+	}
 }
 
 FGUI_TEST(ui_pixels_dx11) {
@@ -284,10 +312,10 @@ FGUI_DX12_TEST(ui_pixels_dx12) {
 	hosted.start();
 	hosted.loose();
 	const auto frames = run_scenes(hosted.context(), "dx12", [&](UINT width, UINT height) -> show_frame {
-		return [&, target = host.make_target(width, height)](const std::function<void()>& draw) { return host.read(show(host, hosted, target, draw)); };
+		return [&, target = host.make_target(width, height)](const std::function<void()>& draw) { return show_dx12(host, hosted, target, draw); };
 	});
 	host.check();
-	hosted.shutdown();
+	FGUI_CHECK(hosted.shutdown());
 	finish(host);
 
 	std::vector<s_frame> reference;
