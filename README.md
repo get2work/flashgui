@@ -140,7 +140,8 @@ FlashGUI is in development. Much of it is tested without a window or on WARP, Mi
 
 - Optional UI: tried by hand in a real window on one graphics card; most checks use a recording backend.
 - Frame limit and slowdown: tried there too. Previous custom title bar, transparency and fullscreen: visible windows on WARP.
-- Redesigned Notes: CPU preview only. Draw batches and image parts: CPU tested; native pixel checks pending for this version.
+- Redesigned Notes: CPU preview only.
+- Draw batches: [Debug hosted WARP](docs/handoff.md#draw-batch-checks) passed both API pixel checks at `62802cf`. The DX12 upload check failed there and passed on a separate retest after a fixture fix. [Immediate and mixed draws](docs/testing.md#drawing-mode-regressions) passed on Debug WARP in all four render modes. Image parts have CPU tests; image atlas pixel verification remains open.
 - Hosted rendering: mainly WARP, short offscreen runs on one graphics card. No performance figures.
 - Text covers U+0020 to U+00FF; other characters show as `?`. No shaping or wrapping in the renderer's `draw_text`.
 - Removing the GPU while work is queued can crash at release (seen on WARP): [details](docs/getting_started.md#known-limit-gpu-removal).

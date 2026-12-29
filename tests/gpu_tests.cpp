@@ -1,5 +1,6 @@
 #include "gpu_watchdog.h"
 #include "pixel_scene.h"
+#include "../flashgui/backend.h"
 #include "../flashgui/resources.h"
 
 namespace {
@@ -329,6 +330,44 @@ namespace {
 		gpu.attach();
 		return { scene(gpu), gpu.finish_capture() };
 	}
+
+	struct s_mode_capture {
+		pixels m_immediate, m_mixed;
+		bool m_layers;
+	};
+
+	s_mode_capture capture_mode(gpu_api api) {
+		c_gpu_watchdog watchdog(api == gpu_api::dx11 ? "gpu_mode_parity DX11" : "gpu_mode_parity DX12");
+		c_gpu_fixture gpu(api);
+		gpu.attach();
+		FGUI_CHECK(get_render_mode() == render_mode::external);
+		const auto assets = pixel_scene::load_scene(*render);
+		const auto frame = [&](bool mixed) {
+			gpu.clear();
+			render->begin_frame();
+			pixel_scene::draw_mode(*render, assets, mixed);
+			render->end_frame();
+			const auto& status = s_backend_access::get(render.get())->frame_result();
+			if (!status.m_issued || status.m_present != frame_present::external || status.m_signal_error) {
+				// the host readback fence must not mask a failed frame signal
+				std::fprintf(stderr, "external frame issued=%d present=%d signal=0x%08x\n",
+					int(status.m_issued), int(status.m_present), unsigned(status.m_signal_error));
+				std::fflush(stderr);
+				std::_Exit(1);
+			}
+			auto result = gpu.readback();
+			gpu.present();
+			return result;
+		};
+		s_mode_capture result{ frame(false), frame(true), false };
+		pixel_scene::check_mode_pair(result.m_immediate, result.m_mixed, host);
+		render->unload_image(assets.m_green);
+		render->unload_image(assets.m_yellow);
+		render->unload_font(assets.m_font);
+		result.m_layers = gpu.finish_capture();
+		FGUI_CHECK(get_render_mode() == render_mode::none);
+		return result;
+	}
 }
 
 FGUI_TEST(gpu_external_dx11) {
@@ -377,4 +416,15 @@ FGUI_TEST(gpu_external_parity) {
 	compare("parity", candidate.m_frame, reference.m_frame, 96, 64);
 	if (!reference.m_layers || !candidate.m_layers)
 		FGUI_SKIP("compared both frames but missing D3D or DXGI debug layer (see layer flags)");
+}
+
+FGUI_TEST(gpu_mode_parity) {
+	const auto reference = capture_mode(gpu_api::dx11);
+	const auto candidate = capture_mode(gpu_api::dx12);
+	compare("mode immediate", candidate.m_immediate, reference.m_immediate, 96, 64);
+	compare("mode mixed", candidate.m_mixed, reference.m_mixed, 96, 64);
+	if (!reference.m_layers || !candidate.m_layers)
+		FGUI_SKIP("compared both pairs but missing D3D or DXGI debug layer (see layer flags)");
+	std::puts("mode external dx11 ok");
+	std::puts("mode external dx12 ok");
 }

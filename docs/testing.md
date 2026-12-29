@@ -88,6 +88,25 @@ reports an error of the desktop or the card, a `Present` fails or a device is lo
 - `fault_init_*` of `native_dx12` only after a change to setup code: they create 60 of its 162 windows.
 - Private desktops never show anything. Visible checks need the user’s agreement and someone to inspect the result.
 
+## Drawing mode regressions
+
+Select by `render_mode`, not by the word “hosted” in an older test name. Each row covers DX11 and DX12. See the [commands](../tests/README.md#drawing-modes) and [batch rules](#tests-that-touch-the-desktop).
+
+| Mode | Executable | `--case` | Target and presentation |
+|---|---|---|---|
+| `standalone` | `owned_pixels` | `pixels_standalone` (opaque), `pixels_transparent` (premultiplied) | FlashGUI owns window, swapchain and presentation. |
+| `caller_window` | `owned_pixels` | `pixels_hosted` (opaque), `pixels_composition` (premultiplied) | Caller supplies the HWND; FlashGUI owns the swapchain and presents. |
+| `external` | `flashgui_tests` | `gpu_mode_parity` | Caller owns the swapchain and presents after readback. |
+| `hosted` | `flashgui_tests` | `hosted_mode_dx11`, `hosted_mode_dx12` | Host supplies an offscreen target and context or command list. No presentation. |
+
+At scale 1, [the shared scene](../tests/pixel_scene.h) draws the same 96 × 64 region twice. The first frame uses immediate calls. The second records an offset `c_draw_batch` on layer 2 before immediate draws on layer 1, which must appear underneath. Both frames must match expected translucent overlaps, whole images, nested clips, shape spans and Verdana glyph coverage, then match one another byte for byte. Only `gpu_mode_parity` also compares **both mode frames across APIs**. The owned cases check clear margins after resize; their separate cross-API comparison uses the original scene.
+
+Hosted DX12 starts fresh for each path: ordinary recording (`hosted_pass::none`) and a native render pass (`hosted_pass::native`, uploads recorded before the pass). Each expects three uploads on the first frame (two images and the font atlas), zero on the second. This is not the batch-first upload test, an image atlas filtering test or a [UI pixel test](#ui-cases). WARP readback does not verify graphics-card behavior, compositor output or performance.
+
+**2026-12-29 · Debug x64 WARP:** All seven selectors passed without skips on each of two builds: `8beae51` plus the five test fixture changes, and the same tree plus the unpublished three-file DX12 repair. Each build covered 16 owned swapchain lifetimes and 152 readbacks across the four `owned_pixels` cases, including the original scenes. Owned DX11 ran without its D3D debug layer. The seven case logs matched byte for byte between builds, but contain no pixel hashes. Exact pixel comparisons were within each test, not between builds.
+
+A separate CPU control matched 14 draws after accounting for the reordered non-overlapping draws, checked both backgrounds and rejected two source mutations and 13 frame mutations. These controls did not run shaders. The matrix did not test Release or inject failures; it closes no roadmap phase and does not establish repair readiness.
+
 ## Regression cases and acceptance gates
 
 Keep deterministic regressions in [`tests/`](../tests/README.md) as coverage is added. For each bug show the failure without the fix and success with it, preserving the triggering inputs. Do not weaken valid assertions or delete cases to turn a run green. Unit tests can isolate math or state transitions; also run the public entry point with real messages, resources, submission and cleanup. Label mocks and the paths they bypass. [Roadmap P01](roadmap.md) calls for individually runnable cases with nonzero failure exits, explicit skips and negative controls. For example, under one scissor the texture sequence `0, A, 0, B, A` must give three runs of lengths `3, 1, 1` in that order. A regression test must fail if the last two runs merge or swap.

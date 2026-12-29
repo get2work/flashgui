@@ -125,4 +125,118 @@ namespace fgui::tests::pixel_scene {
 		renderer.pop_clip_rect();
 		renderer.draw_text("H", { 4, 28 }, font, opaque);
 	}
+
+	inline void draw_mode(c_renderer& renderer, const s_assets& assets, bool mixed) {
+		FGUI_CHECK(renderer.dpi_scale() == 1);
+		const s_pointf offset = mixed ? s_pointf{ 8, 4 } : s_pointf{};
+		const auto point = [&](float x, float y) { return s_pointf{ x - offset.m_x, y - offset.m_y }; };
+		const auto box = [&](float x, float y, float w, float h) { return s_rectf::from_extent(point(x, y), { w, h }); };
+
+		// keep the centre rows of the circles and stop short of the triangle's diagonal edges
+		const auto row = box(40, 32, 32, 1), ring_row = box(40, 52, 16, 1), band = box(72, 48, 24, 8);
+		const s_fill_desc dot{ box(44, 28, 9, 9) };
+		const s_triangle_desc wedge{ point(60, 24), point(80, 32), point(60, 40) };
+		const s_line_desc line{ point(76.5f, 32.5f), point(87.5f, 32.5f) };
+		s_outline_desc ring;
+		ring.m_bounds = box(44, 48, 9, 9);
+		ring.m_width = 2;
+		auto rim = ring;
+		rim.m_bounds = box(60, 48, 9, 9);
+		s_rounded_quad_desc plate;
+		plate.m_bounds = box(74, 44, 18, 16);
+		plate.m_radii = 4;
+		plate.m_color = { 1, 0, 0 };
+		plate.m_border_width = 2;
+		plate.m_border_color = { 0, 0, 1 };
+
+		if (!mixed) {
+			draw_scene(assets, renderer);
+			renderer.push_clip_rect_f(row);
+			renderer.draw_circle_desc(dot);
+			renderer.draw_triangle_desc(wedge);
+			renderer.pop_clip_rect();
+			renderer.draw_line_desc(line);
+			renderer.push_clip_rect_f(ring_row);
+			renderer.draw_circle_outline_desc(ring);
+			renderer.pop_clip_rect();
+			renderer.draw_quad_outline_desc(rim);
+			renderer.push_clip_rect_f(band);
+			renderer.draw_rounded_quad_desc(plate);
+			renderer.pop_clip_rect();
+			return;
+		}
+
+		// blue must land over the first green image even though its layer is issued first
+		c_draw_batch batch;
+		batch.add_quad({ box(16, 0, 16, 16), s_color::from_rgba8(0, 0, 216, 85) });
+		batch.add_image({ assets.m_yellow, box(24, 0, 16, 16) });
+		batch.add_image({ assets.m_green, box(32, 0, 16, 16) });
+		batch.add_text("H", { L"Verdana", 24, point(4, 28) });
+		batch.push_clip(row);
+		batch.add_circle(dot);
+		batch.add_triangle(wedge);
+		batch.pop_clip();
+		batch.add_line(line);
+		batch.push_clip(ring_row);
+		batch.add_circle_outline(ring);
+		batch.pop_clip();
+		batch.add_quad_outline(rim);
+		batch.push_clip(band);
+		batch.add_rounded_quad(plate);
+		batch.pop_clip();
+		renderer.begin_layer(2);
+		renderer.draw_batch(batch, offset);
+		renderer.end_layer();
+		FGUI_CHECK(batch.missing_items() == 0);
+
+		renderer.begin_layer(1);
+		renderer.draw_quad({ 0, 0 }, { 16, 16 }, { 216.f / 255, 0, 0, 1.f / 3 });
+		renderer.draw_image(assets.m_green, { 8, 0 }, { 16, 16 });
+		renderer.push_clip_rect({ 56, 4 }, { 24, 16 });
+		renderer.push_clip_rect({ 60, 0 }, { 24, 16 });
+		renderer.draw_quad({ 0, 0 }, { 96, 64 }, { 0, 1, 1, 1 });
+		renderer.pop_clip_rect();
+		renderer.draw_quad({ 50, 0 }, { 10, 32 }, opaque);
+		renderer.pop_clip_rect();
+		renderer.end_layer();
+	}
+
+	inline void check_mode(const pixels& frame, const rgba& background) {
+		FGUI_CHECK(frame.size() == 96 * 64);
+		FGUI_CHECK(background == transparent || background == host);
+		pixels scene = frame;
+		// remove only verified ink; check_scene still checks every gap and outline interior
+		const auto span = [&](int y, int left, int right, const rgba& color) {
+			for (int x = left; x < right; ++x) {
+				auto& pixel = scene[y * 96 + x];
+				FGUI_CHECK(pixel == color);
+				pixel = background;
+			}
+		};
+		span(32, 44, 53, white);
+		span(32, 60, 72, white);
+		span(32, 76, 88, white);
+		span(52, 44, 46, white);
+		span(52, 51, 53, white);
+		for (int y = 48; y < 57; ++y) {
+			if (y < 50 || y >= 55) {
+				span(y, 60, 69, white);
+			} else {
+				span(y, 60, 62, white);
+				span(y, 67, 69, white);
+			}
+		}
+		for (int y = 48; y < 56; ++y) {
+			span(y, 74, 76, { 0, 0, 255, 255 });
+			span(y, 76, 90, { 255, 0, 0, 255 });
+			span(y, 90, 92, { 0, 0, 255, 255 });
+		}
+		check_scene(scene, background);
+	}
+
+	inline void check_mode_pair(const pixels& immediate, const pixels& mixed, const rgba& background) {
+		check_mode(immediate, background);
+		check_mode(mixed, background);
+		compare("modes", mixed, immediate, 96, 64);
+	}
 }

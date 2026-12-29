@@ -2,14 +2,16 @@
 #include "../owned_process.h"
 #include "../pixel_scene.h"
 #include "../unpaced.h"
+#include "../window_backend.h"
 #include <flashgui_dx11.h>
+#include <cstdlib>
 
 namespace {
 	using namespace fgui;
 	using namespace fgui::tests;
 	using namespace fgui::tests::pixel_scene;
 
-	enum class owned_mode { standalone, hosted, composition };
+	enum class owned_mode { standalone, transparent, hosted, composition };
 	enum class scene_background { full, region, none };
 
 	struct s_reference {
@@ -40,9 +42,29 @@ namespace {
 	}
 
 	void end(const c_readback& capture, UINT expected) {
+		const bool submit = expected != capture.samples();
 		render->end_frame();
+		const auto& result = s_backend_access::get(render.get())->frame_result();
+		if (result.m_signal_error) {
+			// no proof for the issued work, not even the readback fence
+			std::fprintf(stderr, "DX12 frame signal failed before Present: 0x%08x\n", unsigned(result.m_signal_error));
+			std::fflush(stderr);
+			std::_Exit(1);
+		}
+		if (submit) {
+			// the readback precedes Present, which can report occlusion on the private desktop
+			const bool presented = result.m_issued && ((result.m_present == frame_present::presented && result.m_present_hr == S_OK) ||
+				(result.m_present == frame_present::other_status && result.m_present_hr == DXGI_STATUS_OCCLUDED));
+			if (!presented)
+				std::printf("Present status=%d hr=0x%08x issued=%d lost=%d\n", int(result.m_present), unsigned(result.m_present_hr),
+					int(result.m_issued), int(is_device_lost()));
+			FGUI_CHECK(presented);
+		} else {
+			FGUI_CHECK(!result.m_issued && result.m_present == frame_present::not_attempted);
+		}
 		pump();
-		FGUI_CHECK(capture.samples() == expected && is_window_alive() && !is_device_lost());
+		FGUI_CHECK(!is_device_lost() && get_context_status().m_state == context_state::healthy);
+		FGUI_CHECK(capture.samples() == expected && is_window_alive());
 	}
 
 	void check_blank(const c_readback& capture) {
@@ -58,6 +80,7 @@ namespace {
 		render->begin_frame();
 		render->draw_quad({ 0, 0 }, window->get_size(), opaque);
 		render->abandon_frame();
+		FGUI_CHECK(!is_device_lost());
 		FGUI_CHECK(capture.samples() == before);
 		render->begin_frame();
 		render->push_clip_rect({ 0, 0 }, { 16, 16 });
@@ -67,22 +90,27 @@ namespace {
 		FGUI_CHECK(capture.samples() == before + 1);
 	}
 
-	void check_output(const pixels& frame, const rgba& marker, scene_background background, s_reference& reference) {
+	pixels check_target(const pixels& frame, const rgba& margin, const rgba& marker, const pixels& prior) {
 		const auto width = window->width, height = window->height;
 		FGUI_CHECK(width > 96 && height > 64 && frame.size() == size_t(width) * height);
 		pixels region(96 * 64);
 		for (size_t y = 0; y < 64; ++y)
 			std::copy_n(frame.data() + width * y, 96, region.data() + 96 * y);
 
-		const bool backed = background != scene_background::none;
-		auto& prior = backed ? reference.m_black : reference.m_transparent;
-		// only the first DX11 scene for each background supplies the glyph reference
 		const auto& sample = prior.empty() ? region : prior;
-		pixels expected(frame.size(), background == scene_background::full ? black : transparent);
+		pixels expected(frame.size(), margin);
 		for (size_t y = 0; y < 64; ++y)
 			std::copy_n(sample.data() + 96 * y, 96, expected.data() + width * y);
 		expected.back() = marker;
 		compare(prior.empty() ? "target" : "parity", frame, expected, width, height);
+		return region;
+	}
+
+	void check_output(const pixels& frame, const rgba& marker, scene_background background, s_reference& reference) {
+		const bool backed = background != scene_background::none;
+		// only the first DX11 scene for each background supplies the glyph reference
+		auto& prior = backed ? reference.m_black : reference.m_transparent;
+		const auto region = check_target(frame, background == scene_background::full ? black : transparent, marker, prior);
 		check_scene(region, backed ? black : transparent);
 		if (prior.empty())
 			prior = region;
@@ -98,6 +126,14 @@ namespace {
 		render->draw_quad(window->get_size() - 1, { 1, 1 }, { red / 255.f, 0, 1, 1 });
 		end(capture, before + 1);
 		check_output(capture.frame(), { red, 0, 255, 255 }, background, reference);
+	}
+
+	pixels mode_frame(const c_readback& capture, const s_assets& assets, bool mixed) {
+		const auto before = capture.samples();
+		render->begin_frame();
+		pixel_scene::draw_mode(*render, assets, mixed);
+		end(capture, before + 1);
+		return check_target(capture.frame(), transparent, transparent, {});
 	}
 
 	void skip(const c_readback& capture) {
@@ -141,23 +177,36 @@ namespace {
 
 	void exercise(gpu_api api, HWND caller, bool composition, UINT count, s_reference& reference, bool debug) {
 		const bool standalone = !caller;
-		const auto expected = count + (standalone ? 6u : 4u);
+		const auto expected = count + (standalone ? 8u : 6u);
 		c_readback capture(api, count, composition);
 		HWND hwnd = nullptr;
 		{
 			c_session session;
-			if (api == gpu_api::dx11)
+			if (standalone && composition) {
+				s_window_desc desc;
+				desc.m_size = { 320.f, 200.f };
+				desc.m_scale_with_dpi = false;
+				desc.m_activate = false;
+				desc.m_transparent = true;
+				FGUI_CHECK(api == gpu_api::dx11 ? initialize_dx11(desc, count) : initialize(desc, count));
+				FGUI_CHECK(unpace(render.get()));
+			} else if (api == gpu_api::dx11) {
 				FGUI_CHECK(caller ? initialize_dx11(caller, count, composition) : initialize_unpaced_dx11(count));
-			else
+			} else {
 				FGUI_CHECK(caller ? initialize(caller, count, composition) : initialize_unpaced(count));
+			}
 			pump();
 			FGUI_CHECK(is_window_alive() && !is_device_lost());
+			const auto mode = get_render_mode();
+			FGUI_CHECK(mode == (standalone ? render_mode::standalone : render_mode::caller_window));
 			hwnd = window->handle;
 			FGUI_CHECK(GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId());
 			if (caller)
 				FGUI_CHECK(hwnd == caller && !IsWindowVisible(caller));
-			else
+			else {
+				FGUI_CHECK(window->desc().m_transparent == composition);
 				window->set_window_input(false);
+			}
 			set_vsync(false);
 			const auto assets = load_scene();
 			const auto partial = [&] {
@@ -172,13 +221,17 @@ namespace {
 			partial();
 			resize(capture, count == 2 ? vec2i{ 331, 193 } : vec2i{ 419, 237 }, standalone);
 			partial();
+			const auto immediate = mode_frame(capture, assets, false);
+			const auto mixed = mode_frame(capture, assets, true);
+			pixel_scene::check_mode_pair(immediate, mixed, transparent);
 			minimize_restore(capture, standalone);
 			scene(capture, assets, scene_background::full, reference);
-			FGUI_CHECK(capture.samples() == expected);
-			std::printf("resized/restored=%ux%u samples=%u\n", window->width, window->height, capture.samples());
+			FGUI_CHECK(capture.samples() == expected && get_render_mode() == mode);
+			std::printf("resized/restored=%ux%u samples=%u mode=%s composition=%d pair=immediate+mixed\n",
+				window->width, window->height, capture.samples(), mode == render_mode::standalone ? "standalone" : "caller_window", int(composition));
 		}
 		pump();
-		FGUI_CHECK(!render && !window && capture.samples() == expected);
+		FGUI_CHECK(!render && !window && get_render_mode() == render_mode::none && capture.samples() == expected);
 		FGUI_CHECK(standalone ? !IsWindow(hwnd) : IsWindow(caller) && !IsWindowVisible(caller));
 		if (api == gpu_api::dx12 && debug)
 			FGUI_CHECK(capture.has_dx12_layer());
@@ -191,13 +244,15 @@ namespace {
 			return;
 		}
 		const bool debug = request_dx12_debug();
-		const bool composition = mode == owned_mode::composition;
+		const bool composition = mode == owned_mode::composition || mode == owned_mode::transparent;
 		std::unique_ptr<HWND__, decltype(&DestroyWindow)> caller(nullptr, DestroyWindow);
-		if (mode != owned_mode::standalone) {
+		if (mode == owned_mode::hosted || mode == owned_mode::composition) {
 			const DWORD style = WS_EX_NOACTIVATE | (composition ? WS_EX_NOREDIRECTIONBITMAP : 0);
 			caller.reset(CreateWindowExW(style, L"STATIC", nullptr, WS_POPUP, 0, 0, 128, 81,
 				nullptr, nullptr, GetModuleHandleW(nullptr), nullptr));
 			FGUI_CHECK(caller && !IsWindowVisible(caller.get()));
+		} else {
+			disable_text_service();
 		}
 		s_reference reference;
 		for (auto api : { gpu_api::dx11, gpu_api::dx12 }) {
@@ -213,6 +268,10 @@ namespace {
 
 FGUI_TEST(pixels_standalone) {
 	run("pixels_standalone", owned_mode::standalone);
+}
+
+FGUI_TEST(pixels_transparent) {
+	run("pixels_transparent", owned_mode::transparent);
 }
 
 FGUI_TEST(pixels_hosted) {

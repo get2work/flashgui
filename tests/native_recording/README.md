@@ -1,6 +1,6 @@
 # Frame finish and Reset faults before execution (P03-001.b / P03-003.a)
 
-Private WARP test, not part of the shipped library or normal test executable. From the repository root in `cmd.exe`, with x64 MSVC, `vcpkg_installed\x64-windows-static`, WARP and Graphics Tools installed. Run each invocation separately with tool lock **gpu** and a 600 s outer timeout. Supply matching solution sources (including `tests/`) and freshly built `x64\<configuration>\flashgui.lib`; `.` also works after an in-place build. The launcher checks archive timestamps, not provenance.
+Private WARP test, not part of the shipped library or normal test executable. From the repository root in `cmd.exe`, with x64 MSVC, `vcpkg_installed\x64-windows-static`, WARP and Graphics Tools installed. Run each invocation separately with tool lock **gpu** and a 600 s outer timeout. Supply matching solution sources (including `tests/`) and freshly built `x64\<configuration>\flashgui.lib` from the reviewed snapshots. Do not assume a current checkout matches the source pins. The launcher checks archive timestamps, not provenance.
 
 ```bat
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
@@ -83,10 +83,9 @@ The probe checks cleanup, input advancement and optional stats, then retries beg
 
 ## DX12 Reset candidate (`--reset`)
 
-Use the same x64 developer prompt, tool lock **gpu** and 600 s outer timeout for each configuration. Set `SOURCE` to the matching candidate tree (not `night1`); `.` below assumes a fresh in-place build. The default Finish suite accepts either reviewed Reset signature. `--reset`, `--reset-before` and `--before` are mutually exclusive; `--case` must belong to the selected mode.
+Historical replay only. Use the same x64 developer prompt and a matching build of one of the pinned candidate snapshots below (not `night1` or the current checkout). Set `SOURCE` to that snapshot before using these commands. `--reset`, `--reset-before` and `--before` are mutually exclusive; `--case` must belong to the selected mode.
 
 ```bat
-set "SOURCE=."
 python -B tests\native_recording\run.py "%SOURCE%" --configuration Debug --reset
 python -B tests\native_recording\run.py "%SOURCE%" --configuration Release --reset
 ```

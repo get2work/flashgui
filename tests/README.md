@@ -4,7 +4,7 @@ These are deterministic **CPU** regressions. The renderer cases (`draw_order`, `
 
 Other cases have their own scope and prerequisites: [gpu_tests.md](gpu_tests.md) (external-swapchain WARP cases, which do use real D3D11/D3D12 devices) and [ansi_tests.md](ansi_tests.md) (ANSI window input; also builds `ansi_jp.vcxproj`, with `/t:flashgui_tests,ansi_jp` from the root). Also see [dx11_wait_tests.md](dx11_wait_tests.md) (real-device DX11 blocking waits: `gpu_wait_host_dx11`, `gpu_wait_unload_dx11`), [lifecycle_tests.md](lifecycle_tests.md) (**scripted** failures with a fake backend, plus separate WARP lifetime cases on real devices), [stats_tests.md](stats_tests.md) (frame statistics) [owned_tests.md](owned_tests.md) (library-owned swapchain lifecycle; each case runs in a child process on a private desktop) and [owned_pixels](owned_pixels/README.md) (library-owned pixel readback through a test-only private backend variant, a separate executable). `gpu_watchdog.h`, `owned_process.h` and `desktop_batch.h` support them; all are registered in `flashgui_tests.vcxproj`.
 
-**Current `flashgui_tests` inventory:** 778 selectors, 473 requiring neither window nor device. These counts are not run results.
+**Current `flashgui_tests` inventory:** 781 selectors, 473 requiring neither window nor device. `owned_pixels` has four separate selectors. Check each executable with `--needs`; inventory is not a run result.
 
 **[December 28 integration](../docs/handoff.md#december-28-integration) (before tables and plots):** Debug passed 451 CPU cases; Release passed 446 with five Debug-heap skips. No window or device cases ran on this source.
 
@@ -45,6 +45,16 @@ The counts above predate these cases.
 <a id="rounded-selectors"></a>**Rounded quads:** `rounded_{corners,fit,borders,colors,edges,rejection,order}_{dx11,dx12}` and `rounded_parity` in [rounded_tests.cpp](rounded_tests.cpp), WARP with the debug layer. The reference counts 32 × 32 samples per pixel against the geometry. Straight edges have to match within one level of 255, arcs within 0.07 coverage, both backends within one level. They draw into textures of an application (hosted contexts), without a window or `Present`; external mode is covered by `gpu_external_*`. The same file pins two older shapes, `shape_image_{dx11,dx12}` (2 × 2 texels on 8 × 8 pixels against a bilinear reference) and `shape_line_{dx11,dx12}` (half a pixel wide), and `shape_flat_inputs` reads the interpolation modes from the DX11 bytecode, whose loss WARP does not show. `descriptor_equal_fade` checks the recorded instance. No hardware adapter.
 
 <a id="draw-batch-selectors"></a>**Draw batches and parts of an image:** [draw_batch_tests.cpp](draw_batch_tests.cpp), on a recording CPU backend, no window and no device: `draw_batch_{same,order,clips,culled,changes,shrinks,copies,ids,remove,remove_replay,remove_churn,cleared,offset,scale,resources,owners,frames,values,out_of_memory,allocations,thread}`, `image_part_values`. The oracle is the same content through the draw calls: `draw_batch_same` compares 2,000 random streams of all nine kinds byte for byte, `draw_batch_culled` calculates the coverage of `pixel.hlsl` on the CPU. `shrinks`, `out_of_memory` and `allocations` need the debug heap and skip in Release. With hosted WARP contexts ([draw_batch_pixel_tests.cpp](draw_batch_pixel_tests.cpp)), [Debug at `62802cf`](../docs/handoff.md#draw-batch-checks) passed `draw_batch_pixels_{dx11,dx12}` but failed `draw_batch_uploads_dx12`. Only `draw_batch_uploads_dx12` was rerun on Debug WARP with the fixture fix; it passed. Neither run included `image_part_pixels_{dx11,dx12}`.
+
+<a id="drawing-modes"></a>**Drawing modes:** see the [matrix and pixel checks](../docs/testing.md#drawing-mode-regressions). Select one approved case from the repository root after building the corresponding executable. Each `--case` below starts a [batch](#desktop) of one on WARP by default; these are alternatives, not a sweep.
+
+```bat
+x64\Debug\flashgui_tests.exe --case gpu_mode_parity
+x64\Debug\flashgui_tests.exe --case hosted_mode_dx11
+x64\Debug\flashgui_tests.exe --case hosted_mode_dx12
+```
+
+[External](gpu_tests.md) uses a caller-owned swapchain on both APIs. [Hosted](draw_batch_pixel_tests.cpp) uses an offscreen target; DX12 checks both ordinary recording and a native pass. For the four [owned swapchain commands](owned_pixels/README.md#build-and-run), use `owned_pixels.exe` instead. Its `pixels_hosted` means `caller_window`, not `initialize_hosted`. Only those four of these seven selectors allow [graphics-card opt-in](#graphics-card).
 
 **Private CPU helpers:** [curve_tests.cpp](curve_tests.cpp) has `curve_{reference,arcs,reversal,limits}` for device-space flattening, not tessellation or drawing. [text_units_tests.cpp](text_units_tests.cpp) has `text_units_{boundaries,mixed,malformed,indices,consumption}` for scalar boundaries, malformed input and agreement with the editor and recording renderer, not shaping or visual caret positions.
 
@@ -199,7 +209,7 @@ The other programs:
 | `native_dx12`, `native_hosted`, `native_standalone` | Never: their seam gives WARP | The same runner on top. No case is marked |
 | `native_resize`, `native_completion`, `native_upload`, `native_recording` | External cases on WARP, the others through edited copies of the library | They link the present runner instead of that of the frozen source. No case is marked |
 | `hosted_module` | Never: the DLL asks for WARP | Point 3 only, because the calls are in the DLL |
-| `owned_pixels` | **Yes**, all three cases | WARP. `card_use::may` |
+| `owned_pixels` | **Yes**, all four cases | WARP. `card_use::may` |
 | `font_initialization.py`, `retention_policy.py`, the CPU benchmarks `recording` and `conversion` | No device | - |
 | `flashgui_benchmarks`, `ab_control`, `ab_ticks` | **Yes** | **Yes, on purpose**, but only with a final `--hardware` |
 | Demos | **Yes** | Not tests. Unchanged |

@@ -1,5 +1,6 @@
 #include "hosted_dx12_cases.h"
 #include <flashgui_dx11.h>
+#include <cstdlib>
 
 // batches and parts of an image as pixels, on hosted warp contexts of both apis. the recorded cases are in draw_batch_tests.cpp
 namespace {
@@ -146,6 +147,20 @@ namespace {
 		renderer.unload_image(assets.m_icon);
 	}
 
+	template <typename t_shot>
+	void check_hosted_mode(c_context& context, const t_shot& shot) {
+		FGUI_CHECK(get_render_mode(context) == render_mode::hosted && get_render_mode() == render_mode::none);
+		FGUI_CHECK(context.get_renderer() && !context.get_window());
+		auto& renderer = *context.get_renderer();
+		const auto assets = pixel_scene::load_scene(renderer);
+		const auto immediate = shot(assets, false);
+		const auto mixed = shot(assets, true);
+		pixel_scene::check_mode_pair(immediate, mixed, pixel_scene::host);
+		renderer.unload_image(assets.m_green);
+		renderer.unload_image(assets.m_yellow);
+		renderer.unload_font(assets.m_font);
+	}
+
 	void run_dx11(void (*check)(c_renderer&, const shooter&)) {
 		c_dx11_host host;
 		const auto target = host.make_target(96, 64);
@@ -186,6 +201,78 @@ FGUI_TEST(image_part_pixels_dx11) {
 		run_dx11(check_parts);
 }
 FGUI_DX12_TEST(image_part_pixels_dx12) { run_dx12(check_parts); }
+
+FGUI_TEST(hosted_mode_dx11) {
+	if (!owned_worker("hosted_mode_dx11"))
+		return;
+	c_dx11_host host;
+	const auto target = host.make_target(96, 64);
+	c_context context;
+	FGUI_CHECK(initialize_hosted(context, host.config()));
+	check_hosted_mode(context, [&](const pixel_scene::s_assets& assets, bool mixed) {
+		host.clear(target, pixel_scene::host);
+		FGUI_CHECK(begin_frame_hosted(context, target.frame()));
+		pixel_scene::draw_mode(*context.get_renderer(), assets, mixed);
+		const auto result = end_frame_hosted(context);
+		FGUI_CHECK(result && !result.m_ticket && !result.m_uploads && !result.m_missing_draws && !result.m_dropped_instances);
+		host.check_messages();
+		return host.read(target);
+	});
+	FGUI_CHECK(shutdown_hosted(context));
+	FGUI_CHECK(get_render_mode(context) == render_mode::none);
+	host.finish();
+	std::puts("mode hosted dx11 ok");
+}
+
+FGUI_DX12_TEST(hosted_mode_dx12) {
+	c_dx12_host host;
+	const auto target = host.make_target();
+	for (const auto pass : { hosted_pass::none, hosted_pass::native }) {
+		// start cold for each pass so the native prepass has real uploads
+		c_dx12_ui ui(host);
+		ui.start();
+		ui.loose();
+		check_hosted_mode(ui.context(), [&](const pixel_scene::s_assets& assets, bool mixed) {
+			auto recording = host.record();
+			host.clear(recording, target, pixel_scene::host);
+			FGUI_CHECK(ui.begin(recording, target, pass));
+			pixel_scene::draw_mode(ui.renderer(), assets, mixed);
+			const auto uploads = mixed ? 0u : 3u; // two images and the atlas
+			if (pass == hosted_pass::native) {
+				FGUI_CHECK(ui.uploads(recording).m_uploads == uploads);
+				host.begin_pass(recording, target);
+			}
+			const auto result = ui.end();
+			if (pass == hosted_pass::native)
+				host.end_pass(recording);
+			FGUI_CHECK(result && result.m_uploads == uploads && !result.m_missing_draws && !result.m_dropped_instances);
+			host.capture(recording, target);
+			UINT64 value = 0;
+			try {
+				value = host.submit(recording);
+				FGUI_CHECK(value && value != UINT64_MAX);
+				host.wait(value);
+				const c_host_scope scope;
+				const auto completed = host.fence()->GetCompletedValue();
+				FGUI_CHECK(completed != UINT64_MAX && completed >= value);
+				FGUI_CHECK(host.device()->GetDeviceRemovedReason() == S_OK);
+			} catch (...) {
+				// unwinding would release the recording without proof of completion
+				std::fprintf(stderr, "hosted DX12 submission completion unproven\n");
+				std::fflush(stderr);
+				std::_Exit(1);
+			}
+			FGUI_CHECK(ui.submitted(ui.frame(), value));
+			host.check();
+			return host.read(recording);
+		});
+		FGUI_CHECK(ui.shutdown());
+		FGUI_CHECK(get_render_mode(ui.context()) == render_mode::none);
+	}
+	finish(host);
+	std::puts("mode hosted dx12 none ok");
+	std::puts("mode hosted dx12 native ok");
+}
 
 // the first use of an image and a font is inside of a batch, and the host has them copied before its pass
 FGUI_DX12_TEST(draw_batch_uploads_dx12) {

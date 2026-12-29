@@ -340,21 +340,30 @@ namespace fgui::tests {
 	}
 
 	void c_gpu_fixture::wait(const char* operation) {
-		const auto hr = m_queue->Signal(m_fence.Get(), ++m_value);
+		// unwinding would release resources still in flight
+		if (m_value >= UINT64_MAX - 1) {
+			std::fflush(stdout);
+			std::fprintf(stderr, "FAIL DX12 host completion (%s): fence exhausted at %llu\n", operation, m_value);
+			std::fflush(stderr);
+			std::_Exit(1);
+		}
+		const auto expected = ++m_value;
 		const auto start = GetTickCount64();
-		while (FAILED(hr) || m_fence->GetCompletedValue() < m_value) {
-			// unwinding would release resources still in flight
-			if (FAILED(hr) || GetTickCount64() - start >= timeout_ms) {
+		const auto hr = m_queue->Signal(m_fence.Get(), expected);
+		for (;;) {
+			const auto value = m_fence->GetCompletedValue();
+			const auto reason = m_dx12->GetDeviceRemovedReason();
+			if (hr != S_OK || value > expected || reason != S_OK || GetTickCount64() - start >= timeout_ms) {
 				std::fflush(stdout);
-				std::fprintf(stderr, "FAIL DX12 host completion (%s): signal=0x%08lx fence=%llu\n",
-					operation, static_cast<unsigned long>(hr), m_value);
+				std::fprintf(stderr, "FAIL DX12 host completion (%s): signal=0x%08lx fence=%llu completed=%llu removal=0x%08lx\n",
+					operation, static_cast<unsigned long>(hr), expected, value, static_cast<unsigned long>(reason));
 				std::fflush(stderr);
 				std::_Exit(1);
 			}
+			if (value == expected)
+				return;
 			Sleep(1);
 		}
-		FGUI_HR(m_dx12->GetDeviceRemovedReason());
-		FGUI_CHECK(m_fence->GetCompletedValue() != UINT64_MAX);
 	}
 
 	void c_gpu_fixture::blocked_resize() {
