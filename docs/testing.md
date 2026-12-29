@@ -102,6 +102,8 @@ Keep deterministic regressions in [`tests/`](../tests/README.md) as coverage is 
 
 ## P03 selectors
 
+For P03-003.b, run the [CPU resize controls](../tests/resize_behavior/README.md) separately from the runner. The checkout baseline expects exit 1, not a passing regression run.
+
 Identity and context binding.
 
 Run from the repository root after a locked build of `flashgui_tests` ([tests README](../tests/README.md)), one selector per call: `x64\Debug\flashgui_tests.exe --case <name>` (Release likewise), or several with `--batch FILE` ([rules](#tests-that-touch-the-desktop)). `--list` shows what is registered. Accepted results for this slice are in [resource lifetime](resource_lifetime.md#p03-lifetime-freeze). Owner identities are covered separately by `python -B tests/resource_owners.py` from x64 Native Tools (CPU only, no renderer or GPU). DX12 upload `Close`/`Reset` recording failures (P03-003.a) have private WARP controls: [tests/native_upload/README.md](../tests/native_upload/README.md).

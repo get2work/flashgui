@@ -91,6 +91,8 @@ x64\Debug\flashgui_tests.exe --case combined_latch_dx12
 
 The debug layers must be installed, otherwise a case skips (exit 3). The counts above predate these cases.
 
+[Standalone DX12 resize behavior](resize_behavior/README.md) is an opt-in CPU fixture with an intentionally red checkout baseline (P03-003.b).
+
 [P03-003.a DX12 upload recording controls](native_upload/README.md), [P03-003.b DX12 resize controls](native_resize/README.md) and [P03-001.b / P03-004 DX12 completion controls](native_completion/README.md) and [standalone-mode DX12 fault controls](native_standalone/README.md), the [DX11 call tracer](native_hosted/README.md) for refactorings of the DX11 backends and the [DX12 call tracer](native_dx12/README.md) for those of the DX12 backend are separate private WARP workers. The resize and completion controls are red for external swapchains and caller windows until later Phase 3 slices, not passing regression runs. [Retention policy controls](retention_policy.md) are a separate CPU-only simulation with no renderer or GPU.
 
 Captured-frame and clangd analysis is not a test result; see [MCP integrations](../docs/mcp.md). `runner.cpp` and `ansi_tests.cpp` have two compilation database entries because of the `FGUI_ANSI_JP` variant ([compdb](../tools/compdb/README.md#duplicate-tus)).
