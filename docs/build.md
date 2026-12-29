@@ -1,6 +1,6 @@
 # Building FlashGUI on Windows
 
-Use **Visual Studio / MSBuild, x64**, from the repository root. The normal renderer build targets the static library and the application demos. The solution now has ten x64 projects (five at the original baseline); a whole-solution build has wider scope. A 2026-12-21 locked build of `/t:flashgui_tests,ansi_jp,exe_demo,hosted_demo,flashgui_benchmarks,owned_pixels` (with `flashgui`: 7 projects), Debug and Release x64, with the existing properties below, reported 0 warnings and 0 errors; it is neither a clean nor a whole-solution build, and `dll_demo`, `injector_demo` and CMake were not part of it. Build success alone does not establish [runtime or rendering correctness](testing.md).
+Use **Visual Studio / MSBuild, x64**, from the repository root. The normal renderer build targets the static library and the application demos. The solution now has ten x64 projects (five at the original baseline); see the [clean checkout results](#clean-checkout) for all ten in Debug. A 2026-12-21 locked build of `/t:flashgui_tests,ansi_jp,exe_demo,hosted_demo,flashgui_benchmarks,owned_pixels` (with `flashgui`: 7 projects), Debug and Release x64, with the existing properties below, reported 0 warnings and 0 errors; it is neither a clean nor a whole-solution build, and `dll_demo`, `injector_demo` and CMake were not part of it. Build success alone does not establish [runtime or rendering correctness](testing.md).
 
 **Every MSBuild invocation by an agent requires the tool-level `lock: "msbuild"`**, including configuration validation, single projects, incremental builds, rebuilds and both configurations below. This is a tool parameter, **not** an MSBuild argument. If the tool cannot lock, coordinate through Core and run only one build at a time. Don't overlap IDE builds, shader generation or other writers to the same outputs. See [agent coordination](agents.md).
 
@@ -17,7 +17,7 @@ Use **Visual Studio / MSBuild, x64**, from the repository root. The normal rende
 | `exe_demo` | `exe_demo.exe` | Standalone DX12 / DX11 test card |
 | `hosted_demo` | `hosted_demo.exe` | DX12 application-owned window / swapchain examples |
 | `ui_demo` | `ui_demo.exe` | The optional UI in a library window, DX12 / DX11. x64 only, C++17, `/W4`, no precompiled header, public headers only |
-| `flashgui_tests`, `ansi_jp` | `flashgui_tests.exe`, `ansi_jp.exe` | Regression runner and its ANSI-window variant; commands in [tests/README.md](../tests/README.md). Not part of the Phase 0 evidence below. |
+| `flashgui_tests`, `ansi_jp` | `flashgui_tests.exe`, `ansi_jp.exe` | Regression runner and its ANSI-window variant; commands in [tests/README.md](../tests/README.md). Not part of the original 2026-12-21 build. |
 | `owned_pixels` | `owned_pixels.exe` | Test-only pixel readback of library-owned swapchains; compiles private copies of both backends with a test macro. See [tests/owned_pixels/README.md](../tests/owned_pixels/README.md). |
 | `flashgui_benchmarks` | `flashgui_benchmarks.exe` | Seeded workload runner, x64 only; time Release. See [benchmarks/README.md](../benchmarks/README.md). |
 | `dll_demo`, `injector_demo` | `dll_demo.dll`, `injector_demo.exe` | Existing integration and support projects, outside the renderer subset |
@@ -126,6 +126,36 @@ Core used `5886689` with seven pre-existing working-tree changes (README and int
 ```
 
 Both exited **0**. The tails of `_scratch/core-phase0/debug.log` and `release.log` each report `Build succeeded.`, `0 Warning(s)`, `0 Error(s)`. Library compilation and archiving were already up to date. This was neither a clean rebuild nor a whole-solution build. The DLL and support projects were neither built nor run; `hosted_demo` was built only. For future runs use your own `_scratch/<agent-name>/` log directory and check the actual targets, diagnostics and artifact freshness.
+
+## Clean checkout
+
+**2026-12-29 · P00-005 and P01-001.a accepted by Core.** Offline local Git clone, detached at `62802cfd56aeffcb42e6f5b4da4d8f9b88a08054`, initially clean including ignored files (415 tracked files, no previous build outputs). MSBuild 18.13.2.60702, tools 14.52.37025, SDK 10.0.26100.0. Both x64 builds exited 0 with **0 warnings and 0 errors**. Each number below is the fresh object count for a successful project with its [primary output](#solution-and-prerequisites) verified. A dash means not built.
+
+| Project | Debug solution | Release runner and dependency |
+|---|---:|---:|
+| `flashgui` | 42 | 42 |
+| `dll_demo` | 9 | — |
+| `exe_demo` | 2 | — |
+| `hosted_demo` | 3 | — |
+| `ui_demo` | 12 | — |
+| `injector_demo` | 1 | — |
+| `flashgui_tests` | 49 | 49 |
+| `ansi_jp` | 3 | — |
+| `owned_pixels` | 7 | — |
+| `flashgui_benchmarks` | 5 | — |
+| **Total** | **133** | **91** |
+
+To repeat from the repository root in `cmd.exe`, choose a fresh destination under `_scratch/`:
+
+```bat
+git clone --local --no-hardlinks --no-checkout --no-recurse-submodules . _scratch/checkout-repeat
+git -C _scratch/checkout-repeat checkout --detach 62802cfd56aeffcb42e6f5b4da4d8f9b88a08054
+git -C _scratch/checkout-repeat status --porcelain=v2 -b --ignored -uall
+```
+
+1. Confirm only detached branch metadata. Stage only the [local shim](#local-setup-with-an-existing-install) and installed `vcpkg_installed/x64-windows-static/` headers and DirectX libraries (43 include files and four libraries across `lib/` and `debug/lib/`) at matching paths in the clone. Verify byte identity.
+2. From the **clone root**, use the whole-solution Debug command above with `"/p:VcpkgInstalledDir=%CD%\vcpkg_installed" /nr:false /nologo /v:normal /clp:Summary` appended. Separately set `set "_LINK_=/CGTHREADS:4"` in a fresh prompt there and repeat with `/t:flashgui_tests /p:Configuration=Release` replacing the Debug target and configuration. Check diagnostics and output freshness before the [selected CPU cases](testing.md#checkout-runner-checks).
+3. Confirm unchanged tracked and staged inputs. Ignored local evidence: `_scratch/dec29b/checkout/report.md` and adjacent `logs/` (`clone.log`, `stage.log`, `build-Debug.log`, `build-Release.log`, `check.log`, `after.log`, input and artifact hashes). This tested installed dependencies, not restore, CMake or a hermetic build. Only the runner was executed; no demo, integration or benchmark runtime coverage.
 
 ## Source-copy build check
 

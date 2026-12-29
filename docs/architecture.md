@@ -30,7 +30,7 @@ of instanced quads. No widget runtime is required to draw. The
 | Other solution projects | `dll_demo/`, `injector_demo/` | Separate integration demonstration and supporting executable. Their lifecycle and demo-only dependencies are not part of `flashgui.lib`, its installed headers or the core architecture. No runtime validation of this integration here. |
 
 `_scratch/` is local working space, not a permanent test suite. At the audited revision
-there were no `tests/` or `benchmarks/` trees; P01 has since added untracked
+there were no `tests/` or `benchmarks/` trees; P01 has since added tracked
 `tests/` (CPU, lifecycle, WARP and `owned_pixels` runners) and `benchmarks/`
 (see [handoff](handoff.md); the test-only readback macro is private to `tests/owned_pixels`). Examples illustrate paths;
 they do not establish parity, correctness or performance.

@@ -695,7 +695,7 @@ renderer.end_layer();
 
 ### Draw batches
 
-**New, tested on a recording CPU backend, not on a graphics device yet.** A `c_draw_batch` keeps draws that stay the same over many frames. You describe
+**New.** Tested on a recording CPU backend. In [Debug hosted WARP checks](handoff.md#draw-batch-checks), the DX11 and DX12 batch pixel cases passed. The DX12 upload case passed separately after a test fixture fix. A `c_draw_batch` keeps draws that stay the same over many frames. You describe
 them once, then one call repeats them. Text is laid out only when it changes.
 
 ```cpp
@@ -1399,7 +1399,7 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
 - **Layers, text weight and metrics, `target_size`, `input`, `set_cursor` (new, tested on WARP; `set_cursor` in hidden library windows on the graphics card):** additive.
   Weight 400 is what descriptors drew before. **Migration:** rebuild every consumer, `s_text_desc` and `c_renderer` grow and
   the linker does not notice an old object file. A structured binding of `s_text_desc` stops compiling.
-- **Draw batches, parts of an image, `image_size` (new, tested on a CPU backend only):** additive. A draw without `m_source` records what it did before.
+- **[Draw batches](#draw-batches), [parts of an image](#image-parts), `image_size` (new):** additive. A draw without `m_source` records what it did before.
   **Migration:** rebuild every consumer, `s_image_desc` grows and the linker does not notice an old object file. A structured binding of `s_image_desc` stops compiling.
 - **Context (P03, implemented):** see Explicit contexts above and
   [resource lifetime](resource_lifetime.md#p03-lifetime-freeze). The default path

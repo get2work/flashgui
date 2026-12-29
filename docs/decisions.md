@@ -226,7 +226,7 @@ that exist today.
 
 ## ADR-015 — A batch keeps descriptors and converts itself again
 
-**2026-12-24 · Implemented, reviewed (pass with notes), tested on a CPU backend, no pixels yet**
+**2026-12-24 · Implemented, reviewed (pass with notes), tested on a CPU backend at that point.** See the later [hosted WARP results](handoff.md#draw-batch-checks).
 
 - **Context and options.** Large content that stays the same is laid out and converted in every frame. P05-003 asked for immutable lists that reject a replay after a change of scale, font or
   context, which leaves the repair to every program. A buffer that stays on the GPU would also save the copy, but it needs versions, fences and memory limits on both backends, and it cannot
@@ -240,6 +240,10 @@ that exist today.
   replay needs no extra lookup and repeated additions and removals do not leave a growing list of holes.
 
 ## Gate decisions
+
+### 2026-12-29 — P00 complete and P01-001 accepted
+
+Core accepted P00-005 on the [whole Debug x64 solution](build.md#clean-checkout) and P01-001.a on the [tracked runner checks](testing.md#checkout-runner-checks) in the same checkout. This closes P01-001 with its previously accepted children, not P01. The conditional P02 gate below is unchanged.
 
 ### 2026-12-21 — Phase 1 conditionally accepted for behavior-preserving P02
 

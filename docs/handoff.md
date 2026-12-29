@@ -2,6 +2,17 @@
 
 **Date:** 2026-12-21 · `5886689` plus the work committed on 2026-12-22, described below. [roadmap](roadmap.md) holds task status, [testing](testing.md) the acceptance rules, [tests/README.md](../tests/README.md) the commands. Updated 2026-12-22 for the merge in [Next steps](#next-steps) and 2026-12-23 for Phase 3 slice 1b. A line here records a run, not a guarantee for later edits. Detailed evidence lives in the linked documents and in ignored `_scratch/` (respect the no-repeat rule for the unpaced follow-up).
 
+## December 29 checkout
+
+Core accepted P00-005 (P00 complete), P01-001.a and parent P01-001 after review of the [clean checkout build](build.md#clean-checkout) and [CPU checks](testing.md#checkout-runner-checks) at `62802cf`. P01 remains open.
+
+### Draw batch checks
+
+**2026-12-29 · Debug x64, hosted WARP (Microsoft Basic Render Driver).** P05-003 remains open. Neither run covered the image atlas pixel cases, hardware or performance.
+
+- **`62802cf`:** `draw_batch_pixels_dx11` and `draw_batch_pixels_dx12` passed. `draw_batch_uploads_dx12` failed (exit 1) at `draw_batch_pixel_tests.cpp:201`. The combined assertion recorded neither the upload count nor which condition failed. Logs: `_scratch/qa-draw628/evidence/batch/`.
+- **`62802cf` plus only the [fixture fix](../tests/draw_batch_pixel_tests.cpp):** `draw_batch_uploads_dx12` alone passed on retest (1/1, exit 0). The fixture no longer loads an unused icon and separately checks for two uploads (sheet and font atlas) and zero missing items. Logs: `_scratch/dec29b/upload-check/evidence/` (`progress.txt` and `batch/draw_batch_uploads_dx12.log`).
+
 ## December 28 integration
 
 **2026-12-28: independently reviewed and checked on CPU.** This is not phase acceptance or GPU verification. On the integrated source before installation:
@@ -13,7 +24,7 @@
 
 - On `9191dd8`, visible steps 5–8 passed on WARP (seven cases). Visual checks included alpha and the transition to fullscreen. The Notes title bar and Save button changed after that run. Only a CPU preview of the redesign has been seen. The dedicated `window_show_full_dx12` case and graphics-card steps 9–10 have not run.
 - The preceding combined trial passed 443 CPU cases in Debug and 438 in Release with five debug-heap skips. Its recording gallery passed 10,043 checks per configuration. The controls trial on that source passed 41 selected Debug CPU cases.
-- **Atlas filter and test changes excluded.** The original `image_part_pixels_dx11` trial failed with a difference of 2 (limit 1). A diagnostic run with a **different fixture** failed at a clamped edge: 128 versus 126, expected 127, with no green in that pixel. The other six cases did not run. Neither result describes pixels from this integration. [Leave one transparent pixel between icons](public_api.md#image-parts) when scaling or drawing at fractional positions. Pixel comparisons on both APIs, batch uploads and card timing remain open.
+- **Atlas filter and test changes excluded.** The original `image_part_pixels_dx11` trial failed with a difference of 2 (limit 1). A diagnostic run with a **different fixture** failed at a clamped edge: 128 versus 126, expected 127, with no green in that pixel. The other six cases did not run. Neither result describes pixels from this integration. [Leave one transparent pixel between icons](public_api.md#image-parts) when scaling or drawing at fractional positions. Pixel comparisons on both APIs, batch uploads and card timing were still open at this checkpoint. See the [December 29 draw batch checks](#draw-batch-checks).
 
 ## Current state
 
@@ -33,13 +44,13 @@
 
 | Item | State |
 | --- | --- |
-| P01-001 | `.b`–`.d` accepted. `.a` open: source-copy checks only ([verify_clean](../tools/verify_clean/README.md)), not a Git checkout. |
+| P01-001 | Accepted including `.a`–`.d`; [checkout runner checks](testing.md#checkout-runner-checks) supersede the earlier source-copy limit for `.a`. |
 | P01-002 | `.a`, `.d` accepted. `.b`/`.c` open: the Japanese (CP932) case passed on 2026-12-23; no zero-ANSI-page layout, that case skips with exit 3 ([ansi_tests](../tests/ansi_tests.md)). |
 | P01-003/004 | Accepted for exact scope ([owned_pixels](../tests/owned_pixels/README.md), [gpu_tests](../tests/gpu_tests.md), [lifecycle](../tests/lifecycle_tests.md)); no native fault injection claimed. |
 | P01-005 | Experimental, open ([stats](../tests/stats_tests.md)). |
 | P01-006 | Diagnostics only. `.d` accepted narrowly; `.a`/`.c` investigation only; **`.b` NO-GO, open** (below). |
 | P01-007 | `.a`, `.d`, `.e` accepted. `.b` (PIX timing captures, debug-layer assertions) and `.c` (RenderDoc) open ([mcp](mcp.md)). |
-| P00-005 | Separate, open (whole-solution evidence). |
+| P00-005 | Accepted: all ten projects built in Debug x64, Release limited to runner and library. |
 
 ## P01-006.b
 
@@ -60,7 +71,7 @@ Frozen two-session gates and failed evidence stand: session 1 failed A/A; sessio
 
 ## Deferred (limits, not passes)
 
-A real zero-page layout (P01-002.b/c), a Git checkout (P01-001.a), PIX timing/debug-layer (P01-007.b), RenderDoc (P01-007.c), P03-001.b, P03-003, P03-004 (broader DX11 retirement) and P03-007, P00-005. Snapshot `_scratch/pre-p02` is frozen (index anchor `03a09b1da0716c383abf26551e17b40e1f66ded9de82b58959666cfa51cf8bba`).
+A real zero-page layout (P01-002.b/c), PIX timing/debug-layer (P01-007.b), RenderDoc (P01-007.c), P03-001.b, P03-003, P03-004 (broader DX11 retirement) and P03-007. Snapshot `_scratch/pre-p02` is frozen (index anchor `03a09b1da0716c383abf26551e17b40e1f66ded9de82b58959666cfa51cf8bba`).
 
 ## P03-003.b resize controls (2026-12-21)
 
@@ -133,7 +144,7 @@ With this, Core accepted slice 1b on 2026-12-23 ([accept rule](dx12_completion_d
 | 3, installed 22:03 | S2 popups and choices, S3 text and values, S4 rows, columns and resizing, S5 color and shortcuts, S6 tooltips and notices, `ui_demo` with all controls, the default look of all parts, a [test runner with one desktop](../tests/README.md#desktop) | Debug and Release: 0 warnings, all 221 `ui_*` cases without window or device passed in one tree. Of the 17 with a device, `ui_pixels_dx11` and `ui_look_dx11` have passed since; the others are compiled only |
 | 4, 2026-12-24 | Scroll bars that take no width from the content, a new default preset `azure` and quieter borders, labels closer to their controls in narrow windows, inputs keep their order from one control to another ([rule](public_api.md#ui-order)), `shortcut_pressed`, `set_mouse_capture`. [Migration](public_api.md#proposals-and-migration) | Debug and Release: 0 warnings, all 320 cases without window or device pass (Release skips one). Not looked at in a real window. `win32_mouse_capture` and the changed `ui_pixels_*` and `ui_look_*` are compiled only |
 | 5, 2026-12-24 | [Windows of the library](public_api.md#windows-of-the-library) with a description, setters, a frame of the program, fullscreen and transparency; [frame limit and slowdown](public_api.md#frame-rate-and-slowdown) ([ADR-014](decisions.md)); a failed DX12 resize is tried again; `ui_demo` uses the title, least size, frame limit and `redraw_after` instead of code of its own | Reviewed three times, PASS WITH NOTES, notes closed. Debug and Release: 0 warnings, all 378 cases without window or device pass (Release skips two), the native harnesses, CMake and the header checks build. Hidden on 2026-12-24, Debug: `window_live_*` (10, no device) and `window_chain_*` (7, WARP) passed. `ui_demo` was tried by hand on one graphics card the same day: resizing, maximizing, minimizing, frame limit, slowdown while minimized (Task Manager showed 0 % CPU and GPU), closing. **Not looked at**: own title bar, transparency, fullscreen; `window_show_*` are compiled only |
-| 6, 2026-12-24 | [Draw batches](public_api.md#draw-batches) ([ADR-015](decisions.md)): `c_draw_batch` repeats draws without laying out and converting them again; [parts of an image](public_api.md#image-parts) with `s_image_desc::m_source`; `image_size` | Reviewed, PASS WITH NOTES, notes closed. Debug and Release: 0 warnings, all 399 cases without window or device pass (Release skips five). [CPU times](performance.md#draw-batches). **No pixel has been drawn yet**: `draw_batch_pixels_*`, `draw_batch_uploads_dx12` and `image_part_pixels_*` are compiled only |
+| 6, 2026-12-24 | [Draw batches](public_api.md#draw-batches) ([ADR-015](decisions.md)): `c_draw_batch` repeats draws without laying out and converting them again; [parts of an image](public_api.md#image-parts) with `s_image_desc::m_source`; `image_size` | Reviewed, PASS WITH NOTES, notes closed. Debug and Release: 0 warnings, all 399 cases without window or device pass (Release skips five). [CPU times](performance.md#draw-batches). **At this checkpoint** (before the [December 29 checks](#draw-batch-checks)): `draw_batch_pixels_*`, `draw_batch_uploads_dx12` and `image_part_pixels_*` are compiled only |
 | 7, 2026-12-24 | A click that waits for a typed value stays with its control and row, also in a popup that closes in that frame ([rule](public_api.md#ui-order)); a drag or a held arrow key in a popup that closes is committed instead of lost; a modifier alone does not fire while a button or another key is held; titles of groups are readable on every palette whose ink is | Reviewed, PASS WITH NOTES. Notes closed, or named under [known limits](ui.md#known-limits). Debug and Release: 0 warnings, all 418 cases without window or device pass (Release skips five), the native harnesses, CMake and the header checks build. Not looked at in a real window |
 
 **The installed tree, 2026-12-23, before step 4:**
@@ -195,7 +206,7 @@ History, 2026-12-21: hosted rendering is [P17](roadmap.md#p17--hosted-rendering)
 
 Preserve `_scratch/night-reset-red/red.md`.
 
-P02-004 stays closed. [MCP-F1 to F5](mcp.md#gaps) are a separate tooling backlog. Other open items: P04-003 (physical monitor check deferred, conversion cost unverified; unchecked), P01-006.b (re-entry gate above), P01-002.b/c and P01-001.a when layouts and a checkout are available. P08-002+ remain gated.
+P02-004 stays closed. [MCP-F1 to F5](mcp.md#gaps) are a separate tooling backlog. Other open items: P04-003 (physical monitor check deferred, conversion cost unverified; unchecked), P01-006.b (re-entry gate above), P01-002.b/c when a zero-page layout is available. P08-002+ remain gated.
 
 ## File groups changed since `5886689`
 

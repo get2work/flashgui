@@ -16,7 +16,7 @@ namespace {
 		image_handle m_icon;  // the red one alone
 	};
 
-	s_assets load_assets(c_renderer& renderer) {
+	s_assets load_assets(c_renderer& renderer, bool with_icon = true) {
 		constexpr int width = columns * edge + (columns - 1) * gap;
 		std::vector<rgba> sheet(size_t(width) * edge), icon(size_t(edge) * edge);
 		for (int y = 0; y < edge; ++y) {
@@ -31,8 +31,12 @@ namespace {
 				icon[size_t(y) * edge + x] = sheet[size_t(y) * width + edge + gap + x] = color;
 			}
 		}
-		const s_assets assets{ renderer.load_image(sheet[0].data(), width, edge), renderer.load_image(icon[0].data(), edge, edge) };
-		FGUI_CHECK(assets.m_sheet && assets.m_icon);
+		s_assets assets{ renderer.load_image(sheet[0].data(), width, edge), {} };
+		FGUI_CHECK(assets.m_sheet);
+		if (with_icon) {
+			assets.m_icon = renderer.load_image(icon[0].data(), edge, edge);
+			FGUI_CHECK(assets.m_icon);
+		}
 		return assets;
 	}
 
@@ -191,14 +195,19 @@ FGUI_DX12_TEST(draw_batch_uploads_dx12) {
 	ui.start();
 	ui.loose();
 	auto& renderer = ui.renderer();
-	const auto assets = load_assets(renderer);
+	const auto assets = load_assets(renderer, false); // even an undrawn icon would be uploaded
 	c_draw_batch batch;
 	paint_every_kind(batch, assets, {});
 	auto recording = host.record();
 	host.clear(recording, target, background);
 	ui.begin(recording, target, hosted_pass::native);
 	renderer.draw_batch(batch);
-	FGUI_CHECK(ui.uploads(recording).m_uploads == 2 && !batch.missing_items()); // the sheet and the atlas
+	const auto uploads = ui.uploads(recording).m_uploads;
+	const auto missing_items = batch.missing_items();
+	if (uploads != 2 || missing_items != 0)
+		std::printf("uploads: %u, expected 2; missing items: %u, expected 0\n", uploads, missing_items);
+	FGUI_CHECK(uploads == 2); // the sheet and the atlas
+	FGUI_CHECK(missing_items == 0);
 	host.begin_pass(recording, target);
 	FGUI_CHECK(!ui.end().m_missing_draws);
 	host.end_pass(recording);
@@ -209,7 +218,6 @@ FGUI_DX12_TEST(draw_batch_uploads_dx12) {
 	const auto got = host.read(recording);
 	compare("uploads", got, host.read(show(host, ui, target, [&] { paint_every_kind(renderer, assets, {}); })), 96, 64);
 	renderer.unload_image(assets.m_sheet);
-	renderer.unload_image(assets.m_icon);
 	ui.shutdown();
 	finish(host);
 }
