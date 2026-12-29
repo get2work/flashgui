@@ -341,6 +341,43 @@ namespace {
 		c_gpu_fixture gpu(api);
 		gpu.attach();
 		FGUI_CHECK(get_render_mode() == render_mode::external);
+		s_path_mesh mesh;
+		FGUI_CHECK(fill_path({ { { 8, 20 }, { 24, 20 }, { 24, 24 }, { 8, 24 } } }, fill_rule::nonzero, mesh));
+		release_swapchain_buffers();
+		gpu.resize(96, 64, 2, DXGI_FORMAT_R8G8B8A8_UNORM);
+		if (api == gpu_api::dx11) {
+			const auto set_client = [hwnd = window->handle](int width, int height) {
+				FGUI_CHECK(SetWindowPos(hwnd, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER));
+				RECT rect{};
+				FGUI_CHECK(GetClientRect(hwnd, &rect) && rect.right == width && rect.bottom == height);
+				FGUI_CHECK(!IsWindowVisible(hwnd));
+			};
+			set_client(0, 0);
+			FGUI_CHECK(!recreate_swapchain_buffers());
+			set_client(96, 64);
+			gpu.clear();
+		}
+
+		render->begin_frame();
+		const auto backend = s_backend_access::get(render.get());
+		if (api == gpu_api::dx11)
+			FGUI_CHECK(backend->get_width() == 0 && backend->get_height() == 0);
+		else
+			FGUI_CHECK(backend->get_width() == 96 && backend->get_height() == 64);
+		FGUI_CHECK(!is_device_lost() && backend->frame_result().m_recording == frame_recording::skipped);
+		FGUI_CHECK(!render->draw_path(mesh, { 1, 0, 1 }));
+		FGUI_CHECK(!render->draw_local_path(mesh, { 1, 0, 1 }));
+		FGUI_CHECK(s_backend_access::draws(*render).upload_bytes() == 0);
+		if (api == gpu_api::dx11)
+			render->draw_quad({ 0, 0 }, { 96, 64 }, opaque);
+		render->end_frame();
+		const auto& skipped = backend->frame_result();
+		FGUI_CHECK(skipped.m_recording == frame_recording::skipped);
+		FGUI_CHECK(!skipped.m_issued && !skipped.m_signal_error && skipped.m_present == frame_present::not_attempted);
+		if (api == gpu_api::dx11)
+			untouched(gpu);
+		FGUI_CHECK(recreate_swapchain_buffers());
+
 		const auto assets = pixel_scene::load_scene(*render);
 		const auto frame = [&](bool mixed) {
 			gpu.clear();

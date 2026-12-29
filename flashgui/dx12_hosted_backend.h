@@ -7,6 +7,7 @@
 #include "include/flashgui_dx12.h"
 
 namespace fgui {
+	struct s_dx12_draw_upload;
 
 	// records into the host's lists and submits, signals, waits for and closes nothing. what a list refers to stays until the
 	// host's report or its fence says that the list is done, also past this object: see s_custody_entry
@@ -100,10 +101,10 @@ namespace fgui {
 		void release_texture(uint32_t texture, uint32_t slot, const c_hosted_uploads::s_released& released) noexcept;
 		void log_unreported() noexcept;
 
-		size_t reserve_instances(size_t count, s_frame_stats* stats) noexcept; // how many fit
+		void reserve_instances(s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept;
 		void prepare_copies(const s_draw_list& draws, s_copies& copies) noexcept;
 		void record_copies(ID3D12GraphicsCommandList* list, const s_copies& copies) noexcept;
-		void record_draws(const s_draw_list& list, size_t count, D3D12_GPU_VIRTUAL_ADDRESS instances, s_frame_stats* stats) noexcept;
+		void record_draws(const s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept;
 
 		const s_context_config m_config;
 		s_custody_entry* m_custody = nullptr; // from the end of initialize until shutdown

@@ -1,9 +1,11 @@
 #pragma once
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 #include <DirectXMath.h>
 
+#include "drawing.h"
 #include "handles.h"
 #include "vec2.h"
 
@@ -54,20 +56,53 @@ namespace fgui {
 		}
 	};
 
-	// a run of instances sharing one texture and scissor
+	// a run of quads, or one paint instance for an indexed triangle list
 	struct s_draw_cmd {
 		texture_handle texture = 0;
 		s_rect scissor;
 		uint32_t first_instance = 0;
 		uint32_t instance_count = 0;
+		uint32_t first_index = 0;
+		uint32_t index_count = 0;
 	};
 
-	// one frame of draws: a single instance stream in submission order, split into commands only where the texture or scissor changes
+	// commands in paint order, indices absolute within vertices
 	struct s_draw_list {
 		std::vector<s_shape_instance> instances;
 		std::vector<s_draw_cmd> cmds;
+		std::vector<s_pointf> vertices;
+		std::vector<uint32_t> indices;
 
-		// texture 0 means untextured: those shapes never sample, so they join whatever texture the current command binds
+		/*
+		* @brief Packed upload offsets and total size in bytes, SIZE_MAX if beyond the 32-bit buffer limit.
+		*/
+		size_t vertex_offset() const noexcept { return byte_end(0, instances.size(), sizeof(s_shape_instance)); }
+		size_t index_offset() const noexcept { return byte_end(vertex_offset(), vertices.size(), sizeof(s_pointf)); }
+		size_t upload_bytes() const noexcept { return byte_end(index_offset(), indices.size(), sizeof(uint32_t)); }
+
+		/*
+		* @brief Check the index range before replay. Ordinary commands use the backend's unit quad.
+		*/
+		bool valid_indices(const s_draw_cmd& draw) const noexcept {
+			if (!draw.index_count)
+				return !draw.first_index;
+			if (draw.texture || draw.instance_count != 1 || draw.first_instance >= instances.size() ||
+				draw.first_index % 3 || draw.index_count % 3 || draw.first_index > indices.size() ||
+				draw.index_count > indices.size() - draw.first_index || upload_bytes() == SIZE_MAX)
+				return false;
+
+			const auto& paint = instances[draw.first_instance];
+			if (paint.shape_type != 9 || paint.pos.x != 0.f || paint.pos.y != 0.f ||
+				paint.size.x != 1.f || paint.size.y != 1.f || paint.rotation != 0.f)
+				return false;
+			const size_t end = size_t(draw.first_index) + draw.index_count;
+			for (size_t i = draw.first_index; i < end; ++i)
+				if (indices[i] >= vertices.size())
+					return false;
+			return true;
+		}
+
+		// untextured quads never sample, so they can join a run with any texture
 		void push(const s_shape_instance& instance, texture_handle texture, const s_rect& scissor) {
 			open_command(texture, scissor);
 			instances.push_back(instance);
@@ -89,15 +124,26 @@ namespace fgui {
 		void clear() {
 			instances.clear();
 			cmds.clear();
+			vertices.clear();
+			indices.clear();
 		}
 
 	private:
-		void open_command(texture_handle texture, const s_rect& scissor) {
-			if (!cmds.empty() && cmds.back().scissor == scissor && cmds.back().texture == 0)
-				cmds.back().texture = texture;
+		static constexpr size_t byte_end(size_t offset, size_t count, size_t stride) noexcept {
+			if (offset > UINT32_MAX || count > (UINT32_MAX - offset) / stride)
+				return SIZE_MAX;
+			return offset + count * stride;
+		}
 
-			if (cmds.empty() || cmds.back().scissor != scissor || (texture != 0 && cmds.back().texture != texture))
-				cmds.push_back({ texture, scissor, static_cast<uint32_t>(instances.size()), 0 });
+		void open_command(texture_handle texture, const s_rect& scissor) {
+			if (!cmds.empty() && !cmds.back().index_count && cmds.back().scissor == scissor) {
+				auto& last = cmds.back();
+				if (!last.texture)
+					last.texture = texture;
+				if (!texture || last.texture == texture)
+					return;
+			}
+			cmds.push_back({ texture, scissor, static_cast<uint32_t>(instances.size()), 0 });
 		}
 	};
 }

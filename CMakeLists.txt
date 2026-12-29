@@ -31,6 +31,7 @@ add_library(flashgui STATIC
     flashgui/dx12_custody.cpp
     flashgui/dx12_hosted_backend.cpp
     flashgui/dx12_pipeline.cpp
+    flashgui/effects.cpp
     flashgui/flashgui.cpp
     flashgui/fonts.cpp
     flashgui/frame_pacer.cpp
@@ -38,6 +39,7 @@ add_library(flashgui STATIC
     flashgui/image_decoder.cpp
     flashgui/input.cpp
     flashgui/pch.cpp
+    flashgui/preview.cpp
     flashgui/renderer.cpp
     flashgui/text_layout.cpp
     flashgui/win32_input.cpp
@@ -138,6 +140,7 @@ if(FLASHGUI_BUILD_EXAMPLES)
         ui_demo/page_choices.cpp
         ui_demo/page_color.cpp
         ui_demo/page_example.cpp
+        ui_demo/page_graphics.cpp
         ui_demo/page_layout.cpp
         ui_demo/page_notices.cpp
         ui_demo/page_popups.cpp

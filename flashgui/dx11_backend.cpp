@@ -273,11 +273,11 @@ void c_dx11_backend::submit(const s_draw_list& list) {
 	auto stats = frame_stats();
 	if (stats)
 		stats->m_dropped_instances += count;
-	if (!m_recording || count == 0 || count > (UINT_MAX / sizeof(s_shape_instance)))
+	if (!m_recording || count == 0)
 		return;
 
-	const size_t bytes = count * sizeof(s_shape_instance);
-	if (!prepare_instances(bytes) || frame_failed(upload_buffer(m_deferred.Get(), m_instances.Get(), list.instances.data(), bytes), "upload the instances"))
+	const size_t bytes = list.upload_bytes();
+	if (!prepare_instances(bytes) || frame_failed(upload_buffer(m_deferred.Get(), list), "upload the instances"))
 		return;
 
 	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
@@ -440,7 +440,8 @@ void c_dx11_backend::release_resources() {
 void c_dx11_backend::resize(uint32_t width, uint32_t height) {
 	abandon_frame();
 	set_target_size({});
-	m_targets_released = false;
+	if (m_owned_swapchain)
+		m_targets_released = false;
 	if (!m_swapchain || m_device_lost)
 		return;
 
@@ -452,8 +453,10 @@ void c_dx11_backend::resize(uint32_t width, uint32_t height) {
 
 	ComPtr<ID3D11RenderTargetView> target;
 	s_target_size size;
-	if (!frame_failed(make_target(target, size), "refresh the back buffer view"))
+	if (!frame_failed(make_target(target, size), "refresh the back buffer view") && !size.empty()) {
 		set_target_size(size);
+		m_targets_released = false;
+	}
 }
 
 void c_dx11_backend::wait_for_gpu() {

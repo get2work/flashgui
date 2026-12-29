@@ -14,6 +14,7 @@
 #include "frame_pacing.h"
 #include "frame_stats.h"
 #include "handles.h"
+#include "path.h"
 #include "vec2.h"
 
 namespace fgui {
@@ -63,7 +64,7 @@ namespace fgui {
 
 		/*
 		* @param scale - target pixels per logical unit, 0.25 through 8 inclusive.
-		* @brief Render thread only. Apply at the next begin_frame to descriptors and float clips only.
+		* @brief Render thread only. Apply at the next begin_frame to descriptors, local paths and float clips.
 		* @return false for an invalid scale, leaving the previous request intact.
 		*/
 		bool set_dpi_scale(float scale) noexcept;
@@ -158,7 +159,7 @@ namespace fgui {
 
 		/*
 		* @param child - applied before the enclosing transform. Each frame and layer starts at identity.
-		* @brief Render thread only. Only draw_local_triangle_desc and client_to_local use this stack, never clips.
+		* @brief Render thread only. Only draw_local_triangle_desc, draw_local_path and client_to_local use this stack, never clips.
 		* @return false outside a drawable frame or for an invalid child, product or inverse. No push then or on allocation failure.
 		*/
 		bool push_local_transform(const s_affine2d& child);
@@ -174,6 +175,17 @@ namespace fgui {
 		void draw_local_triangle_desc(const s_triangle_desc& desc);
 
 		/*
+		* @param mesh - clockwise triangles with exact vertex bounds, as from fill_path or stroke_path. Copied during the call.
+		* @param color - straight RGBA for the whole mesh. No snapping or analytic antialiasing.
+		* @brief draw_path uses device pixels. draw_local_path applies the local transform and DPI to logical vertices.
+		* Input and device coordinates are limited to +/-2097152. Both use the current layer and root scissor.
+		* @return false without recording for invalid or collapsed geometry, invalid color, no drawable frame,
+		* an empty clip, upload overflow or allocation failure.
+		*/
+		bool draw_path(const s_path_mesh& mesh, const s_color& color);
+		bool draw_local_path(const s_path_mesh& mesh, const s_color& color);
+
+		/*
 		* @param client - raw client pixels as for client_to_logical, without draw snapping.
 		* @param out - receives the local point on success. The caller tests the shape.
 		* @return false outside a drawable frame or its current half-open device scissor, or on conversion failure.
@@ -182,7 +194,7 @@ namespace fgui {
 
 		/*
 		* @param desc - a live image from this renderer, directed bounds, straight tint and optionally a part of the image.
-		* @brief Draw the image or that part, mirrored on each reversed axis.
+		* @brief Mirror on each reversed axis before rotating clockwise about the snapped centre. Nonfinite angles are ignored with the draw.
 		*/
 		void draw_image_desc(const s_image_desc& desc);
 
@@ -360,7 +372,8 @@ namespace fgui {
 			text_quad			= 5,
 			triangle			= 6,
 			image_quad			= 7,
-			rounded_quad		= 8
+			rounded_quad		= 8,
+			indexed_path		= 9 // unit transform, no vertex margin and full coverage in the pixel shader's fallback
 		};
 
 		c_renderer(std::unique_ptr<c_backend> backend, c_window* target, c_input& source, s_context_config config);
@@ -371,6 +384,7 @@ namespace fgui {
 		size_t local_root() const noexcept;
 		void push_instance(const s_shape_instance& instance, texture_handle texture = 0);
 		void record_box(shape_type type, s_rectf bounds, const s_color& color, pixel_snap snap, float width, float rotation);
+		bool record_path(const s_path_mesh& mesh, const s_color& color, double scale, const s_affine2d* local);
 		void start_run(uint32_t order);
 
 		// what changed since the last draw, or everything for another renderer or scale
@@ -391,6 +405,7 @@ namespace fgui {
 
 		// immediate mode, rebuilt every frame and handed to the backend in end_frame
 		s_draw_list m_draw_list;
+		std::vector<s_pointf> m_path_points; // transformed vertices until the whole mesh passes validation
 
 		// skips drawing and submission during resize, quarantine or interrupted cleanup
 		bool m_skip_frame = false;
@@ -427,6 +442,7 @@ namespace fgui {
 		};
 		std::vector<s_layer_run> m_layer_runs; // since the first layer or the last merge
 		std::vector<s_draw_cmd> m_merged_cmds; // changes places with the draw list's
+		std::vector<uint32_t> m_joined_paths; // redundant paint instances after sorting
 
 		uint32_t m_frame_count = 0; // Total frame count this second
 		int m_fps = 0; // FPS value

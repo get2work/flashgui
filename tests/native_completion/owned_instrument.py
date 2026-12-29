@@ -215,10 +215,12 @@ def instrument(source, work):
 	if pipeline:
 		replay = read(lib / 'dx12_pipeline.h')
 		_census(replay, _draws)
+		args = 'indexed ? draw.index_count : 6, draw_count, draw.first_index' if 'struct s_dx12_draw_upload {' in replay else '6, draw_count, 0'
+		call = f'\n\t\t\tlist->DrawIndexedInstanced({args}, 0, draw.first_instance);\n'
 		files['dx12_pipeline.h'] = _edit(replay, [
 			('#pragma once', '#pragma once\n#include "owned_probe.h"'),
 			('list->SetGraphicsRootDescriptorTable(1, srv);', 'list->SetGraphicsRootDescriptorTable(1, @table(texture, srv));'),
-			('list->DrawIndexedInstanced(6,', '@draw(list, draw_count);\n\t\t\tlist->DrawIndexedInstanced(6,'),
+			(call, '\n\t\t\t@draw(list, draw_count);' + call),
 		])
 	if merged:
 		# both include the slot, so they have to be compiled with the same private copy

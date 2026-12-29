@@ -94,6 +94,14 @@ def merge(changes):
 def edit(text, name, changes, before=True, merged=False, pipeline=False, budget=False):
 	code = re.sub(r'//.*', '', text)
 	checks = (census if before else budget_census if budget else pipeline_census if pipeline else merged_census if merged else candidate_census).get(name, {})
+	if name == 'dx12_pipeline.h' and pipeline and not before:
+		indexed = 'struct s_dx12_draw_upload {' in code
+		args = 'indexed ? draw.index_count : 6, draw_count, draw.first_index' if indexed else '6, draw_count, 0'
+		if code.count(f'\n\t\t\tlist->DrawIndexedInstanced({args}, 0, draw.first_instance);\n') != 1:
+			raise ValueError('expected one pipeline draw')
+		if indexed:
+			# the old instance_count parameter comment also contained the word list
+			checks = checks | {'list': 7}
 	for word, count in checks.items():
 		actual = len(re.findall(fr'\b{word}\b', code))
 		if actual != count:

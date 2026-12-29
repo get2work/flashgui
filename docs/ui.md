@@ -6,7 +6,7 @@ variables, and a program that does not include it links none of it.
 **Status: in development.** Tested mainly with a recording backend, on a graphics device only in part
 ([what has run](testing.md#ui-cases)). The new [keyed tables](#keyed-tables) and [plots](#plots) have recording checks only. Every name and signature is in the
 [public API](public_api.md#ui) and in [ui.h](../flashgui/include/flashgui/ui.h);
-[ui_demo](../ui_demo/gallery.h) shows all controls. The examples assume C++17, a Unicode build and static linking as in
+[ui_demo](../ui_demo/gallery.h) shows all controls. On [Graphics](../ui_demo/page_graphics.cpp), tilt the indexed landscape over a gradient and shadow, or drag the knot to orbit, Shift-drag to pan and hover to identify a face. The effects and model preview produce CPU images, not GPU render targets. The examples assume C++17, a Unicode build and static linking as in
 [build](build.md). Functions such as `save` are yours.
 
 - [A settings window](#a-settings-window) · [Inside your own renderer](#inside-your-own-renderer) · [Frame rules](#frame-rules)
@@ -887,7 +887,7 @@ Measure from the content origin in logical units, **not** from the flow cursor. 
 (the first cell before any flow child). Reserve room separately with `space` or `item`: manual placement takes no cell
 and adds no measured extent. Scroll, clipping, disabled state, ID scopes and popup routing still apply.
 
-Call the behavior even when scrolled out. Draw at `item.m_bounds` only if `item.m_visible`. The host can skip events
+Call the behavior even when scrolled out. Draw at `item.m_bounds` only if `item.m_visible`. Before `ui.end_frame`, `ui.event_owned(item, i)` checks whether event `i` in `c_input::events()` went to this frame's enabled `item` or `item_at` result, including a captured release outside its bounds. For a drag, use `ui.next_pointer_event(item, cursor, event)` until false before `ui.end_frame`, starting `cursor` at zero per enabled item and frame. Unlike a current input index, this includes delayed events first. Handle mouse down, move and up in client pixels and stop dragging on `cancel` (shared loss or the item's non-repeating Escape press). See [Graphics](../ui_demo/page_graphics.cpp). The host can skip events
 for which `ui.event_used(i)` is true. See the draggable, keyboard-adjustable meter in [Values](../ui_demo/page_values.cpp).
 
 ## Batches and icons

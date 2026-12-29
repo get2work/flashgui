@@ -3,6 +3,7 @@
 #include "owned_process.h"
 #include "pixel_scene.h"
 #include <flashgui_dx12.h>
+#include <flashgui/preview.h>
 #include "../flashgui/dx12_backend.h"
 #include "../flashgui/resources.h"
 #include "unpaced.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <sstream>
 
@@ -35,7 +37,7 @@ namespace {
 	constexpr rgba blue{ 0, 0, 255, 255 };
 	constexpr UINT queue_signal = 14, enum_adapter_by_preference = 29;
 
-	// every case runs in a child on a private desktop
+	// every combination macro case runs in a child on a private desktop
 #define FGUI_COMBINATION_TEST(name) \
 	static void name##_worker(); \
 	FGUI_TEST(name) { if (owned_worker(#name)) name##_worker(); } \
@@ -733,4 +735,145 @@ FGUI_COMBINATION_TEST(combined_interleaved_dx11) {
 	app.check_state("shutdown");
 	app.m_host.check_counters();
 	app.m_host.finish();
+}
+
+namespace {
+	s_preview_mesh preview_square() {
+		return {
+			{ { -1, -1, 0, 0, 1 }, { 1, -1, 0, 1, 1 }, { 1, 1, 0, 1, 0 }, { -1, 1, 0, 0, 0 } },
+			{ 0, 1, 2, 0, 2, 3 }, 2, 2,
+			{ 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128 }
+		};
+	}
+}
+
+FGUI_TEST(preview_camera) {
+	const auto mesh = preview_square();
+	c_model_preview front, other;
+	s_preview_camera camera;
+	camera.m_cull_back_faces = true;
+	FGUI_CHECK(front.render(mesh, camera, 100, 100));
+	FGUI_CHECK(front.rgba().size() == 40000 && front.rgba()[3] == 0);
+	const auto texel = [&](int x, int y) { return front.rgba().data() + 4 * (y * 100 + x); };
+	const auto* tl = texel(30, 30);
+	FGUI_CHECK(tl[0] > 128 && tl[0] < 255 && !tl[1] && !tl[2] && tl[3] == 255);
+	FGUI_CHECK(texel(70, 30)[1] == tl[0] && texel(30, 70)[2] == tl[0] && texel(70, 70)[3] == 255);
+	FGUI_CHECK(front.pick(30, 30) == 1u && front.pick(70, 70) == 0u && !front.pick(1, 1));
+	FGUI_CHECK(front.pick(30, 30, { 30, 30, 31, 31 }) == 1u);
+	FGUI_CHECK(!front.pick(30, 30, { 0, 0, 30, 80 }) && !front.pick(30, 30, { 0, 0, 80, 30 }));
+	FGUI_CHECK(!front.pick(-1, 20) && !front.pick(100, 20) && !front.pick(70, 100));
+	for (int x = 22; x < 78; ++x)
+		FGUI_CHECK(front.pick(x, 99 - x)); // no cracks along the diagonal
+
+	camera.m_yaw = 3.14159265f;
+	FGUI_CHECK(other.render(mesh, camera, 100, 100) && !other.pick(70, 30));
+	camera.m_cull_back_faces = false;
+	FGUI_CHECK(other.render(mesh, camera, 100, 100) && other.pick(70, 30) == 1u);
+	camera = {};
+	camera.m_pitch = 1.57079633f;
+	FGUI_CHECK(other.render(mesh, camera, 100, 100) && !other.pick(70, 30));
+	camera = {};
+	camera.m_zoom = 0.5f;
+	camera.m_pan_x = 50;
+	camera.m_pan_y = 20;
+	FGUI_CHECK(other.render(mesh, camera, 120, 100) && !other.pick(60, 50) && other.pick(119, 80) == 0u);
+	FGUI_CHECK(!other.pick(90, 70) && !other.pick(120, 80));
+	other.clear();
+	FGUI_CHECK(!other.pick(119, 80) && other.rgba().empty() && !other.width() && !other.height());
+	FGUI_CHECK(front.pick(70, 70) == 0u && texel(30, 30) == tl);
+}
+
+FGUI_TEST(preview_depth) {
+	s_preview_mesh mesh;
+	mesh.m_vertices = {
+		{ -1, -1, -1 }, { 1, -1, 1 }, { 0, 1, 0 },
+		{ -1, -1, 0, 1 }, { 1, -1, 0, 1 }, { 0, 1, 0, 1 }
+	};
+	mesh.m_indices = { 0, 1, 2, 3, 4, 5, 2, 0, 1 };
+	mesh.m_texture_width = 2;
+	mesh.m_texture_height = 1;
+	mesh.m_rgba = { 255, 0, 0, 255, 0, 0, 255, 255 };
+	c_model_preview view;
+	for (bool ortho : { false, true }) {
+		s_preview_camera camera;
+		camera.m_orthographic = ortho;
+		FGUI_CHECK(view.render(mesh, camera, 100, 100));
+		FGUI_CHECK(view.pick(40, 58) == 1u && view.pick(60, 58) == 0u);
+		FGUI_CHECK(view.rgba()[4 * 5840 + 2] && view.rgba()[4 * 5860]);
+		FGUI_CHECK(bool(view.pick(78, 78)) == !ortho);
+	}
+	s_preview_camera edge_on;
+	edge_on.m_yaw = .78539816f;
+	FGUI_CHECK(view.render(mesh, edge_on, 100, 100) && view.pick(58, 58) == 1u);
+	mesh.m_rgba[3] = 127;
+	FGUI_CHECK(view.render(mesh, {}, 100, 100) && view.pick(60, 58) == 1u && !view.pick(78, 78));
+	FGUI_CHECK(!view.rgba()[4 * 5860] && view.rgba()[4 * 5860 + 2]);
+	mesh.m_rgba[3] = 255;
+	mesh.m_indices = { 3, 4, 5, 0, 1, 2 };
+	FGUI_CHECK(view.render(mesh, {}, 100, 100) && view.pick(60, 58) == 1u && view.pick(40, 58) == 0u);
+
+	// at positive x the tilted face samples the right texel; affine UVs would still sample the left
+	mesh.m_vertices[1].m_u = 1;
+	mesh.m_vertices[2].m_u = .5f;
+	FGUI_CHECK(view.render(mesh, {}, 100, 100) && view.pick(51, 58) == 1u);
+	FGUI_CHECK(!view.rgba()[4 * 5851] && view.rgba()[4 * 5851 + 2]);
+}
+
+FGUI_TEST(preview_limits) {
+	c_model_preview view;
+	auto mesh = preview_square();
+	FGUI_CHECK(view.render(mesh, {}, 64, 64) && view.pick(32, 32));
+	FGUI_CHECK(!view.render(mesh, {}, 0, 64) && !view.pick(32, 32) && view.rgba().empty());
+	FGUI_CHECK(!view.render(mesh, {}, 1025, 1) && !view.render(mesh, {}, 1, UINT32_MAX));
+	s_preview_camera camera;
+	camera.m_zoom = 0;
+	FGUI_CHECK(!view.render(mesh, camera, 64, 64));
+	camera.m_zoom = 16;
+	camera.m_pan_x = 16384;
+	FGUI_CHECK(view.render(mesh, camera, 64, 64) && !view.pick(30, 30));
+	camera.m_pitch = std::numeric_limits<float>::infinity();
+	FGUI_CHECK(!view.render(mesh, camera, 64, 64));
+	mesh.m_vertices[1].m_v = std::numeric_limits<float>::infinity();
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh.m_vertices[1].m_v = 1;
+	mesh.m_texture_width = UINT32_MAX;
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh.m_texture_width = 2;
+	mesh.m_rgba.pop_back();
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh = preview_square();
+	mesh.m_indices.back() = 4;
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh.m_indices.pop_back();
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh = preview_square();
+	mesh.m_vertices.back().m_y = 1000001.f;
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh.m_vertices.back().m_y = std::numeric_limits<float>::quiet_NaN();
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh = preview_square();
+	mesh.m_vertices.resize(s_preview_mesh::max_vertices + 1);
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh = preview_square();
+	mesh.m_indices.resize(3 * (s_preview_mesh::max_faces + 1));
+	FGUI_CHECK(!view.render(mesh, {}, 64, 64));
+	mesh.m_indices.clear();
+	for (int i = 0; i < 65; ++i)
+		mesh.m_indices.insert(mesh.m_indices.end(), { 0, 1, 2 });
+	FGUI_CHECK(!view.render(mesh, {}, 1024, 1024) && !view.width() && view.rgba().capacity() < 1024 * 1024);
+	FGUI_CHECK(view.render(mesh, {}, 64, 64) && view.pick(40, 40) == 0u);
+}
+
+FGUI_TEST(preview_obj) {
+	const std::string points = "# triangle\r\nv 99 -1 2e0\nv 101 -1 2\nv 100 1 2\nvt 0 .75\n";
+	s_preview_mesh mesh;
+	FGUI_CHECK(parse_preview_obj(points + "f 1/1 2/1 3/1 # face", mesh));
+	FGUI_CHECK(mesh.m_vertices.size() == 3 && mesh.m_vertices[0].m_v == 0.25f);
+	for (const char* bad : { "f 0 2 3", "f 1 2 4", "f 1 2 3 1", "f 1/1 2/2 3/1", "f 1//1 2 3", "f -1 2 3",
+		"f 4294967297 2 3", "v 1 nan 0\nf 1 2 3", "f 1 2 3\nmtllib a", "f 1 2 3\n#\xff" })
+		FGUI_CHECK(!parse_preview_obj(points + bad, mesh));
+	FGUI_CHECK(!parse_preview_obj(std::string(4 * 1024 * 1024 + 1, ' '), mesh));
+	c_model_preview view;
+	FGUI_CHECK(view.render(mesh, {}, 64, 64) && view.pick(32, 32) == 0u);
+	FGUI_CHECK(parse_preview_obj(points + "f 1 2 3", mesh) && mesh.m_vertices[0].m_v == 0.f);
 }

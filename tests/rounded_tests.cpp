@@ -1,6 +1,7 @@
 #include "hosted_dx12_cases.h"
 #include "../flashgui/shaders/dx11_shaders.h"
 #include <d3dcompiler.h>
+#include <flashgui/effects.h>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -62,6 +63,119 @@ namespace {
 			return false;
 		}
 	};
+
+	rgba texel(const s_effect_image& image, uint32_t x, uint32_t y) {
+		FGUI_CHECK(x < image.m_width && y < image.m_height);
+		FGUI_CHECK(image.m_pixels.size() == size_t(image.m_width) * image.m_height * 4);
+		const auto p = image.m_pixels.data() + (size_t(y) * image.m_width + x) * 4;
+		return { p[0], p[1], p[2], p[3] };
+	}
+
+	FGUI_TEST(effect_gradients) {
+		const std::vector<s_gradient_stop> stops{
+			{ 0, { 1, 0, 0, .25f } }, { .5f, { 0, 0, 1, .75f } },
+			{ .5f, { 0, 1, 0 } }, { 1, { 1, 0, 1, 0 } }
+		};
+		s_effect_image image;
+		FGUI_CHECK(linear_gradient(5, 2, { .5f, .5f }, { 4.5f, .5f }, stops, image));
+		FGUI_CHECK((texel(image, 0, 0) == rgba{ 255, 0, 0, 64 }));
+		FGUI_CHECK((texel(image, 1, 1) == rgba{ 64, 0, 191, 128 }));
+		FGUI_CHECK((texel(image, 2, 1) == rgba{ 0, 255, 0, 255 }));
+		FGUI_CHECK((texel(image, 3, 0) == rgba{ 0, 255, 0, 128 }));
+		FGUI_CHECK(texel(image, 4, 0) == transparent);
+		FGUI_CHECK(linear_gradient(4, 4, { 2.5f, 2.5f }, { .5f, .5f }, stops, image));
+		FGUI_CHECK((texel(image, 2, 1) == rgba{ 64, 0, 191, 128 }));
+		FGUI_CHECK((texel(image, 3, 3) == rgba{ 255, 0, 0, 64 }));
+		FGUI_CHECK(radial_gradient(9, 9, { 4.5f, 4.5f }, 4, stops, image));
+		FGUI_CHECK((texel(image, 4, 4) == rgba{ 255, 0, 0, 64 }));
+		FGUI_CHECK((texel(image, 4, 2) == rgba{ 0, 255, 0, 255 }));
+		FGUI_CHECK((texel(image, 7, 4) == rgba{ 0, 255, 0, 128 }));
+		FGUI_CHECK(texel(image, 0, 0) == transparent);
+	}
+
+	FGUI_TEST(effect_blur) {
+		s_effect_image image{ 3, 1, { 255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 128 }, 3, -2 };
+		const auto before = image.m_pixels.data();
+		FGUI_CHECK(blur_image(image, 0, image));
+		FGUI_CHECK(before == image.m_pixels.data() && (texel(image, 1, 0) == rgba{ 0, 255, 0, 0 }));
+		FGUI_CHECK(blur_image(image, 1, image));
+		FGUI_CHECK(image.m_width == 5 && image.m_height == 3 && image.m_origin_x == 2 && image.m_origin_y == -3);
+		FGUI_CHECK((texel(image, 0, 0) == rgba{ 255, 0, 0, 16 }));
+		FGUI_CHECK((texel(image, 1, 1) == rgba{ 255, 0, 0, 64 }));
+		FGUI_CHECK((texel(image, 2, 1) == rgba{ 170, 0, 85, 48 }));
+		FGUI_CHECK((texel(image, 4, 2) == rgba{ 0, 0, 255, 8 }));
+
+		// equal weights, with an exact half-step in both color and alpha
+		image = { 1, 3, { 255, 0, 0, 254, 0, 255, 0, 0, 0, 0, 255, 254 } };
+		FGUI_CHECK(blur_image(image, 1, image));
+		FGUI_CHECK((texel(image, 1, 2) == rgba{ 128, 0, 128, 64 }));
+		FGUI_CHECK((texel(image, 1, 4) == rgba{ 0, 0, 255, 32 }));
+
+		constexpr auto r = s_effect_image::max_radius, side = 2 * r + 1;
+		image = { side, side, std::vector<uint8_t>(side * side * 4, 255) };
+		FGUI_CHECK(blur_image(image, r, image));
+		FGUI_CHECK(texel(image, 2 * r, 2 * r) == fgui::tests::pixel_scene::white && texel(image, 0, 0) == transparent);
+	}
+
+	FGUI_TEST(effect_shadow) {
+		const s_effect_image source{ 1, 1, { 255, 0, 0, 128 }, 5, -7 };
+		s_effect_image image;
+		FGUI_CHECK(drop_shadow(source, 1, -2, 2, { 0, 1, 0, .5f }, image));
+		FGUI_CHECK(image.m_width == 4 && image.m_height == 4 && image.m_origin_x == 2 && image.m_origin_y == -7);
+		FGUI_CHECK((texel(image, 3, 0) == rgba{ 255, 0, 0, 128 }));
+		FGUI_CHECK((texel(image, 1, 2) == rgba{ 0, 255, 0, 16 }));
+		FGUI_CHECK((texel(image, 0, 3) == rgba{ 0, 255, 0, 4 }));
+		FGUI_CHECK(texel(image, 3, 3) == transparent);
+		FGUI_CHECK(drop_shadow(source, 0, 0, 0, { 0, 0, 1 }, image));
+		FGUI_CHECK((texel(image, 0, 0) == rgba{ 170, 0, 85, 192 }));
+		FGUI_CHECK(drop_shadow(source, 8, 9, -4, { 0, 1, 1, 0 }, image));
+		FGUI_CHECK(image.m_pixels == source.m_pixels && image.m_origin_x == 5 && image.m_origin_y == -7);
+	}
+
+	FGUI_TEST(effect_masks) {
+		s_effect_image image{ 2, 2, { 1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 200 }, -1, 4 };
+		s_effect_image mask{ 1, 2, { 255, 255, 255, 128, 0, 0, 0, 255 }, 0, 5 };
+		FGUI_CHECK(mask_image(image, mask, image));
+		FGUI_CHECK(image.m_origin_x == -1 && image.m_origin_y == 4);
+		FGUI_CHECK(texel(image, 0, 0)[3] == 0 && texel(image, 1, 0)[3] == 0 && texel(image, 0, 1)[3] == 0);
+		FGUI_CHECK((texel(image, 1, 1) == rgba{ 10, 11, 12, 100 }));
+		FGUI_CHECK(mask_image(image, mask, mask));
+		FGUI_CHECK((texel(mask, 1, 1) == rgba{ 10, 11, 12, 50 }));
+		FGUI_CHECK(mask_image(mask, mask, mask));
+		FGUI_CHECK((texel(mask, 1, 1) == rgba{ 10, 11, 12, 10 }));
+	}
+
+	FGUI_TEST(effect_bounds) {
+		const auto nan = std::numeric_limits<float>::quiet_NaN();
+		const s_effect_image source{ 1, 1, { 1, 2, 3, 4 }, 5, -7 };
+		auto out = source;
+		const std::vector<s_gradient_stop> stops{ { 0, {} }, { 1, {} } };
+		FGUI_CHECK(!linear_gradient(0, 1, {}, { 1, 0 }, stops, out));
+		FGUI_CHECK(!linear_gradient(1, 1, {}, {}, stops, out));
+		FGUI_CHECK(!linear_gradient(1, 1, {}, { nan, 1 }, stops, out));
+		FGUI_CHECK(!radial_gradient(1, 1, {}, 0, stops, out));
+		FGUI_CHECK(!radial_gradient(1, 1, {}, 1, {}, out));
+		FGUI_CHECK(!radial_gradient(UINT32_MAX, UINT32_MAX, {}, 1, stops, out));
+		FGUI_CHECK(!radial_gradient(1, 1, {}, 1, { stops[1], stops[0] }, out));
+		FGUI_CHECK(!radial_gradient(1, 1, {}, 1, { stops[0], { nan, {} } }, out));
+		FGUI_CHECK(!radial_gradient(1, 1, {}, 1, { stops[0], { 1, { 0, 2, 1 } } }, out));
+		FGUI_CHECK(!radial_gradient(1, 1, {}, 1, std::vector<s_gradient_stop>(257), out));
+		FGUI_CHECK(!radial_gradient(4096, 1025, {}, 1, stops, out));
+		FGUI_CHECK(!blur_image(source, 129, out));
+		FGUI_CHECK(!drop_shadow(source, 1, INT32_MIN, INT32_MAX, {}, out));
+		FGUI_CHECK(!drop_shadow(source, 0, 2048, -2048, {}, out));
+		FGUI_CHECK(!drop_shadow(source, 1, 0, 0, { 0, 0, 0, nan }, out));
+		auto bad = source;
+		bad.m_origin_x = INT32_MIN;
+		FGUI_CHECK(!blur_image(bad, 1, out));
+		bad.m_origin_x = INT32_MAX;
+		FGUI_CHECK(!mask_image(source, bad, out));
+		bad = source;
+		bad.m_pixels.pop_back();
+		FGUI_CHECK(!mask_image(source, bad, out) && !blur_image(bad, 0, out));
+		FGUI_CHECK(out.m_pixels == source.m_pixels && out.m_width == 1 && out.m_height == 1);
+		FGUI_CHECK(out.m_origin_x == 5 && out.m_origin_y == -7);
+	}
 
 	// draws into a texture of the application, so these cases need neither a window nor Present
 	class c_stage {

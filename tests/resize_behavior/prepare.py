@@ -14,7 +14,7 @@ configurations = ('Debug', 'Release')
 
 # Whole inputs, including the code between extracted spans. Only checkout CRLF is normalized.
 baseline = {
-	'dx12_backend.cpp': '2c56fadfd5b838e316b3cf887484bc1267ab26199e118f4e32635bb614337df9',
+	'dx12_backend.cpp': '555f56e2425bbfdfb2d56593292c9bf6b2c5aa4bcc466edce35386a0d7485e6b',
 	'dx12_backend.h': '7e0f04acefd51c2f1e881817c9ff552d3161a5db3b16aac745913756dbf58c48',
 	'flashgui.cpp': '57faa8219d2d4d72b895f7f6a588c072b1497968af3d03feef09c8fdced2c0c4',
 	'backend.h': '92f07b2eb4697388fda023236592e19f7b1bf9115ed574810aaff54017ec142e',
@@ -24,7 +24,7 @@ baseline = {
 	'include/flashgui/handles.h': 'aca12146a0e328722a2aa0cb02730923a82a73c5619d4ac358b37f7d1fc0b9dd',
 	'include/flashgui/window.h': '1915b1248621c1d7aead13158773e2333707046d721dda066a3a0bd06b243be1',
 	'window.cpp': '0c9f026822afb423e8cb1dc0f33426e9066c6cbc24b462e06bf84b1a2d72d482',
-	'renderer.cpp': '6dd865b020a0c7bda3c43deb2ca6cb5c264a2d2cbd1542c257efe31df2a7e80d',
+	'renderer.cpp': '3293d641d16667c0fe88243a112b04142d664ac17a4d0ead7def0d48165783b5',
 	'tests/runner.cpp': 'b43fc86c4638b832a66643bac0c494c26dbf91a14f796c22cf6287e86641239e',
 }
 v2 = {

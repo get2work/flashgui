@@ -671,9 +671,68 @@ const s_ui_output& c_ui_context::output() const noexcept { return m_state->m_out
 const s_ui_stats& c_ui_context::stats() const noexcept { return m_state->m_stats; }
 c_renderer& c_ui_context::renderer() const noexcept { return *m_state->m_renderer; }
 
+static const s_ui_event* routed_event(const s_ui_state& state, size_t index) noexcept {
+	if (state.m_first_event > state.m_events.size() || index >= state.m_events.size() - state.m_first_event)
+		return nullptr;
+	return &state.m_events[state.m_first_event + index];
+}
+
 bool c_ui_context::event_used(size_t index) const noexcept {
+	const auto* event = routed_event(*m_state, index);
+	return event && event->m_owner != ui_nobody;
+}
+
+static bool accepts_events(const s_ui_state& state, const s_ui_item& item) noexcept {
+	if (!state.m_in_frame || !state.m_input || state.m_input_frame != state.m_input->get_frame())
+		return false;
+	if (!item.m_enabled || !item.m_id || item.m_id == ui_used)
+		return false;
+
+	// routing used the last frame; the item may be gone or disabled now
+	for (auto it = state.m_records.rbegin(); it != state.m_records.rend(); ++it)
+		if (it->m_id == item.m_id)
+			return (it->m_flags & record_enabled) != 0;
+	return false;
+}
+
+bool c_ui_context::event_owned(const s_ui_item& item, size_t index) const noexcept {
 	const auto& state = *m_state;
-	return index < state.m_events.size() - state.m_first_event && state.m_events[index + state.m_first_event].m_owner != ui_nobody;
+	const auto* event = routed_event(state, index);
+	if (!event || event->m_owner != item.m_id || !accepts_events(state, item))
+		return false;
+	const auto& input = state.m_input->events();
+	return index < input.m_count && event->m_input.m_type == input.m_data[index].m_type;
+}
+
+bool c_ui_context::next_pointer_event(const s_ui_item& item, size_t& cursor, s_input_event& out) const noexcept {
+	const auto& state = *m_state;
+	if (cursor >= state.m_events.size() || !accepts_events(state, item))
+		return false;
+	while (cursor < state.m_events.size()) {
+		const auto& event = state.m_events[cursor++];
+		const auto& input = event.m_input;
+		const auto type = input.m_type;
+		if (type != input_event_type::cancel && (event.m_owner != item.m_id || event.m_password))
+			continue;
+		switch (type) {
+		case input_event_type::mouse_down:
+		case input_event_type::mouse_move:
+		case input_event_type::mouse_up:
+		case input_event_type::cancel:
+			out = input;
+			return true;
+		case input_event_type::key_down:
+			if (input.m_key != VK_ESCAPE || input.m_repeat)
+				continue;
+			out = input;
+			out.m_type = input_event_type::cancel;
+			out.m_key = 0;
+			return true;
+		default:
+			break;
+		}
+	}
+	return false;
 }
 
 s_ui_problem c_ui_context::problem(size_t index) const noexcept {

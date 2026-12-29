@@ -7,6 +7,7 @@
     <ClCompile Include="page_choices.cpp" />
     <ClCompile Include="page_color.cpp" />
     <ClCompile Include="page_example.cpp" />
+    <ClCompile Include="page_graphics.cpp" />
     <ClCompile Include="page_layout.cpp" />
     <ClCompile Include="page_notices.cpp" />
     <ClCompile Include="page_popups.cpp" />

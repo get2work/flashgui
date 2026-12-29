@@ -17,6 +17,7 @@
 // serialize every call with the renderer it draws through. every text and list is read during its call only, temporaries are fine
 namespace fgui {
 	class c_renderer;
+	struct s_input_event;
 	struct s_ui_state;
 
 	/*
@@ -442,6 +443,21 @@ namespace fgui {
 		* @return true if the ui took the event, so the host should ignore it. Valid from begin_frame on.
 		*/
 		bool event_used(size_t index) const noexcept;
+
+		/*
+		* @param item - from item or item_at in this frame.
+		* @param index - in c_input::events(), as for event_used.
+		* @return true only for events routed to this enabled item, including a captured release outside it. Call before end_frame.
+		*/
+		bool event_owned(const s_ui_item& item, size_t index) const noexcept;
+
+		/*
+		* @param item - enabled item in this frame, before end_frame.
+		* @param cursor - start at zero per item and frame. Advances over delayed input first.
+		* @param out - owned mouse down, move or up in client pixels, or cancel (shared loss or this item's Escape).
+		* @return false when no more events match.
+		*/
+		bool next_pointer_event(const s_ui_item& item, size_t& cursor, s_input_event& out) const noexcept;
 
 		const s_ui_stats& stats() const noexcept;
 		s_ui_problem problem(size_t index) const noexcept; // below both m_problem_count and 8

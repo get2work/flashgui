@@ -34,6 +34,7 @@ void c_dx11_pipeline::create_pipeline() {
 		{ "TEXCOORD", 7, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, offsetof(s_shape_instance, uv),                D3D11_INPUT_PER_INSTANCE_DATA, 1 },
 		{ "TEXCOORD", 8, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, offsetof(s_shape_instance, params),            D3D11_INPUT_PER_INSTANCE_DATA, 1 }
 	};
+	static_assert(sizeof(s_pointf) == 2 * sizeof(float) && offsetof(s_pointf, m_y) == sizeof(float));
 	static_assert(sizeof(s_shape_instance) == 76, "input layout must match the instance stream");
 	throw_on_failure(m_device->CreateInputLayout(layout, _countof(layout), dx11_quad_vs, sizeof(dx11_quad_vs), &m_input_layout), "create the instance input layout");
 
@@ -112,20 +113,33 @@ HRESULT c_dx11_pipeline::upload_texture(texture_handle slot, UINT width, UINT he
 	return m_device->CreateShaderResourceView(texture.Get(), nullptr, &m_textures[slot]);
 }
 
-HRESULT c_dx11_pipeline::upload_buffer(ID3D11DeviceContext* context, ID3D11Buffer* buffer, const void* data, size_t bytes) {
+template <typename fn>
+static HRESULT write_discard(ID3D11DeviceContext* context, ID3D11Buffer* buffer, fn write) {
 	D3D11_MAPPED_SUBRESOURCE mapped{};
 	HRESULT hr = context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
 	if (SUCCEEDED(hr)) {
-		memcpy(mapped.pData, data, bytes);
+		write(static_cast<uint8_t*>(mapped.pData));
 		context->Unmap(buffer, 0);
 	}
 	return hr;
 }
 
+HRESULT c_dx11_pipeline::upload_buffer(ID3D11DeviceContext* context, const s_draw_list& list) {
+	return write_discard(context, m_instances.Get(), [&list](uint8_t* dest) noexcept {
+		memcpy(dest, list.instances.data(), list.vertex_offset());
+		if (!list.vertices.empty())
+			memcpy(dest + list.vertex_offset(), list.vertices.data(), list.vertices.size() * sizeof(s_pointf));
+		if (!list.indices.empty())
+			memcpy(dest + list.index_offset(), list.indices.data(), list.indices.size() * sizeof(uint32_t));
+	});
+}
+
 HRESULT c_dx11_pipeline::upload_projection(ID3D11DeviceContext* context, UINT width, UINT height) {
 	DirectX::XMFLOAT4X4 projection;
 	DirectX::XMStoreFloat4x4(&projection, DirectX::XMMatrixOrthographicOffCenterLH(0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 0.f, 1.f));
-	return upload_buffer(context, m_projection.Get(), &projection, sizeof(projection));
+	return write_discard(context, m_projection.Get(), [&projection](uint8_t* dest) noexcept {
+		memcpy(dest, &projection, sizeof(projection));
+	});
 }
 
 void c_dx11_pipeline::bind(ID3D11DeviceContext* context, ID3D11RenderTargetView* target, UINT width, UINT height, s_frame_stats* stats) {
@@ -149,13 +163,15 @@ void c_dx11_pipeline::bind(ID3D11DeviceContext* context, ID3D11RenderTargetView*
 }
 
 HRESULT c_dx11_pipeline::reserve_instances(size_t bytes, s_frame_stats* stats) {
+	if (bytes == SIZE_MAX)
+		return E_OUTOFMEMORY;
 	if (bytes <= m_instance_bytes)
 		return S_OK;
 
 	const size_t grown = (std::max)(size_t(64 * 1024), size_t(m_instance_bytes) * 2);
 	const UINT capacity = static_cast<UINT>((std::max)(bytes, (std::min)(grown, size_t(UINT_MAX))));
 	ComPtr<ID3D11Buffer> buffer;
-	const HRESULT hr = make_buffer(m_device.Get(), D3D11_BIND_VERTEX_BUFFER, capacity, nullptr, &buffer);
+	const HRESULT hr = make_buffer(m_device.Get(), D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER, capacity, nullptr, &buffer);
 	if (FAILED(hr))
 		return hr;
 
@@ -173,6 +189,7 @@ void c_dx11_pipeline::replay(ID3D11DeviceContext* context, const s_draw_list& li
 	const UINT offsets[] = { 0, 0 };
 	context->IASetVertexBuffers(0, _countof(buffers), buffers, strides, offsets);
 
+	bool bound_indexed = false;
 	ID3D11ShaderResourceView* bound_texture = nullptr;
 	s_rect bound_scissor{};
 	const s_rect full{ 0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height) };
@@ -180,6 +197,20 @@ void c_dx11_pipeline::replay(ID3D11DeviceContext* context, const s_draw_list& li
 		const s_rect scissor = draw.scissor.intersect(full);
 		if (draw.instance_count == 0 || draw.first_instance >= count || scissor.empty())
 			continue;
+
+		const bool indexed = draw.index_count != 0;
+		if (!list.valid_indices(draw))
+			continue;
+		if (indexed != bound_indexed) {
+			ID3D11Buffer* vertices = indexed ? m_instances.Get() : m_quad_vertices.Get();
+			const UINT offset = indexed ? static_cast<UINT>(list.vertex_offset()) : 0;
+			context->IASetVertexBuffers(0, 1, &vertices, strides, &offset);
+			if (indexed)
+				context->IASetIndexBuffer(m_instances.Get(), DXGI_FORMAT_R32_UINT, static_cast<UINT>(list.index_offset()));
+			else
+				context->IASetIndexBuffer(m_quad_indices.Get(), DXGI_FORMAT_R16_UINT, 0);
+			bound_indexed = indexed;
+		}
 
 		const bool dead = draw.texture >= m_textures.size() || !m_textures[draw.texture];
 		ID3D11ShaderResourceView* texture = m_textures[dead ? transparent_texture : draw.texture].Get();
@@ -197,7 +228,7 @@ void c_dx11_pipeline::replay(ID3D11DeviceContext* context, const s_draw_list& li
 				++stats->m_scissor_sets;
 		}
 		const UINT draw_count = static_cast<UINT>((std::min)(size_t(draw.instance_count), count - draw.first_instance));
-		context->DrawIndexedInstanced(6, draw_count, 0, 0, draw.first_instance);
+		context->DrawIndexedInstanced(indexed ? draw.index_count : 6, draw_count, draw.first_index, 0, draw.first_instance);
 		if (stats) {
 			++stats->m_draw_calls;
 			stats->m_drawn_instances += draw_count;

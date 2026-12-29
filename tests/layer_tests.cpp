@@ -1,5 +1,6 @@
 #include "hosted_dx12_cases.h"
 #include <flashgui_dx11.h>
+#include <flashgui/path.h>
 #include "../flashgui/backend.h"
 #include "../flashgui/resources.h"
 #include "unpaced.h"
@@ -23,7 +24,9 @@ namespace {
 	public:
 		explicit c_recorder(std::vector<s_draw_list>& frames) : m_frames(frames) {}
 
-		void begin_frame() override {}
+		void begin_frame() override {
+			m_frame_result.m_recording = mode() == render_mode::hosted ? frame_recording::recording : frame_recording::skipped;
+		}
 		void submit(const s_draw_list& list) override { m_frames.push_back(list); }
 		void end_frame() override {}
 		void abandon_frame() override {}
@@ -40,13 +43,14 @@ namespace {
 		void shutdown() override {}
 		uint32_t get_width() const override { return m_empty ? 0 : 160; }
 		uint32_t get_height() const override { return m_empty ? 0 : 100; }
-		bool is_device_lost() const override { return false; }
+		bool is_device_lost() const override { return m_lost; }
 		void set_vsync(bool) override {}
 
 		void stop(bool stopped) { m_stopped = m_uploads_stopped = stopped; }
 
 		uint32_t m_uploads = 0;
 		bool m_empty = false;
+		bool m_lost = false;
 
 	private:
 		std::vector<s_draw_list>& m_frames;
@@ -84,7 +88,8 @@ namespace {
 
 	bool same_commands(const s_draw_list& a, const s_draw_list& b) {
 		return std::equal(a.cmds.begin(), a.cmds.end(), b.cmds.begin(), b.cmds.end(), [](const s_draw_cmd& x, const s_draw_cmd& y) {
-			return x.texture == y.texture && x.scissor == y.scissor && x.first_instance == y.first_instance && x.instance_count == y.instance_count;
+			return x.texture == y.texture && x.scissor == y.scissor && x.first_instance == y.first_instance && x.instance_count == y.instance_count &&
+				x.first_index == y.first_index && x.index_count == y.index_count;
 		});
 	}
 
@@ -615,6 +620,318 @@ FGUI_TEST(layer_out_of_memory) {
 	}
 #else
 	FGUI_SKIP("refused allocations need the debug heap");
+#endif
+}
+
+namespace {
+	s_path_mesh path_triangle() {
+		return { { { 1, 2 }, { 5, 2 }, { 1, 7 } }, { 0, 1, 2 }, s_rectf::from_edges(1, 2, 5, 7) };
+	}
+}
+
+FGUI_TEST(layer_path_order) {
+	static_assert(sizeof(s_shape_instance) == 76);
+	c_layer_fixture fixture;
+	auto& r = fixture.m_renderer;
+	auto mesh = path_triangle();
+	const s_color tint{ 1, .25f, .5f, .5f };
+	r.set_frame_stats(true);
+	r.begin_frame();
+	fixture.draw(1, 1);
+	FGUI_CHECK(r.draw_path(mesh, tint));
+	mesh.m_vertices[1].m_x = mesh.m_bounds.m_right = 6;
+	FGUI_CHECK(r.draw_path(mesh, tint));
+	FGUI_CHECK(r.draw_path(mesh, { 1, .25f, .5f, .25f }));
+	fixture.draw(2);
+	fixture.draw(3, 2);
+	FGUI_CHECK(r.draw_path(mesh, tint));
+	r.push_clip_rect({ 1, 1 }, { 3, 3 });
+	FGUI_CHECK(r.draw_path(mesh, tint));
+	r.push_clip_rect_f({});
+	FGUI_CHECK(!r.draw_path(mesh, tint) && !r.draw_local_path(mesh, tint));
+	r.pop_clip_rect();
+	r.pop_clip_rect();
+	fixture.draw(4, 1);
+	const auto& list = fixture.end();
+	const auto& cmds = list.cmds;
+	const s_rect clip{ 1, 1, 4, 4 };
+	FGUI_CHECK(cmds.size() == 7 && list.instances.size() == 8 && list.vertices.size() == 15 && list.indices.size() == 15);
+	FGUI_CHECK(cmds[0].texture == fixture.m_textures[0] && !cmds[0].index_count && cmds[0].instance_count == 1);
+	FGUI_CHECK(cmds[1].first_index == 0 && cmds[1].index_count == 6 && cmds[1].first_instance == 1);
+	FGUI_CHECK(cmds[2].first_index == 6 && cmds[2].index_count == 3 && list.instances.at(cmds[2].first_instance).clr.w == .25f);
+	FGUI_CHECK(cmds[3].texture == fixture.m_textures[1] && !cmds[3].index_count && cmds[3].instance_count == 2);
+	FGUI_CHECK(cmds[4].first_index == 9 && cmds[4].scissor == whole && cmds[5].first_index == 12 && cmds[5].scissor == clip);
+	FGUI_CHECK(cmds[6].texture == fixture.m_textures[0] && cmds[6].first_instance == 7 && !cmds[6].index_count);
+	for (const auto& cmd : cmds) {
+		if (!cmd.index_count) continue;
+		const auto& instance = list.instances.at(cmd.first_instance);
+		FGUI_CHECK(cmd.instance_count == 1 && !cmd.texture && instance.shape_type == 9 && !instance.rotation);
+		FGUI_CHECK(!instance.pos.x && !instance.pos.y && instance.size.x == 1 && instance.size.y == 1);
+		FGUI_CHECK(instance.clr.x == 1 && instance.clr.y == .25f && instance.clr.z == .5f);
+	}
+	FGUI_CHECK(list.instances[1].clr.w == .5f && list.vertices[1].m_x == 5 && list.vertices[4].m_x == 6);
+	for (size_t i = 0; i < list.indices.size(); ++i)
+		FGUI_CHECK(list.indices[i] == i);
+	FGUI_CHECK(list.vertex_offset() == 8 * 76 && list.index_offset() == 8 * 76 + 15 * 8 && list.upload_bytes() == 8 * 76 + 15 * 12);
+	const auto& empty = s_backend_access::draws(r);
+	s_frame_stats stats{};
+	FGUI_CHECK(r.get_frame_stats(stats) && stats.m_commands == 7 && stats.m_instances == 8 && !empty.upload_bytes());
+	FGUI_CHECK(stats.m_draw_list_capacity_bytes == empty.instances.capacity() * sizeof(s_shape_instance) + empty.cmds.capacity() * sizeof(s_draw_cmd) +
+		empty.vertices.capacity() * sizeof(s_pointf) + empty.indices.capacity() * sizeof(uint32_t));
+}
+
+FGUI_TEST(layer_path_merge) {
+	c_layer_fixture fixture;
+	auto& r = fixture.m_renderer;
+	const auto mesh = path_triangle();
+	r.begin_frame();
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	r.begin_layer(2);
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	r.begin_layer(2);
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	r.end_layer();
+	fixture.draw(12, 1);
+	r.end_layer();
+	r.begin_layer(1);
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	r.end_layer();
+	r.merge_layers();
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	fixture.draw(13);
+	const auto& list = fixture.end();
+	FGUI_CHECK(list.instances.size() == 6 && list.cmds.size() == 6);
+	const auto& cmds = list.cmds;
+	FGUI_CHECK(cmds[0].first_index == 0 && cmds[0].index_count == 3 && cmds[0].first_instance == 0);
+	FGUI_CHECK(cmds[1].first_index == 9 && cmds[1].index_count == 3 && cmds[1].first_instance == 3);
+	FGUI_CHECK(cmds[2].first_index == 3 && cmds[2].index_count == 6 && cmds[2].first_instance == 1);
+	FGUI_CHECK(cmds[3].first_instance == 2 && cmds[3].texture == fixture.m_textures[0]);
+	FGUI_CHECK(cmds[4].first_index == 12 && cmds[4].first_instance == 4 && cmds[4].index_count == 3);
+	FGUI_CHECK(tags(list) == std::vector<int>({ 0, 0, 0, 12, 0, 13 }));
+
+	r.begin_frame();
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	r.begin_layer(3);
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	r.merge_layers();
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	r.end_layer();
+	fixture.draw(8);
+	const auto& next = fixture.end();
+	FGUI_CHECK(next.cmds.size() == 4 && next.cmds[0].index_count == 6 && next.cmds[2].first_index == 6);
+	FGUI_CHECK(tags(next) == std::vector<int>({ 0, 8, 0 }));
+}
+
+FGUI_TEST(layer_path_local) {
+	c_layer_fixture fixture;
+	auto& r = fixture.m_renderer;
+	const auto mesh = path_triangle();
+	FGUI_CHECK(!r.draw_path(mesh, {}) && !r.draw_local_path(mesh, {}));
+	FGUI_CHECK(r.set_dpi_scale(2));
+	r.begin_frame();
+	FGUI_CHECK(r.set_dpi_scale(3));
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(20, 10)));
+	FGUI_CHECK(r.push_local_transform(s_affine2d::scale(-2, 1)));
+	FGUI_CHECK(r.draw_path(mesh, {}) && r.draw_local_path(mesh, {}));
+	r.begin_layer(1);
+	FGUI_CHECK(r.draw_local_path(mesh, {}));
+	r.end_layer();
+	FGUI_CHECK(r.push_local_transform(s_affine2d::rotation(1.5707963267948966)));
+	FGUI_CHECK(r.draw_local_path(mesh, {}));
+	const auto& list = fixture.end();
+	const auto& v = list.vertices;
+	FGUI_CHECK(v.size() == 12 && v[0].m_x == 1 && v[0].m_y == 2);
+	FGUI_CHECK(v[3].m_x == 36 && v[3].m_y == 24 && v[4].m_x == 20 && v[5].m_y == 34);
+	FGUI_CHECK(v[6].m_x == 2 && v[6].m_y == 4 && v[9].m_x == 48 && v[9].m_y == 22);
+	FGUI_CHECK(list.indices == std::vector<uint32_t>({ 0, 1, 2, 3, 5, 4, 6, 7, 8, 9, 11, 10 }));
+	FGUI_CHECK(list.cmds[0].index_count == 6 && list.cmds.at(1).first_index == 9 && list.cmds.at(2).first_index == 6);
+	for (int forgotten = 0; forgotten < 2; ++forgotten) {
+		r.begin_frame();
+		r.begin_layer(4);
+		FGUI_CHECK(r.draw_local_path(mesh, {}));
+		if (!forgotten) r.abandon_frame();
+		r.begin_frame();
+		fixture.draw(2);
+		const auto& clean = fixture.end();
+		FGUI_CHECK(clean.vertices.empty() && clean.indices.empty() && clean.upload_bytes() == sizeof(s_shape_instance));
+	}
+	s_path_mesh taper;
+	FGUI_CHECK(fill_path({ { { 16, 0 }, { 32, 0 }, { 0x1p-60f, 16 }, { 0, 16 } } }, fill_rule::nonzero, taper));
+	FGUI_CHECK(taper.m_indices.size() == 6);
+	r.begin_frame();
+	FGUI_CHECK(r.draw_path(taper, {}));
+	FGUI_CHECK(r.push_local_transform(s_affine2d::scale(-1, 1)) && r.draw_local_path(taper, {}));
+	std::swap(taper.m_indices[4], taper.m_indices[5]);
+	FGUI_CHECK(!r.draw_path(taper, {}) && !r.draw_local_path(taper, {}));
+	const auto& tapered = fixture.end();
+	FGUI_CHECK(tapered.indices == std::vector<uint32_t>({ 0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6 }));
+
+	s_path_mesh slant{ { { 1, 1 }, { 0, 0 }, { 0x1p-60f, 0x1p-61f } }, { 0, 1, 2 }, s_rectf::from_edges(0, 0, 1, 1) };
+	r.begin_frame();
+	FGUI_CHECK(r.draw_path(slant, {}));
+	std::swap(slant.m_indices[1], slant.m_indices[2]);
+	FGUI_CHECK(!r.draw_path(slant, {}));
+	slant.m_vertices.back().m_y = 0x1p-60f;
+	FGUI_CHECK(!r.draw_path(slant, {}));
+	FGUI_CHECK(fixture.end().indices.size() == 3);
+
+	auto& backend = fixture.backend();
+	backend.set_mode(render_mode::external);
+	r.begin_frame();
+	FGUI_CHECK(backend.get_width() && backend.get_height() && backend.frame_result().m_recording == frame_recording::skipped);
+	FGUI_CHECK(!r.draw_path(mesh, {}) && !r.draw_local_path(mesh, {}));
+	FGUI_CHECK(!s_backend_access::draws(r).upload_bytes());
+	r.end_frame();
+	backend.set_mode(render_mode::hosted);
+	r.begin_frame();
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	const auto bytes = s_backend_access::draws(r).upload_bytes();
+	backend.m_lost = true;
+	FGUI_CHECK(!r.draw_path(mesh, {}) && !r.draw_local_path(mesh, {}));
+	FGUI_CHECK(s_backend_access::draws(r).upload_bytes() == bytes);
+	r.abandon_frame();
+	backend.m_lost = false;
+	backend.set_mode(render_mode::none);
+	backend.stop(true);
+	r.begin_frame();
+	FGUI_CHECK(!r.draw_path(mesh, {}) && !r.draw_local_path(mesh, {}));
+	r.end_frame();
+}
+
+FGUI_TEST(layer_path_invalid) {
+	c_layer_fixture fixture;
+	auto& r = fixture.m_renderer;
+	s_path_mesh mesh;
+	FGUI_CHECK(fill_path({ { { 0, 0 }, { 5, 0 }, { 5, 4 }, { 0, 4 } } }, fill_rule::nonzero, mesh));
+	r.begin_frame();
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	const auto& list = s_backend_access::draws(r);
+	const auto before = list;
+	const auto reject = [&](const s_path_mesh& bad) {
+		FGUI_CHECK(!r.draw_path(bad, {}) && !r.draw_local_path(bad, {}));
+	};
+	reject({});
+	auto bad = mesh;
+	bad.m_indices.pop_back();
+	reject(bad);
+	bad = mesh;
+	bad.m_indices.back() = 4;
+	reject(bad);
+	bad.m_indices.back() = 0;
+	reject(bad);
+	bad = mesh;
+	std::swap(bad.m_indices[4], bad.m_indices[5]);
+	reject(bad);
+	bad = mesh;
+	bad.m_vertices.back().m_y = std::numeric_limits<float>::infinity();
+	reject(bad);
+	bad = mesh;
+	bad.m_bounds.m_left = -1;
+	reject(bad);
+	bad = mesh;
+	bad.m_vertices.push_back({ std::numeric_limits<float>::quiet_NaN(), 0 });
+	reject(bad);
+	bad = path_triangle();
+	bad.m_vertices[1].m_x = bad.m_bounds.m_right = 2097153;
+	reject(bad);
+	bad = mesh;
+	bad.m_vertices.resize(s_path_mesh::max_vertices + 1);
+	reject(bad);
+	bad = mesh;
+	bad.m_indices.resize(s_path_mesh::max_indices + 3);
+	reject(bad);
+	FGUI_CHECK(!r.draw_path(mesh, { 1, 0, 0, 2 }) && !r.draw_local_path(mesh, { 0, std::numeric_limits<float>::quiet_NaN(), 1 }));
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(2097152, 0)) && !r.draw_local_path(mesh, {}));
+	r.pop_local_transform();
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(1000000, 0)));
+	bad = mesh;
+	bad.m_vertices.back().m_x = 4.999f;
+	FGUI_CHECK(!r.draw_local_path(bad, {}));
+	const s_path_mesh thin{ { { 0, 0 }, { .03f, 1 }, { .035f, 2 } }, { 0, 1, 2 }, s_rectf::from_edges(0, 0, .035f, 2) };
+	FGUI_CHECK(!r.draw_local_path(thin, {})); // packing would reverse the winding
+	FGUI_CHECK(same_commands(before, list) && list.indices == before.indices && list.instances.size() == 1 && list.vertices.size() == 4);
+	FGUI_CHECK(r.draw_path(mesh, {}));
+	FGUI_CHECK(fixture.end().cmds.at(0).index_count == 12);
+}
+
+FGUI_TEST(layer_path_ranges) {
+	c_layer_fixture fixture;
+	auto& r = fixture.m_renderer;
+	r.begin_frame();
+	fixture.draw(1);
+	FGUI_CHECK(r.draw_path(path_triangle(), {}) && r.draw_path(path_triangle(), { 1, 0, 0 }));
+	auto list = fixture.end();
+	for (const auto& cmd : list.cmds)
+		FGUI_CHECK(list.valid_indices(cmd));
+	auto plain = list.cmds.at(0);
+	plain.first_index = 1;
+	FGUI_CHECK(!list.valid_indices(plain));
+	const auto path = list.cmds.at(2);
+	auto bad = path;
+	bad.first_instance = UINT32_MAX;
+	FGUI_CHECK(!list.valid_indices(bad));
+	bad = path;
+	bad.instance_count = 2;
+	FGUI_CHECK(!list.valid_indices(bad));
+	bad = path;
+	bad.texture = fixture.m_textures[1];
+	FGUI_CHECK(!list.valid_indices(bad));
+	bad = path;
+	bad.first_instance = 0;
+	FGUI_CHECK(!list.valid_indices(bad));
+	bad = path;
+	for (auto count : { 0u, 1u, 2u, 6u, UINT32_MAX }) {
+		bad.index_count = count;
+		FGUI_CHECK(!list.valid_indices(bad));
+	}
+	bad = path;
+	for (auto first : { 1u, 6u, UINT32_MAX }) {
+		bad.first_index = first;
+		FGUI_CHECK(!list.valid_indices(bad));
+	}
+	auto& paint = list.instances.at(path.first_instance);
+	paint.rotation = .25f;
+	FGUI_CHECK(!list.valid_indices(path));
+	paint.rotation = 0.f;
+	paint.size.x = 2.f;
+	FGUI_CHECK(!list.valid_indices(path));
+	paint.size.x = 1.f;
+	list.indices.back() = UINT32_MAX;
+	FGUI_CHECK(!list.valid_indices(path) && list.valid_indices(list.cmds.at(1)));
+	list.indices.back() = 5;
+	list.vertices.pop_back();
+	FGUI_CHECK(!list.valid_indices(path));
+}
+
+FGUI_TEST(layer_path_limits) {
+	c_layer_fixture fixture;
+	auto& r = fixture.m_renderer;
+	auto mesh = path_triangle();
+	mesh.m_vertices.resize(s_path_mesh::max_vertices, mesh.m_vertices.back());
+	mesh.m_indices.resize(s_path_mesh::max_indices);
+	for (size_t i = 0; i < mesh.m_indices.size(); i += 3) {
+		mesh.m_indices[i + 1] = 1;
+		mesh.m_indices[i + 2] = UINT16_MAX;
+	}
+	r.begin_frame();
+	FGUI_CHECK(r.draw_path(mesh, {}) && r.draw_path(mesh, {}));
+	const auto& list = fixture.end();
+	FGUI_CHECK(list.cmds.size() == 1 && list.cmds[0].index_count == 2 * s_path_mesh::max_indices && list.instances.size() == 1);
+	FGUI_CHECK(list.vertices.size() == 131072 && list.indices.back() == 131071);
+#ifdef _DEBUG
+	for (long n = 1; n <= 4; ++n) {
+		c_layer_fixture fresh;
+		auto& renderer = fresh.m_renderer;
+		renderer.begin_frame();
+		bool accepted;
+		{
+			const s_refusal refusal(n);
+			accepted = renderer.draw_path(mesh, {});
+		}
+		const auto& open = s_backend_access::draws(renderer);
+		FGUI_CHECK(!accepted && !open.upload_bytes() && open.cmds.empty());
+		FGUI_CHECK(renderer.draw_path(mesh, {}) && fresh.end().indices.size() == mesh.m_indices.size());
+	}
 #endif
 }
 

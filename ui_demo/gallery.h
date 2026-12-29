@@ -6,6 +6,8 @@
 #include <vector>
 
 #include <flashgui/input.h>
+#include <flashgui/path.h>
+#include <flashgui/preview.h>
 #include <flashgui/ui.h>
 
 // all that the gallery shows, page by page. the ui keeps no values, they stay with the program
@@ -162,6 +164,48 @@ struct s_settings_page {
 	s_settings_page();
 };
 
+struct s_view_settings {
+	int m_yaw = -12, m_pitch = 12, m_zoom = 125;
+	int m_pan_x = 0, m_pan_y = 0;
+};
+
+struct s_print_settings {
+	int m_gradient = 0;
+	fgui::s_color m_dusk = fgui::s_color::from_rgba8(240, 115, 111);
+	bool m_shadow = true;
+	int m_radius = 16;
+};
+
+struct s_graphics_image {
+	const fgui::c_renderer* m_renderer = nullptr; // cache key only
+	float m_scale = 0.f;
+	fgui::image_handle m_image;
+};
+
+struct s_graphics_page {
+	s_view_settings m_view, m_rendered_view, m_start;
+	fgui::s_pointf m_anchor;
+	bool m_dragging = false, m_panning = false, m_view_called = false;
+	fgui::s_preview_mesh m_knot;
+	fgui::c_model_preview m_preview;
+	s_graphics_image m_model;
+	fgui::s_pointf m_extent;
+	int m_face = -1;
+
+	s_print_settings m_print, m_rendered_print;
+	int m_tilt = -9;
+	s_graphics_image m_poster;
+	fgui::s_rectf m_paper;
+	fgui::s_path_mesh m_peaks, m_snow, m_shore, m_pines;
+
+	void cancel_drag() {
+		if (m_dragging) {
+			m_view = m_start;
+			m_dragging = false;
+		}
+	}
+};
+
 /*
 * @return Frames per second, 0 for no limit.
 */
@@ -194,6 +238,7 @@ struct s_gallery {
 	s_layout_page m_layout;
 	s_notices_page m_notices;
 	s_settings_page m_settings;
+	s_graphics_page m_graphics;
 	bool (*m_copy_style)(std::string_view source) = nullptr;
 	s_status m_status;
 	s_frame_info m_frame;
@@ -229,3 +274,4 @@ void draw_layout(fgui::c_ui_context& ui, s_gallery& gallery);
 void draw_narrow_window(fgui::c_ui_context& ui, s_gallery& gallery); // of the layout page, beside the window of the gallery
 void draw_notices(fgui::c_ui_context& ui, s_gallery& gallery);
 void draw_settings(fgui::c_ui_context& ui, s_gallery& gallery);
+void draw_graphics(fgui::c_ui_context& ui, s_gallery& gallery);

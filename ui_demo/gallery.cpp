@@ -27,9 +27,11 @@ namespace {
 		{ "Layout", "Make the window narrow to see groups and labels move below each other.", draw_layout },
 		{ "Notices", "Notifications end by themselves. Tooltips also appear for the keyboard focus.", draw_notices },
 		{ "Settings", "Try a style across the gallery. Each preset keeps your color edits until you reset or quit.", draw_settings },
+		{ "Graphics", "Drag the knot to orbit, Shift-drag to pan. Point at a facet to identify it.", draw_graphics },
 	};
-	constexpr int layout_page = 7;
+	constexpr int layout_page = 7, graphics_page = 10;
 	static_assert(pages[layout_page].m_draw == draw_layout);
+	static_assert(pages[graphics_page].m_draw == draw_graphics);
 
 	constexpr float navigation_width = 148.f;
 
@@ -141,7 +143,11 @@ namespace {
 void draw_gallery(c_ui_context& ui, s_gallery& gallery) {
 	if (ui.metrics().m_notice_bottom != status_height) // still the style of the library, in the first frame
 		ui.set_style(make_style(gallery.m_settings));
+	gallery.m_graphics.m_face = -1;
+	gallery.m_graphics.m_view_called = false;
 	draw_window(ui, gallery);
+	if (!gallery.m_graphics.m_view_called)
+		gallery.m_graphics.cancel_drag();
 	if (gallery.m_page == layout_page)
 		draw_narrow_window(ui, gallery);
 	gallery.m_problems = ui.stats().m_problem_count; // complete only here, so it is shown in the next frame

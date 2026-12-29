@@ -4,7 +4,7 @@
 
 **2026-12-28 integration before tables and plots: independently reviewed and CPU-checked, not phase acceptance.** [Evidence and open checks](handoff.md#december-28-integration). The visible WARP results apply to `9191dd8`, not the redesigned Notes page. The attempted atlas filter change is excluded; the original image spacing limits still apply.
 
-**2026-12-29 integration (`7c784c9` plus local code changes).** Rebuild library and consumers together. Six MSBuild targets built in x64 Debug and Release; 20 public headers passed C++17 checks. CPU selectors: 403 passed in Debug; 398 passed in Release, five skipped for lack of the Debug heap. The Debug gallery ran on CPU, not natively. All 11 Debug WARP selectors passed: drawing-mode matrix, `draw_batch_pixels_nine_dx11/12` and separate `ui_pixels_dx11/12` scenes (24 frame comparisons, worst difference 0/255). No hardware or visible test; not performance or phase acceptance. Local logs under `_scratch/final29/`: `integrated/logs`, `release/logs`, `gallery/d4`, `pixels`.
+**2026-12-29 integration (`8470695` plus indexed overlay).** Rebuild library and consumers together. x64 Debug and Release: six MSBuild targets built, installed static CMake package checked with C++17 consumers, 22 public headers checked. CPU: 454 passed in Debug; 449 passed in Release, five skipped for lack of the Debug heap. Both passed six `layer_path_*`, `hosted_frames_indexed_upload`, ten `curve_*`, `preview_obj` and `preview_limits`. WARP: seven drawing-mode selectors passed per configuration, plus four Debug nine-slice/UI selectors. Debug CPU gallery: 368 checks, 18 previews. No native gallery, hardware or performance result. Local logs under `_scratch/index29/`: `integrated/logs`, `release/logs`, `gallery/d1`, `pixels`, `package/p1`, `full-link/zi` (matched `/ZI` fixture). Core accepted only the independent CPU scopes of P05-002.a, P06-002.a/b and P15-002.b in this overlay; no parent, dependent task or phase gate waived.
 
 ## Start here
 
@@ -176,7 +176,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [x] P03-002 Make device and clear policy explicit. *Accepted by Core 2026-12-21 (children .a and .b).*
   - [x] P03-002.a Restrict debug setup to pre-device policy; exercise an isolated process with an existing device. *Accepted (local evidence): the library no longer calls `EnableDebugLayer`; the caller opts in before device creation (both demos, test workers, benchmark runner); `context_existing_dx12` passed on hardware. No native fault claim; [public API](public_api.md#debug-layer).*
   - [x] P03-002.b Enforce owned-target clear parity on empty and partial frames while preserving external contents. *Accepted by Core 2026-12-21 (evidence in the phase status); scope in [decisions](decisions.md#2026-12-21--p03-002b-go-owned-dx12-clear-parity).*
-- [ ] P03-003 Make failed recording and resize recoverable.
+- [ ] P03-003 Make failed recording and resize recoverable. *External DX11 now keeps released targets unavailable after a failed refresh until a nonempty retry succeeds. WARP verified failed recreation with a zero-size client and explicit retry.*
   - [x] P03-003.a Quarantine failed Close/Reset objects; rebuild or stop recording before allocator/list reuse. **Scope: DX12 frame and upload pre-`Execute` `Close`/`Reset` only** (upload pair latched; frame stops until a fresh backend); independent GPU PASS for this slice. Excludes post-issue failure, loss recovery and P03-003.b.
   - [ ] P03-003.b Stage PSO and frame sets together; fail each allocation in turn and assert no partial publication, no rendering until successful retry. *Open; [standalone CPU resize controls](../tests/resize_behavior/README.md) do not establish slice 2 acceptance.*
 - [ ] P03-004 Prove GPU completion or retain uncertain work. *Decisions answered; standalone DX12: slice 1a accepted on 2026-12-22, WARP only; slice 1b accepted on 2026-12-23 ([limits](handoff.md#slice-1b-cpu-cost)). Missing: caller windows, composition, checked API and external swapchains, and P03-007.* *Partly addressed in P01 only for the DX11 blocking event poll (`GetData` flags 0, two `gpu_wait_*` cases pass, targeted GPU review PASS WITH NOTES; [dx11_wait_tests](../tests/dx11_wait_tests.md)). Open: broad retirement and wait-failure handling, per-image waits, native fault coverage.*
@@ -218,16 +218,16 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P05 — Affine transforms, ordered hybrid lists and caching
 
-**Status:** Partial CPU implementation, not accepted as a phase. **Objective:** Mix rendering paths without changing painter order.
+**Status:** Partial implementation, not accepted as a phase. **Objective:** Mix rendering paths without changing painter order.
 
-**Exists today:** `s_draw_list` batches adjacent scissor/texture-compatible instances; 76-byte `s_shape_instance`, per-shape rotation, repeated draws from the CPU (P05-003). **Required changes:** Extend the limited transform support and add typed command ranges and validated replay.
+**Exists today:** `s_draw_list` batches adjacent scissor/texture-compatible instances; 76-byte `s_shape_instance`, per-shape rotation, repeated draws from the CPU (P05-003). **Required changes:** Extend the limited transform support and verify mixed replay.
 
 **Dependencies:** P03, P04. **Affected modules:** Draw list, renderer, backend submission, frame buffers, shaders. **Responsible:** Graphics Architect, Geometry Engineer, DirectX Engineer, Performance Engineer.
 
-- [ ] P05-001 Define affine composition, pivot, stack reset and inverse hit testing. Specify singular behavior and exact transformed clipping or reject unsupported clips explicitly. *Implemented: [local triangles and picking](public_api.md#local-triangles-and-picking-p05-001) only (`layer_affine_*`, recording backend). Clips stay in root coordinates. No transformed clips, general UI transforms or indexed replay.*
+- [ ] P05-001 Define affine composition, pivot, stack reset and inverse hit testing. Specify singular behavior and exact transformed clipping or reject unsupported clips explicitly. *Implemented: [local triangles and picking](public_api.md#local-triangles-and-picking-p05-001) (`layer_affine_*`, recording backend), now also `draw_local_path`. Clips stay in root coordinates. No transformed clips or general UI transforms.*
 - [ ] P05-002 Support mixed command ranges.
-  - [ ] P05-002.a Record ordered instance and indexed ranges with explicit state boundaries; validate offsets, index limits and adjacent-only batching.
-  - [ ] P05-002.b Replay both on DX11 and DX12 with compatible host state restoration.
+  - [x] P05-002.a Record ordered instance and indexed ranges with explicit state boundaries; validate offsets, index limits and adjacent-only batching. *CPU recording for [indexed paths](rendering_contracts.md#cpu--gpu-layout) with one paint per compatible run.*
+  - [ ] P05-002.b Replay both on DX11 and DX12 with compatible host state restoration. *WARP pixels passed; direct hosted state restoration and upload fault checks remain open.*
 - [ ] P05-003 Add opt-in lists of repeated draws that can be changed item by item. After another scale, another renderer or an unloaded font a list converts itself again; an image that was unloaded draws nothing and is counted, and a stale handle never shows another image. No pins and no memory limit as long as nothing of a list stays on the GPU. *Implemented as `c_draw_batch` ([ADR-015](decisions.md), reviewed). Single-item removal: `remove(id)`, `draw_batch_remove*` CPU cases passed. [Debug hosted WARP checks](handoff.md#draw-batch-checks): both batch pixel cases passed at `62802cf`. The DX12 upload case failed there and passed alone after a fixture-only fix. See the [drawing mode matrix](testing.md#drawing-mode-regressions) for immediate versus mixed draws. Image atlas pixel checks and graphics-card verification remain open.*
 
 **Acceptance:** Mixed translucent draws match uncached reference in original order; no global sort or growth of the 76-byte basic record. **Required tests:** Nested translate/rotate/scale, reflections, singular transforms, overlapping A/B/A textures and paths, cache replay after unload, DPI change, resize, abandon and context destruction.
@@ -242,11 +242,11 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 **Dependencies:** P05-002, P04. **Affected modules:** Geometry/path builders, image resources, renderer descriptors, shaders, both backends. **Responsible:** Geometry Engineer, Shader Engineer, DirectX Engineer.
 
-- [ ] P06-001 Implement normalized per-corner radii, independent border styling and linear/radial gradient stops; define duplicate stops, interpolation and AA coverage. *Rounded quads with per-corner radii, one inside border and a two-color fade are implemented (`draw_rounded_quad_desc`, `rounded_*` cases, WARP only) and reviewed. Open: gradient stops, other directions, radial, per-side and dashed borders.*
+- [ ] P06-001 Implement normalized per-corner radii, independent border styling and linear/radial gradient stops; define duplicate stops, interpolation and AA coverage. *Rounded quads with per-corner radii, one inside border and a two-color fade are implemented (`draw_rounded_quad_desc`, `rounded_*` cases, WARP only) and reviewed. Linear and radial stops are available for CPU images only. Open on rounded quads: multi-stop and radial gradients, other directions, per-side and dashed borders.*
 - [ ] P06-002 Generate bounded path geometry.
-  - [ ] P06-002.a Flatten curves and arcs at device-space tolerance with bounded recursion. *Public `c_curve_builder` in `flashgui/path.h` takes device coordinates for quadratic and cubic curves and elliptical arcs. Tolerance 0.25 pixel, at most 12 subdivisions in depth and 4,096 points including the existing contour. Earlier private `curve_*` CPU cases passed.*
-  - [ ] P06-002.b Tessellate contours with explicit fill rules, joins, caps and miter limits. Reject unsupported topology before emitting partial ranges. *CPU `fill_path` and `stroke_path` build bounded meshes for simple contours. No renderer submission or AA.*
-- [ ] P06-003 Add image source regions, explicit sampling, rotation, mirroring and nine-slice margins; define edge clamping and small-destination behavior. *Source regions (`s_image_desc::m_source`, `image_part_values`, CPU backend only), mirroring and immediate/batched nine-slice with shrinking margins are implemented. Rotation, sampler choice and per-region clamping remain open. Linear filtering can cross cuts; see [image parts](public_api.md#image-parts). Hosted DX11/12 Debug WARP verified exact nine-slice interior samples and immediate/batch pixel parity, not atlas clamping or hardware timing.*
+  - [x] P06-002.a Flatten curves and arcs at device-space tolerance with bounded recursion. *Public `c_curve_builder` in `flashgui/path.h` takes device coordinates for quadratic and cubic curves and elliptical arcs. Tolerance 0.25 pixel, at most 12 subdivisions in depth and 4,096 points including the existing contour. CPU only.*
+  - [x] P06-002.b Tessellate contours with explicit fill rules, joins, caps and miter limits. Reject unsupported topology before emitting partial ranges. *CPU `fill_path` and `stroke_path` build bounded meshes for simple contours. `draw_path` and `draw_local_path` record them without analytic AA.*
+- [ ] P06-003 Add image source regions, explicit sampling, rotation, mirroring and nine-slice margins; define edge clamping and small-destination behavior. *Source regions (`s_image_desc::m_source`, `image_part_values`), mirroring, image descriptor rotation (immediate and batched) and nine-slice with shrinking margins are implemented. Rotation was checked only on a solid tile, not for UV orientation. Sampler choice and per-region clamping remain open. Linear filtering can cross cuts; see [image parts](public_api.md#image-parts). Hosted DX11/12 Debug WARP verified exact nine-slice interior samples and immediate/batch pixel parity, not atlas clamping or hardware timing.*
 
 **Acceptance:** No visible seams, out-of-range indices or atlas bleed in reference scenes; transparent intersections retain order. **Required tests:** Extreme radii, degenerate curves, holes, winding, acute joins, fractional rotations, repeated stops and tiny mirrored slices on both backends.
 
@@ -307,9 +307,9 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P09 — Optional effects
 
-**Status:** Planned. **Objective:** Add bounded shadows, blur and masks without charging ordinary frames.
+**Status:** CPU images implemented; GPU passes planned. **Objective:** Add bounded shadows, blur and masks without charging ordinary frames.
 
-**Exists today:** Scissors and basic coverage, no general effect passes. **Required changes:** Build explicit offscreen passes over P07.
+**Exists today:** [CPU effects](../flashgui/include/flashgui/effects.h) generate gradients, padded tent blur, shadows and alpha masks for `load_image` (P09-002 algorithms only). **Required changes:** Build explicit offscreen passes over P07.
 
 **Dependencies:** P07-002, P05-002; P06 only for path masks. **Affected modules:** Optional effects, shaders, command stream and target pool. **Responsible:** Shader Engineer, DirectX Engineer, GPU Validation Reviewer.
 
@@ -337,7 +337,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
   - [ ] P10-002.a Reproduce lost pointer edges with down → move → up between snapshots. Preserve ordered delivered edges and their coordinates with key, wheel, text and cancellation events. Keep legacy snapshots; document that polling cannot recover unsampled edges. *Implemented with tests (`input_event_*`) and reviewed: [input events](public_api.md#input-events).*
   - [ ] P10-002.b Dispatch events once to eligible topmost targets with capture, active/hover/disabled states, focus traversal and popup/modal precedence. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): popups, menus and dialogs included.* Delayed presses keep the position in a moved text field and the last drag sample before popup dismissal. A track or sign does not start a text edit (`ui_waiting_caret`, `ui_waiting_drag_close`, `ui_waiting_popup_end`, `ui_waiting_popup_keys`).
   - [ ] P10-002.c Cancel without activation on focus/capture loss, disappearance, overflow, source change or frame interruption. Replay missing releases and multiple clicks in one frame; assert no stuck state or duplicate action. *The input side reports every cancel but disappearance and frame interruption, which only the UI layer knows. The UI side is partly done in slice S1 (2026-12-23, `ui_*` cases, reviewed): every cancel reason, a control that is no longer called, frames that were missed or never ended, and open popups.*
-- [ ] P10-003 Expose behavior separately from drawing; demonstrate a manually placed custom control with keyboard activation and host consumption reporting. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): `item`, `button_behavior`, `slider_behavior`, `event_used`. [ui_demo](../ui_demo/page_values.cpp) has one such control.* [Manual placement](ui.md#your-own-controls) with `item_at` is implemented in the Values meter. Recording checks cover pointer, keyboard and host consumption; native checks remain open.
+- [ ] P10-003 Expose behavior separately from drawing; demonstrate a manually placed custom control with keyboard activation and host consumption reporting. *Partly done (slices S1 to S4 and S6, 2026-12-23, `ui_*` cases, recording backend, graphics device only in part): `item`, `button_behavior`, `slider_behavior`, `event_used`. [ui_demo](../ui_demo/page_values.cpp) has one such control.* [Manual placement](ui.md#your-own-controls) with `item_at` is implemented in the Values meter. `event_owned` adds per-item routing queries. Recording checks cover pointer, keyboard and host consumption; native checks remain open.
 
 **Acceptance:** One intended recipient per action; no stuck capture, cross-context focus or unbounded stale state. **Required tests:** Script same-frame press/release, repeated labels, reorder, overlap, disabled controls, popup dismissal, focus loss, clipped transformed hits and alternating contexts.
 
@@ -423,9 +423,9 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P15 — Optional embedded 3D viewports
 
-**Status:** Planned. **Objective:** Render interactive model previews as ordered UI content, not a game engine.
+**Status:** CPU previews implemented; GPU viewports planned. **Objective:** Render interactive model previews as ordered UI content, not a game engine.
 
-**Exists today:** 2D swapchain backend only; no mesh renderer. **Required changes:** Isolate mesh pipelines and compose through P07 targets.
+**Exists today:** [CPU preview](../flashgui/include/flashgui/preview.h) with depth, optional back-face culling, textured flat lighting and a bounded triangular OBJ subset (P15-002). The Graphics page demonstrates orbit, pan, zoom and face picking (P15-003). **Required changes:** Isolate mesh pipelines and compose through P07 targets.
 
 **Dependencies:** P07, P03, P05-002; P10 only for optional UI routing adapter. **Affected modules:** Proposed viewport module, asset loader, specialized shaders and DX adapters. **Responsible:** 3D Graphics Engineer, DirectX Engineer, Shader Engineer, GPU Validation Reviewer.
 
@@ -434,7 +434,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
   - [ ] P15-001.b Render indexed meshes into color/depth attachments and sample between translucent layers in painter order.
 - [ ] P15-002 Load bounded model previews.
   - [ ] P15-002.a Implement basic textured materials and lighting; compare a known mesh across backends.
-  - [ ] P15-002.b Document a limited model format/subset; validate ranges and asset budgets before allocation.
+  - [x] P15-002.b Document a limited model format/subset; validate ranges and asset budgets before allocation. *CPU only: `parse_preview_obj` accepts bounded triangular ASCII OBJ with positive references to earlier vertices and optional UVs.*
   - [ ] P15-002.c Force partial upload failure and verify safe teardown and retry.
 - [ ] P15-003 Make viewports interactive.
   - [ ] P15-003.a Implement orbit, pan, zoom and picking with viewport-local coordinates; check clipped hits and DPI changes.
@@ -454,7 +454,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 - [ ] P16-001 Provide buildable examples.
   - [ ] P16-001.a Build minimal initialization, primitive, text, image and hosted examples.
-  - [ ] P16-001.b Add opt-in gallery scenes for paths, targets, effects, custom widgets, layout, themes and interactive viewports as corresponding phases land.
+  - [ ] P16-001.b Add opt-in gallery scenes for paths, targets, effects, custom widgets, layout, themes and interactive viewports as corresponding phases land. *[Graphics](../ui_demo/page_graphics.cpp) combines indexed paths, image rotation, CPU effects and an interactive CPU preview. P07 targets and native inspection remain open.*
 - [ ] P16-002 Compile published snippets against installed headers; reconcile README, API reference, lifetime guidance, migration examples and support matrix. List unsupported combinations and experimental limits explicitly.
 - [ ] P16-003 Run clean supported build/consumer configurations, six-mode regressions, visual walkthroughs and equivalent P01 benchmarks. Compare diagnostics, shader provenance, dependency versions and packaging metadata; record exclusions by configuration.
 - [ ] P16-004 Resolve independent findings, rerun affected cases and produce a dated release-readiness report with outstanding blockers and next ID. No publishing or repository operations implied.

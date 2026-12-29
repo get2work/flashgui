@@ -214,7 +214,7 @@ on one graphics card on 2026-12-23 ([first graphics card run](handoff.md#first-g
 **DX12 memory limits (accepted on 2026-12-23; refusals while running and hosted refusals tested on WARP only).** `m_memory_limit` (512 MiB
 per context) and the retained limit (1 GiB, `set_retention_limit`) apply here too. Over one of them `initialize_hosted`
 returns `limit_reached`, new images and fonts return empty handles, and a frame can miss draws: `m_missing_draws` counts
-those whose texture got no copy, `m_dropped_instances` those that did not fit the instance buffer. Begin, end, reports and
+those whose texture got no copy, `m_dropped_instances` those that did not fit the draw upload (the whole list if it contains indexed paths). Begin, end, reports and
 shutdown are never refused. Hosted contexts never wait, so `m_wait_timeout_ms` and `m_recovery_attempts` do nothing, but a
 value out of range still fails the setup with `invalid_argument`.
 
@@ -248,7 +248,7 @@ and no real device removal or visible window was tested. The only performance fi
   normally does not use it up.
 - **Memory.** New memory above `m_memory_limit` is refused, and so is all new memory while earlier contexts hold the
   retained limit or more (`set_retention_limit`). A refused image or font is an empty handle. A refused resize keeps the old
-  buffers, stretched to the window, until the next size change. A frame whose draws need a larger instance buffer loses the
+  buffers, stretched to the window, until the next size change. If the draw upload cannot grow, a frame with indexed paths loses all draws; a quad-only frame loses the
   last ones (`s_frame_stats::m_dropped_instances`). Shutdown and `try_recover` are never refused. Counted is what FlashGUI
   asked D3D12 for: on WARP, DXGI reported one more set of swapchain buffers.
 - **Removal (known limit).** A confirmed device loss releases memory although queued work may still run. On WARP that can
@@ -404,9 +404,9 @@ their first device. Hosts with external swapchains manage their own devices as b
 | `m_instances`, `m_commands` | Recorded, after clip rejection. `m_commands` counts commands that draw something, after [layers](#layers) were merged. In an abandoned frame they are not merged yet |
 | `m_draw_calls`, `m_drawn_instances`, `m_dropped_instances` | Backend draws issued; instances drawn; instances offered to submit but not drawn |
 | `m_texture_binds`, `m_scissor_sets`, `m_pipeline_binds` | Backend state changes, counting the initial bind or set. `m_scissor_sets` includes `begin_frame`'s: the 313-instance test card gives 5 on DX12 and 4 on DX11 |
-| `m_upload_bytes` | Instance stream only; excludes textures and constants |
+| `m_upload_bytes` | Instances (one paint per indexed run), vertices and indices; excludes textures and constants |
 | `m_buffer_growths` | Not comparable across backends: DX11 counts the first lazy allocation, DX12 preallocates 1 MiB per frame slot and counts each slot's growth |
-| `m_draw_list_capacity_bytes` | Reserved CPU instance and command storage, excluding allocator overhead and the second command list that `merge_layers` uses |
+| `m_draw_list_capacity_bytes` | Reserved CPU instance, command, vertex and index storage, excluding allocator overhead and the second command list that `merge_layers` uses |
 | `m_gpu_valid`, `m_gpu_frame_id`, `m_gpu_ns` | Delayed GPU timestamp for an **older** frame; meaningful only when `m_gpu_valid` |
 | `m_gpu_missing` | Cumulative across toggles; not a pending count |
 | `m_submitted`, `m_abandoned`, `m_skipped` | Frame outcome |
@@ -440,7 +440,7 @@ abandons recording. Automatic size detection does not synchronize host work.
 | Current call | Meaning |
 | --- | --- |
 | `void fgui::release_swapchain_buffers()` | Releases backend targets before `ResizeBuffers`, not the chain or all renderer assets. |
-| `bool fgui::recreate_swapchain_buffers()` | Use only after successful `ResizeBuffers`. Requests `resize(0, 0)` to follow the actual chain and refreshes cached window size on success. False includes no backend, device loss or zero target dimensions. Do not resume drawing on failure. |
+| `bool fgui::recreate_swapchain_buffers()` | Use only after successful `ResizeBuffers`. Requests `resize(0, 0)` to follow the actual chain and refreshes cached window size on success. False includes no backend, device loss or zero target dimensions. Do not resume drawing on failure. On external DX11 after release, a failed view refresh keeps drawing blocked. Retry recreation on a healthy device until the target is nonempty. |
 | `void c_renderer::release_resources()` / `void c_renderer::create_resources()` | Also delegate to the backend, but creation passes cached window dimensions and returns no readiness result. Prefer the free functions above. |
 
 **Teardown:** there is no public `fgui::shutdown()`. Check provider detachment
@@ -557,7 +557,7 @@ fgui::render->draw_rounded_quad_desc(button);
   frozen scale converts them to target pixels. +x right, +y down, rotation in radians, clockwise on screen
   about the (snapped) centre. Colors are straight RGBA, each channel in [0, 1], with no transfer conversion.
   `s_rectf::from_extent` takes origin and signed extent; `from_edges` keeps the two corners as given. Reversed
-  axes normalize on boxes and ellipses and mirror an image on that axis.
+  axes normalize on boxes and ellipses and mirror an image on that axis before `s_image_desc::m_rotation_radians` (default zero). A nonfinite angle skips the image, also in a batch.
 - **Rejection.** An invalid draw is ignored, not reported: outside a frame, nonfinite or out-of-range color,
   an unknown `pixel_snap`, an empty or collapsed span, a degenerate triangle, a stale image, or device
   coordinates and positive stroke widths beyond 2^20 pixels. A stroke width of 0 or less draws nothing.
@@ -565,7 +565,7 @@ fgui::render->draw_rounded_quad_desc(button);
   false otherwise, keeping the previous request. `use_window_dpi` reads `GetDpiForWindow` for the bound window at
   each `begin_frame`, falling back to 1; it does not change process DPI awareness. A valid `set_dpi_scale`
   reverts to a fixed scale. The scale is **frozen at `begin_frame`**: a change made mid-frame applies to the next
-  frame, and `dpi_scale()` returns the frozen value. It affects descriptors, `push_clip_rect_f`, text descriptors
+  frame, and `dpi_scale()` returns the frozen value. It affects descriptors, `push_clip_rect_f`, `draw_local_path`
   and client-to-logical or local conversions; legacy integer calls, `push_clip_rect` and `measure_text` are not scaled.
 - **Snap.** `pixel_snap::none` (default) keeps fractional device edges. `nearest` rounds scaled device edges and
   vertices with `floor(v + 0.5)`, so ties go toward positive infinity, before rotation. Lines with an odd
@@ -598,6 +598,7 @@ fgui::render->draw_rounded_quad_desc(button);
   `get_font(family, pixels, weight)` using the same rounded pixel count and call `unload_font`; coordinate that with
   other callers sharing the atlas, as for any family lookup.
 - **CPU paths** (`flashgui/path.h`). `c_curve_builder` appends quadratic and cubic curves and elliptical arcs in device pixels (0.25 pixel tolerance). `fill_path` accepts simple, disjoint or nested contours (even-odd or nonzero); `stroke_path` takes one simple contour and `s_stroke_style`. Both replace `s_path_mesh` with clockwise indexed triangles, not renderer commands. No AA or snapping. Crossing edges, collapsed offsets or exceeding limits (4096 input points, 65536 vertices, 98304 indices) fail without changing output.
+- **Path drawing.** `c_renderer::draw_path(mesh, color)` takes device coordinates; `draw_local_path(mesh, color)` applies the local transform then frozen DPI to logical vertices, reversing reflected triangles. Both copy the mesh during the call, take `const s_path_mesh&` and `const s_color&`, and use the current layer and root scissor. Supply exact bounds over all vertices, nonempty in-range clockwise triangle triples within the mesh limits above, input and device coordinates within ±2097152, and straight RGBA in [0,1]. No snapping or analytic AA. Invalid or collapsed geometry (including winding lost to float rounding), invalid color, no drawable frame, empty clip, packed upload overflow or allocation failure returns false without recording. True means recorded, not uploaded.
 - **Not claimed.** No real-monitor DPI change, mixed-DPI or per-monitor-aware window behavior has been
   exercised, and host-window or swapchain resize beyond the ratio above is not tracked. Per-context DPI
   propagation, cache invalidation (P04-003) and a general transform stack (P05) are planned. Tests
@@ -607,7 +608,7 @@ fgui::render->draw_rounded_quad_desc(button);
 
 ### Local triangles and picking (P05-001)
 
-**Explicit, render thread only.** Only `draw_local_triangle_desc` and `client_to_local` use the renderer's local
+**Explicit, render thread only.** Only `draw_local_triangle_desc`, `draw_local_path` and `client_to_local` use the renderer's local
 transform stack. All earlier calls, including `draw_triangle_desc`, UI, text, batches and both clip calls, keep
 their own coordinates. `push_clip_rect_f` still takes **root** logical edges. There is no local clip API;
 a rotated or sheared clip is not approximated by a bounding box. Rebuild consumers with the new renderer layout.
@@ -628,7 +629,7 @@ starts at identity. Extra pops stop there. `end_layer` restores the enclosing st
 Ending, abandoning or forgetting a frame discards the stack. Outside a drawable frame (including an empty target),
 push and picking return false; draw and pop do nothing.
 
-Drawing applies the product to all vertices before frozen DPI and optional device snapping, with the same limits and
+`draw_local_triangle_desc` applies the product to all vertices before frozen DPI and optional device snapping, with the same limits and
 degeneracy checks as `draw_triangle_desc`. Picking uses the `client_to_logical` client/target ratio, rejects points
 outside the current half-open **device scissor**, then undoes DPI and the product. No pixel-centre offset or draw
 snap. On false the output is untouched. On true test local edges yourself, or use `s_rectf::contains`. At 150% with a
@@ -765,7 +766,12 @@ are logged. Decoding happens in a private translation unit; no decoder type or s
 whole image with linear filtering, tint and optional mirroring via negative size.
 An empty handle (`nullptr`) or a stale one draws nothing. Prefer loading once rather than inside a frame loop.
 
-<a id="image-parts"></a>**A part of an image (new, tested on a recording CPU backend only).** `s_image_desc::m_source` picks a rectangle in pixels of the image, so many icons can share one image and
+**CPU image helpers.** Neither helper uses a GPU render target. Pass the straight RGBA8 result to `load_image` on the render thread; draw and unload the handle as usual. See [Graphics](../ui_demo/page_graphics.cpp).
+
+- [effects.h](../flashgui/include/flashgui/effects.h): `linear_gradient` and `radial_gradient` interpolate 2–256 ordered stops in [0,1] premultiplied (last wins ties). `blur_image` and `drop_shadow` pad for a tent filter of radius 0–128; `mask_image` multiplies alpha at matching origins. Add `m_origin_x` and `m_origin_y` to placement in pixels. `s_effect_image` allows 1–4096 per side, at most 4194304 pixels including padding. Failure leaves output unchanged, even in place.
+- [preview.h](../flashgui/include/flashgui/preview.h): `c_model_preview::render` borrows an `s_preview_mesh` and `s_preview_camera` synchronously, one thread per view. Right-handed, +Y up, CCW front; orbit in radians, pan in pixels, zoom 1/16–16. Up to 65536 vertices, 32768 triangles and one nearest-clamped texture (≤2048 per side, alpha below 128 discarded, otherwise opaque). `parse_preview_obj` accepts ≤4 MiB ASCII OBJ with `v`, optional `vt` and triangular `f` using positive earlier indices. Render at 1–1024 pixels per side, at most 16 Mi clipped triangle bounding-box pixels. Failure clears the view. `rgba()` lasts until render, `clear` or destruction. `pick` returns the visible zero-based face, if any, in top-left local pixels within a half-open clip.
+
+<a id="image-parts"></a>**A part of an image.** `s_image_desc::m_source` picks a rectangle in pixels of the image, so many icons can share one image and
 one of the 254 texture slots:
 
 ```cpp
@@ -778,7 +784,7 @@ renderer.draw_image_desc(icon);
 - **Separate icons: leave one transparent pixel between them** if they are drawn at another size or on fractions of a pixel. Filtering mixes neighbouring pixels of the image, so without it a trace of the next
   icon shows at the edge. One is enough at every size. Drawn 1:1 and snapped, icons need none.
 - **Nine-slice.** Pass `s_nine_slice_desc` to `draw_nine_slice` or batch `add_nine_slice` / `set_nine_slice`. Nonnegative margins in source pixels must leave a positive centre. Each margin pixel takes one logical unit; opposite margins shrink proportionally to fit before snapping. Invalid input skips the whole draw.
-  Margins refer to the unmirrored source. Reverse source or destination on an axis to mirror, both to cancel. Linear filtering can sample across cuts when scaled or unsnapped. Keep touching parts contiguous; use snapped 1:1 pixels for exact sampling.
+  Margins refer to the unmirrored source. Reverse source or destination on an axis to mirror, both to cancel. Linear filtering can sample across cuts when scaled or unsnapped. Keep touching parts contiguous; use unrotated snapped 1:1 pixels for exact sampling. WARP rotation checks used a solid tile, not a UV orientation or atlas bleed test.
 - For sharp icons use `pixel_snap::nearest` and a sheet made for that size: 16 units at a scale of 1.5 need 24 pixels.
 - A reversed axis mirrors, as in `m_bounds`. A part that reaches out of the image or has no area draws nothing.
 - Icons that follow each other share a draw call. Icon, text, icon, text still changes the texture each time, so draw all icons, then all texts.
@@ -1095,7 +1101,7 @@ These declarations are visible, but are not a second initialization or submissio
   `==` and `!=`. `s_shape_instance` has a default constructor and a position,
   size, color constructor with optional rotation, stroke width, type (all zero),
   UVs (full rectangle) and parameters (zero). `s_draw_cmd` holds texture, scissor,
-  first instance and count. `s_draw_list` exposes `instances`, `cmds`,
+  first instance and count, first index and count. `s_draw_list` exposes `instances`, `cmds`, `vertices`, `indices`, [packed upload offsets and validation](rendering_contracts.md#cpu--gpu-layout),
   `void push(const s_shape_instance&, texture_handle, const s_rect&)`, `append` for several instances at once and
   `void clear()`. The renderer owns its own private list; constructing another
   does not render it. No public custom submission exists. To repeat draws use a [draw batch](#draw-batches).
@@ -1114,7 +1120,7 @@ Everything that `ui.h` declares is built.
 
 | | Built | |
 | --- | --- | --- |
-| Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `shortcut_pressed`, `stats`, `problem` | |
+| Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `event_owned`, `next_pointer_event`, `shortcut_pressed`, `stats`, `problem` | |
 | Containers | `window`, `group`, `row`, `check_row`, `columns`, `scroll_area`, `popup`, `open_popup`, `close_popup`, `push_id`, `disabled` | |
 | Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `table`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper`, `range_slider` (`float`, `int`), `text_field`, `color_field`, `keybind`, `space` | |
 | Display | `plot(key, samples, count, desc = {})` returns `s_ui_plot_result` | [Read-only line or bars](ui.md#plots), CPU recording only so far |
@@ -1308,7 +1314,7 @@ Escape can close the popup and losing focus closes loose popups. Escape cancels 
 
 Valid from `ui.end_frame` to the next `ui.begin_frame`: `m_wants_mouse`, `m_wants_keyboard`, `m_wants_text`, `m_redraw_after` (seconds until the UI
 looks different without input, negative for never) and `m_lost_id`. With `c_win32_input` pass the first two on:
-`host.block_input(output.m_wants_mouse, output.m_wants_keyboard)`. A host that reads `c_input::events()` itself asks `event_used(index)` for each event.
+`host.block_input(output.m_wants_mouse, output.m_wants_keyboard)`. A host that reads `c_input::events()` itself asks `event_used(index)` for each event. For a custom control, call `event_owned(item, index)` before `end_frame` with this frame's `item` or `item_at` result. It checks a current input index, including a captured release outside the enabled item. To include delayed input, call `next_pointer_event(item, cursor, out)` until false before `end_frame`. Start a `size_t` cursor at zero per enabled item and frame. It returns delayed events first: owned mouse down, move or up in client pixels, or `cancel` for shared loss or the item's non-repeating Escape press.
 
 ### Draw only when something changes
 
@@ -1403,6 +1409,7 @@ describe migration, not final signatures. See [decisions](decisions.md) and [roa
 - **Layers, text weight and metrics, `target_size`, `input`, `set_cursor` (new, tested on WARP; `set_cursor` in hidden library windows on the graphics card):** additive.
   Weight 400 is what descriptors drew before. **Migration:** rebuild every consumer, `s_text_desc` and `c_renderer` grow and
   the linker does not notice an old object file. A structured binding of `s_text_desc` stops compiling.
+- **Indexed paths and image rotation:** rebuild the library and all consumers together. `c_renderer`, `s_draw_cmd`, `s_draw_list` and `s_image_desc` changed layout. Update structured bindings; the instance stride remains 76 bytes.
 - **[Draw batches](#draw-batches), [parts of an image](#image-parts), `image_size` (new):** additive. A draw without `m_source` records what it did before.
   **Migration:** rebuild every consumer, `s_image_desc` grows and the linker does not notice an old object file. A structured binding of `s_image_desc` stops compiling.
 - **Context (P03, implemented):** see Explicit contexts above and

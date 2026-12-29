@@ -40,6 +40,9 @@
     <ClInclude Include="include\flashgui\path.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\flashgui\preview.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="include\flashgui\text_layout.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -53,6 +56,9 @@
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="include\flashgui\drawing.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\flashgui\effects.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="include\flashgui\frame_stats.h">
@@ -265,6 +271,12 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="draw_batch.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="effects.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="preview.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="text_layout.cpp">

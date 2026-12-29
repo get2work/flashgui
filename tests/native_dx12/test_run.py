@@ -53,6 +53,25 @@ class sources(unittest.TestCase):
 		for name, text in library.items():
 			run.census(name, text, known)
 
+	def test_first(self):
+		legacy = 'list->DrawIndexedInstanced(6, draw_count, 0, 0, draw.first_instance);'
+		indexed = 'list->DrawIndexedInstanced(indexed ? draw.index_count : 6, draw_count, draw.first_index, 0, draw.first_instance);'
+		for call in (legacy, indexed):
+			_, changed = run.mutate('first', {'flashgui/dx12_pipeline.h': call})
+			self.assertEqual(changed, call.replace('draw.first_instance', 'draw.first_instance / 2'))
+		for call in (legacy + indexed, indexed.replace('draw.first_index', '0'), legacy.replace('draw.first_instance', 'draw.first_instance + 1')):
+			with self.subTest(call=call), self.assertRaises(ValueError):
+				run.mutate('first', {'flashgui/dx12_pipeline.h': call})
+
+	def test_alignment(self):
+		legacy = 'const size_t alignment = 16;'
+		indexed = 'static constexpr size_t alignment = 16;'
+		for line in (legacy, indexed):
+			_, changed = run.mutate('alignment', {'flashgui/dx12_pipeline.h': line})
+			self.assertEqual(changed, line.replace('16', '64'))
+		with self.assertRaises(ValueError):
+			run.mutate('alignment', {'flashgui/dx12_backend.cpp': legacy, 'flashgui/dx12_pipeline.h': indexed})
+
 	def test_mutants(self):
 		texts = {name: text for name, text in library.items() if run.traced(name)}
 		for name in run.mutants:

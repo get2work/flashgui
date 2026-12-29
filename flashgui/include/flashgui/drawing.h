@@ -182,6 +182,7 @@ namespace fgui {
 		// transparent pixel between separate icons. parts that touch when drawn, like tiles, need whole pixels and no scaling instead.
 		// the draw is ignored if the part reaches out of the image or has no area
 		std::optional<s_rectf> m_source{};
+		float m_rotation_radians = 0.f; // clockwise about the snapped destination centre
 	};
 
 	/*

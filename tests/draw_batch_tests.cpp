@@ -1,5 +1,6 @@
 #include "test.h"
 #include <flashgui.h>
+#include <flashgui/path.h>
 #include "../flashgui/backend.h"
 #include "../flashgui/resources.h"
 #include <crtdbg.h>
@@ -1777,6 +1778,60 @@ FGUI_TEST(draw_batch_thread) {
 		batch = std::move(filled);
 	}).join();
 	FGUI_CHECK(same(fixture.shot(batch), drawn(fixture, items)) && batch.set_visible(ids[0], false));
+}
+
+FGUI_TEST(draw_batch_image_rotation) {
+	c_fixture fixture;
+	auto& r = fixture.m_renderer;
+	const auto bounds = s_rectf::from_edges(415.25f, 210.75f, 215.f, 215.25f);
+	const auto source = s_rectf::from_edges(8, 16, 40, 0);
+	s_image_desc image{ fixture.m_images[0], bounds, { .25f, 1, .5f, .75f }, pixel_snap::nearest, source };
+	c_draw_batch batch;
+	const auto id = batch.add_image(image);
+	const auto immediate = [&] { return fixture.shot([&](c_renderer& each) { each.draw_image_desc(image); }); };
+	const auto clipped = [&] {
+		return fixture.shot([&](c_renderer& each) {
+			each.push_clip_rect({ 300, 300 }, { 30, 30 });
+			each.draw_batch(batch);
+		});
+	};
+	FGUI_CHECK(!image.m_rotation_radians && clipped().instances.empty());
+	image.m_rotation_radians = 1.5707964f;
+	FGUI_CHECK(batch.set_image(id, image));
+	const auto turned = clipped();
+	const auto& shape = turned.instances.at(0);
+	FGUI_CHECK(shape.rotation == image.m_rotation_radians && shape.pos.x == 415 && shape.pos.y == 211 && shape.size.x == -200 && shape.size.y == 4);
+	FGUI_CHECK(shape.uv.x == .125f && shape.uv.y == .5f && shape.uv.z == .625f && !shape.uv.w);
+	FGUI_CHECK(same(fixture.shot(batch), immediate()));
+	const auto moved = fixture.shot(batch, { 7, -8 }, .5f);
+	FGUI_CHECK(moved.instances.at(0).rotation == shape.rotation && moved.instances[0].pos.x == 422 && moved.instances[0].clr.w == .375f);
+	FGUI_CHECK(r.set_dpi_scale(1.25f) && same(fixture.shot(batch), immediate()));
+	for (float angle : { not_a_number, std::numeric_limits<float>::infinity() }) {
+		image.m_rotation_radians = angle;
+		FGUI_CHECK(batch.set_image(id, image) && immediate().instances.empty());
+		FGUI_CHECK(fixture.shot(batch).instances.empty() && batch.missing_items() == 1);
+	}
+	image.m_rotation_radians = -7.5f;
+	FGUI_CHECK(batch.set_image(id, image));
+	const auto reduced = immediate();
+	FGUI_CHECK(std::abs(reduced.instances.at(0).rotation + 1.2168147f) < .00001f && same(reduced, fixture.shot(batch)));
+	FGUI_CHECK(!batch.missing_items());
+
+	s_path_mesh mesh;
+	FGUI_CHECK(stroke_path({ { 10, 8 }, { 40, 8 } }, {}, mesh));
+	const auto mixed = fixture.shot([&](c_renderer& each) {
+		FGUI_CHECK(each.draw_path(mesh, {}));
+		each.draw_batch(batch);
+		FGUI_CHECK(each.draw_path(mesh, {}));
+		each.unload_image(image.m_image);
+		each.draw_batch(batch);
+		FGUI_CHECK(each.draw_path(mesh, {}));
+	});
+	FGUI_CHECK(batch.missing_items() == 1 && mixed.cmds.size() == 3 && mixed.instances.size() == 3);
+	FGUI_CHECK(mixed.cmds[0].index_count == mesh.m_indices.size() && !mixed.cmds[0].texture);
+	FGUI_CHECK(mixed.cmds[1].texture && !mixed.cmds[1].index_count && mixed.instances[1].rotation == reduced.instances[0].rotation);
+	FGUI_CHECK(mixed.cmds[2].index_count == 2 * mesh.m_indices.size() && !mixed.cmds[2].texture);
+	FGUI_CHECK(fixture.load() && fixture.shot(batch).instances.empty() && batch.missing_items() == 1);
 }
 
 FGUI_TEST(image_part_values) {

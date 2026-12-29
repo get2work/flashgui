@@ -1393,6 +1393,129 @@ FGUI_TEST(ui_later_input) {
 		FGUI_CHECK(!bench.m_ui.output().m_lost_id);
 	}
 	FGUI_CHECK(value == 20.f && saver.m_saved == 20. && saver.m_saves == 2 && !saver.m_cancels && bench.free());
+
+	// a whole drag ends over another control before either is called
+	auto& ui = bench.m_ui;
+	s_ui_item first, second;
+	s_ui_result slider;
+	bool disabled = false, open = false;
+	bench.m_draw = [&] {
+		first = ui.item("first", ui_role::none);
+		{
+			auto locked = ui.disabled(disabled);
+			second = ui.item("second", ui_role::checkbox);
+		}
+		slider = ui.slider("s", "Slider", value, hundred);
+		if (std::exchange(open, false))
+			ui.open_popup("menu");
+		if (auto popup = ui.popup("menu"))
+			ui.button("close", "Close");
+	};
+	bench.settle();
+	const auto a = fixture.middle(first.m_bounds), b = fixture.middle(second.m_bounds);
+	fixture.down(a);
+	fixture.move(b);
+	fixture.up(b);
+	fixture.down(b);
+	fixture.up(b);
+	fixture.move(nowhere);
+	fixture.begin();
+	FGUI_CHECK(fixture.m_input.events().m_count == 6 && !ui.event_owned(first, 0));
+	bench();
+	FGUI_CHECK(!first.m_active && !second.m_active);
+	for (size_t i = 0; i < 5; ++i) {
+		FGUI_CHECK(ui.event_owned(first, i) == (i < 3));
+		FGUI_CHECK(ui.event_owned(second, i) == (i >= 3));
+	}
+	FGUI_CHECK(!ui.event_used(5) && !ui.event_owned({}, 5) && !ui.event_owned(first, 5));
+	FGUI_CHECK(!ui.event_owned(first, 6) && !ui.event_owned(first, SIZE_MAX));
+	s_input_event event;
+	size_t cursor = SIZE_MAX;
+	FGUI_CHECK(!ui.next_pointer_event(first, cursor, event));
+	cursor = 0;
+	FGUI_CHECK(!ui.next_pointer_event({}, cursor, event));
+	ui.end_frame();
+	FGUI_CHECK(ui.event_used(0) && !ui.event_owned(first, 0) && !ui.next_pointer_event(first, cursor, event));
+	fixture.m_renderer->end_frame();
+
+	// the earlier item waits behind a commit. its replay has no index in the next input
+	fixture.down(b);
+	fixture.up(b);
+	fixture.down(a);
+	fixture.up(a);
+	bench.frame();
+	FGUI_CHECK(!bench.m_state.m_delayed.empty());
+	fixture.down(b);
+	fixture.up(b);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(ui.event_owned(second, 0) && !ui.event_owned(first, 0) && !ui.event_owned(first, SIZE_MAX));
+	fixture.end();
+
+	// a slider release defers the entire drag, including the release over another item
+	const auto track = on_track(fixture, 0.8f);
+	fixture.down(track);
+	bench.frame();
+	fixture.up(track);
+	fixture.key_down(VK_SHIFT);
+	fixture.down(a);
+	fixture.move(b);
+	fixture.up(b);
+	fixture.key_up(VK_SHIFT);
+	fixture.begin();
+	bench();
+	cursor = 0;
+	FGUI_CHECK(slider.m_committed && !ui.next_pointer_event(first, cursor, event));
+	const auto order = fixture.m_input.events().m_first_order + 2;
+	fixture.end();
+
+	// replay precedes a new press, which Escape cancels only for its owner
+	fixture.down(a);
+	fixture.key(VK_ESCAPE);
+	fixture.up(a);
+	fixture.begin();
+	bench();
+	cursor = 0;
+	FGUI_CHECK(ui.next_pointer_event(first, cursor, event) && event.m_type == input_event_type::mouse_down);
+	FGUI_CHECK(event.m_order == order && (event.m_modifiers & modifier_shift));
+	FGUI_CHECK(ui.next_pointer_event(first, cursor, event) && event.m_type == input_event_type::mouse_move && event.m_order == order + 1);
+	FGUI_CHECK(ui.next_pointer_event(first, cursor, event) && event.m_type == input_event_type::mouse_up && event.m_order == order + 2);
+	FGUI_CHECK(ui.next_pointer_event(first, cursor, event) && event.m_type == input_event_type::mouse_down);
+	FGUI_CHECK(event.m_order == fixture.m_input.events().m_first_order);
+	FGUI_CHECK(ui.next_pointer_event(first, cursor, event) && event.m_type == input_event_type::cancel && !event.m_key);
+	FGUI_CHECK(!ui.next_pointer_event(first, cursor, event));
+	cursor = 0;
+	FGUI_CHECK(!ui.next_pointer_event(second, cursor, event));
+	fixture.end();
+
+	fixture.down(b);
+	fixture.m_input.cancel(input_cancel::capture_loss);
+	fixture.begin();
+	bench();
+	cursor = 0;
+	FGUI_CHECK(ui.next_pointer_event(first, cursor, event) && event.m_type == input_event_type::cancel && event.m_cancel == input_cancel::capture_loss);
+	FGUI_CHECK(!ui.next_pointer_event(first, cursor, event));
+	fixture.end();
+
+	const auto previous = second;
+	disabled = true;
+	fixture.down(b);
+	fixture.up(b);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(ui.event_used(0) && !ui.event_owned(second, 0) && !ui.event_owned(previous, 0));
+	cursor = 0;
+	FGUI_CHECK(!ui.next_pointer_event(second, cursor, event) && !ui.next_pointer_event(previous, cursor, event));
+	fixture.end();
+	disabled = false;
+	open = true;
+	bench.frame(2);
+	fixture.down(a);
+	fixture.up(a);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(ui.event_used(0) && !ui.event_owned({ ui_used }, 0) && !ui.event_owned(first, 0) && !ui.event_owned(first, 1));
+	fixture.end();
 }
 
 namespace {

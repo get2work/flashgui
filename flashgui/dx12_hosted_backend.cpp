@@ -286,20 +286,18 @@ void c_dx12_hosted_backend::fail_frame(HRESULT hr) noexcept {
 	m_frame_result.m_finish_error = m_result.m_error;
 }
 
-size_t c_dx12_hosted_backend::reserve_instances(size_t count, s_frame_stats* stats) noexcept {
-	constexpr size_t stride = sizeof(s_shape_instance);
+void c_dx12_hosted_backend::reserve_instances(s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept {
 	auto& heap = m_slots[m_slot].m_instances;
-	const size_t wanted = (std::min)(count, UINT_MAX / stride); // what one buffer view can describe
-	if (wanted * stride <= heap.upload_size)
-		return wanted;
+	if (upload.m_bytes <= heap.upload_size)
+		return;
 
-	const size_t size = heap.grown_size(wanted * stride);
+	const size_t size = heap.grown_size(upload.m_bytes);
 	if (admit(resource_size(CD3DX12_RESOURCE_DESC::Buffer(size))) && !failed(create_instances(heap, size), "grow the instance buffer")) {
 		if (stats)
 			++stats->m_buffer_growths;
-		return wanted;
+		return;
 	}
-	return heap.upload_size / stride;
+	upload.truncate(heap.upload_size);
 }
 
 // everything here can fail, nothing is recorded yet
@@ -372,7 +370,7 @@ s_hosted_result c_dx12_hosted_backend::record_uploads(ID3D12GraphicsCommandList*
 	return result;
 }
 
-void c_dx12_hosted_backend::record_draws(const s_draw_list& list, size_t count, D3D12_GPU_VIRTUAL_ADDRESS instances, s_frame_stats* stats) noexcept {
+void c_dx12_hosted_backend::record_draws(const s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept {
 	m_listed |= 1u << m_slot;
 
 	// nothing of the last frame counts, the host has used the list since and may have changed its state
@@ -394,7 +392,7 @@ void c_dx12_hosted_backend::record_draws(const s_draw_list& list, size_t count, 
 
 	const auto quad = m_quad->GetGPUVirtualAddress();
 	const s_quad_geometry geometry{
-		{ { quad, sizeof(quad_vertices), sizeof(quad_vertices[0]) }, { instances, static_cast<UINT>(count * sizeof(s_shape_instance)), sizeof(s_shape_instance) } },
+		{ quad, sizeof(quad_vertices), sizeof(quad_vertices[0]) },
 		{ quad + sizeof(quad_vertices), sizeof(quad_indices), DXGI_FORMAT_R16_UINT }, m_descriptors.Get(), m_descriptor_size
 	};
 	const auto pick_texture = [this](texture_handle texture) -> UINT {
@@ -414,7 +412,7 @@ void c_dx12_hosted_backend::record_draws(const s_draw_list& list, size_t count, 
 		}
 		return transparent_texture;
 	};
-	replay_draw_list(m_list, geometry, list, count, pick_texture, stats);
+	replay_draw_list(m_list, geometry, upload, pick_texture, stats);
 }
 
 void c_dx12_hosted_backend::submit(const s_draw_list& list) {
@@ -430,8 +428,9 @@ void c_dx12_hosted_backend::submit(const s_draw_list& list) {
 	}
 
 	// what can fail comes first, so that a failure leaves nothing half recorded
-	const size_t drawable = count ? reserve_instances(count, stats) : 0;
-	m_result.m_dropped_instances = count - drawable;
+	s_dx12_draw_upload upload(list);
+	reserve_instances(upload, stats);
+	m_result.m_dropped_instances = count - upload.m_count;
 	s_copies copies;
 	if (!m_native_pass)
 		prepare_copies(list, copies);
@@ -440,15 +439,15 @@ void c_dx12_hosted_backend::submit(const s_draw_list& list) {
 		return;
 	}
 
-	const auto instances = drawable ? m_slots[m_slot].m_instances.push_bytes(list.instances.data(), drawable * sizeof(s_shape_instance)) : 0;
+	const bool ready = upload.push(m_slots[m_slot].m_instances, stats);
 	record_copies(m_list, copies);
-	if (!instances)
+	if (!ready) {
+		m_result.m_dropped_instances = count;
 		return;
+	}
 
 	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
-	if (stats)
-		stats->m_upload_bytes += drawable * sizeof(s_shape_instance);
-	record_draws(list, drawable, instances, stats);
+	record_draws(upload, stats);
 	if (stats)
 		stats->m_dropped_instances -= (std::min)(uint64_t(count), stats->m_drawn_instances - drawn_before);
 }

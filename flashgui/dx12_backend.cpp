@@ -1304,19 +1304,16 @@ void c_dx12_backend::submit(const s_draw_list& list) {
 
 	s_frame_resource& fr = *recording;
 
-	// one contiguous block for the whole stream, the commands address it through the start instance
-	const size_t stride = sizeof(s_shape_instance);
-	const size_t alignment = 16;
-	size_t instance_count = list.instances.size();
-
-	if (fr.remaining(alignment) < instance_count * stride) {
+	s_dx12_draw_upload upload(list);
+	constexpr size_t alignment = s_dx12_draw_upload::alignment;
+	if (fr.remaining(alignment) < upload.m_bytes) {
 		// the bigger heap is used from the next push on, the old one stays alive until this frame resource is reset
-		const UINT64 heap_bytes = resource_size(CD3DX12_RESOURCE_DESC::Buffer(fr.grown_size(instance_count * stride + alignment)));
+		const UINT64 heap_bytes = resource_size(CD3DX12_RESOURCE_DESC::Buffer(fr.grown_size(upload.m_bytes + alignment)));
 		const bool admitted = admit(heap_bytes);
 		HRESULT hr = E_OUTOFMEMORY;
 		if (admitted) {
 			s_byte_charge bytes(*this, heap_bytes);
-			hr = fr.grow(device.Get(), instance_count * stride + alignment);
+			hr = fr.grow(device.Get(), upload.m_bytes + alignment);
 			if (SUCCEEDED(hr))
 				bytes.keep();
 		}
@@ -1324,13 +1321,13 @@ void c_dx12_backend::submit(const s_draw_list& list) {
 			if (admitted && frame_failed(hr, "grow the instance upload heap") && (device_lost || stopped()))
 				return;
 
-			instance_count = fr.remaining(alignment) / stride;
+			upload.truncate(fr.remaining(alignment));
 
 			if (!upload_overflow_logged) {
 				upload_overflow_logged = true;
 				char message[160];
 				sprintf_s(message, "The instance upload heap could not grow, drawing %zu of %zu instances (logged once)",
-					instance_count, list.instances.size());
+					upload.m_count, list.instances.size());
 				log_error(message);
 			}
 		}
@@ -1339,25 +1336,11 @@ void c_dx12_backend::submit(const s_draw_list& list) {
 		}
 	}
 
-	if (instance_count == 0)
-		return;
-
-	const size_t total_bytes = instance_count * stride;
-
-	D3D12_VERTEX_BUFFER_VIEW vbv_inst = {};
-	vbv_inst.BufferLocation = fr.push_bytes(list.instances.data(), total_bytes, alignment);
-	vbv_inst.SizeInBytes = static_cast<UINT>(total_bytes);
-	vbv_inst.StrideInBytes = static_cast<UINT>(stride);
-
-	if (!vbv_inst.BufferLocation)
+	if (!upload.push(fr, stats))
 		return;
 
 	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
-	if (stats)
-		stats->m_upload_bytes += total_bytes;
-
-	// quad geometry is persistent
-	const s_quad_geometry geometry{ { quad_vbv, vbv_inst }, quad_ibv, srv_heap.Get(), srv_descriptor_size };
+	const s_quad_geometry geometry{ quad_vbv, quad_ibv, srv_heap.Get(), srv_descriptor_size };
 
 	// a destroyed texture binds the transparent one: its instances vanish, while untextured shapes sharing the
 	// command still draw because they do not sample
@@ -1365,7 +1348,7 @@ void c_dx12_backend::submit(const s_draw_list& list) {
 		const bool dead = texture >= textures.size() || !textures[texture];
 		return dead ? transparent_texture : texture;
 	};
-	replay_draw_list(fr.command_list.Get(), geometry, list, instance_count, pick_texture, stats);
+	replay_draw_list(fr.command_list.Get(), geometry, upload, pick_texture, stats);
 
 	if (stats)
 		stats->m_dropped_instances -= (std::min)(uint64_t(list.instances.size()), stats->m_drawn_instances - drawn_before);

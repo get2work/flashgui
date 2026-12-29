@@ -91,6 +91,16 @@ class sources(unittest.TestCase):
 		self.assertEqual(judged, set(run.free.values()))
 		self.assertEqual(set(re.findall(r'^\tFORBID_FREE\((\w+),', guards, re.M)), set(run.free))
 
+	def test_first(self):
+		legacy = 'context->DrawIndexedInstanced(6, draw_count, 0, 0, draw.first_instance);'
+		indexed = 'context->DrawIndexedInstanced(indexed ? draw.index_count : 6, draw_count, draw.first_index, 0, draw.first_instance);'
+		for call in (legacy, indexed):
+			_, changed = run.mutate('first', {'flashgui/dx11_pipeline.cpp': call})
+			self.assertEqual(changed, call.replace('draw.first_instance', 'draw.first_instance + (draw.first_instance == 1)'))
+		for call in (legacy + indexed, indexed.replace('draw.first_index', '0'), legacy.replace('draw.first_instance', 'draw.first_instance + 1')):
+			with self.subTest(call=call), self.assertRaises(ValueError):
+				run.mutate('first', {'flashgui/dx11_pipeline.cpp': call})
+
 	def test_mutants(self):
 		texts = {name: text.replace('\r\n', '\n') for name, text in library.items()}
 		for name in run.mutants:

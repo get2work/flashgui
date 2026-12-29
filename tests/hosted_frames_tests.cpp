@@ -1,6 +1,8 @@
 #include "test.h"
 #include "../flashgui/hosted_frames.h"
+#include "../flashgui/dx12_pipeline.h"
 #include <array>
+#include <cstring>
 #include <stdexcept>
 #include <type_traits>
 
@@ -524,6 +526,69 @@ FGUI_TEST(hosted_frames_uploads) {
 	const auto nothing = backend.begin_frame();
 	FGUI_CHECK(backend.end_frame(nothing, 0, false).m_uploads == 0 && frames.discard(plain.m_ticket).m_status == ok);
 	FGUI_CHECK(frames.shutdown_status() == ok && frames.find(nothing.m_ticket) == nothing.m_slot);
+}
+
+FGUI_TEST(hosted_frames_indexed_upload) {
+	constexpr size_t cursor = 35, start = 48; // first 16-byte boundary
+	constexpr size_t instances = 3 * sizeof(s_shape_instance);
+	constexpr size_t vertices = 3 * sizeof(s_pointf);
+	constexpr size_t indices = 3 * sizeof(uint32_t);
+	constexpr size_t bytes = instances + vertices + indices;
+	std::array<UINT8, start + bytes + 16> storage;
+	storage.fill(0xa5);
+	auto expected = storage;
+	s_instance_heap heap;
+	heap.upload_ptr = storage.data();
+	heap.upload_gpu_base = 0x100010000ull;
+	heap.upload_cursor = cursor;
+	heap.upload_size = start + bytes;
+	s_frame_stats stats{};
+	s_draw_list plain;
+	s_dx12_draw_upload nothing(plain);
+	FGUI_CHECK(nothing.m_count == 0 && nothing.m_bytes == 0 && !nothing.push(heap, &stats));
+	FGUI_CHECK(heap.upload_cursor == cursor && stats.m_upload_bytes == 0 && storage == expected);
+
+	const s_rect clip{ 0, 0, 32, 32 };
+	plain.push({ { 5, 2 }, { 4, 4 }, { 1, 0, 0, 1 } }, 0, clip);
+	plain.push({ { 9, 2 }, { 4, 4 }, { 0, 1, 0, 1 } }, 0, clip);
+	auto mixed = plain;
+	mixed.instances.push_back({ {}, { 1, 1 }, { 0, 0, 1, 1 }, 0, 0, 9 });
+	mixed.vertices = { { 1.f, 2.f }, { 7.f, 3.f }, { 4.f, 8.f } };
+	mixed.indices = { 2, 0, 1 };
+	mixed.cmds.push_back({ 0, clip, 2, 1, 0, 3 });
+	FGUI_CHECK(mixed.valid_indices(mixed.cmds.back()));
+
+	--heap.upload_size;
+	s_dx12_draw_upload dropped(mixed);
+	dropped.truncate(heap.remaining(s_dx12_draw_upload::alignment));
+	FGUI_CHECK(dropped.m_count == 0 && dropped.m_bytes == 0 && !dropped.push(heap, &stats));
+	FGUI_CHECK(heap.upload_cursor == cursor && stats.m_upload_bytes == 0 && storage == expected);
+
+	heap.upload_size = start + 2 * sizeof(s_shape_instance) - 1;
+	s_dx12_draw_upload prefix(plain);
+	prefix.truncate(heap.remaining(s_dx12_draw_upload::alignment));
+	FGUI_CHECK(prefix.m_count == 1 && prefix.m_bytes == sizeof(s_shape_instance) && prefix.push(heap, &stats));
+	const auto base = heap.upload_gpu_base + start;
+	FGUI_CHECK(prefix.m_instances.BufferLocation == base && prefix.m_instances.SizeInBytes == sizeof(s_shape_instance));
+	FGUI_CHECK(stats.m_upload_bytes == sizeof(s_shape_instance));
+	std::memcpy(expected.data() + start, plain.instances.data(), sizeof(s_shape_instance));
+	FGUI_CHECK(heap.upload_cursor == start + sizeof(s_shape_instance) && storage == expected);
+
+	storage.fill(0xa5);
+	heap.upload_cursor = cursor;
+	heap.upload_size = start + bytes;
+	s_dx12_draw_upload upload(mixed);
+	FGUI_CHECK(upload.m_count == 3 && upload.m_bytes == bytes && upload.push(heap, &stats));
+	FGUI_CHECK(upload.m_instances.BufferLocation == base && upload.m_instances.SizeInBytes == instances);
+	FGUI_CHECK(upload.m_vertices.BufferLocation == base + instances && upload.m_vertices.SizeInBytes == vertices);
+	FGUI_CHECK(upload.m_indices.BufferLocation == base + instances + vertices && upload.m_indices.SizeInBytes == indices);
+	FGUI_CHECK(upload.m_instances.StrideInBytes == sizeof(s_shape_instance) && upload.m_vertices.StrideInBytes == sizeof(s_pointf));
+	FGUI_CHECK(upload.m_indices.Format == DXGI_FORMAT_R32_UINT);
+	std::memcpy(expected.data() + start, mixed.instances.data(), instances);
+	std::memcpy(expected.data() + start + instances, mixed.vertices.data(), vertices);
+	std::memcpy(expected.data() + start + instances + vertices, mixed.indices.data(), indices);
+	FGUI_CHECK(storage == expected && heap.upload_cursor == start + bytes);
+	FGUI_CHECK(stats.m_upload_bytes == sizeof(s_shape_instance) + bytes);
 }
 
 namespace {

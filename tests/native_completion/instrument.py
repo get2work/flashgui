@@ -144,12 +144,18 @@ def instrument(source, work):
 		# since hosted slice D the draw loop is there
 		draw = next(change for change in edits['dx12_backend.cpp'] if change[0].startswith('cmd->DrawIndexedInstanced('))
 		edits['dx12_backend.cpp'].remove(draw)
-		edits['dx12_pipeline.h'] = [('#pragma once', '#pragma once\n#include "probe.h"'),
-			('list->DrawIndexedInstanced(6,', '@draw(list, texture, draw_count);\n\t\t\tlist->DrawIndexedInstanced(6,')]
+		edits['dx12_pipeline.h'] = [('#pragma once', '#pragma once\n#include "probe.h"')]
 	units = []
 	for name, changes in edits.items():
 		folder = fixture if name.startswith('gpu_fixture') else lib
-		text = _edit((folder / name).read_text(encoding='utf-8-sig'), name, changes, merged)
+		text = (folder / name).read_text(encoding='utf-8-sig')
+		if name == 'dx12_pipeline.h':
+			if text.count('DrawIndexedInstanced') != 1:
+				raise ValueError('expected one pipeline draw')
+			args = 'indexed ? draw.index_count : 6, draw_count, draw.first_index' if 'struct s_dx12_draw_upload {' in text else '6, draw_count, 0'
+			call = f'\n\t\t\tlist->DrawIndexedInstanced({args}, 0, draw.first_instance);\n'
+			changes.append((call, '\n\t\t\t@draw(list, texture, draw_count);' + call))
+		text = _edit(text, name, changes, merged)
 		with (work / name).open('x', encoding='utf-8', newline='\n') as output:
 			output.write(text)
 		if name.endswith('.cpp'):

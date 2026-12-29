@@ -2,6 +2,7 @@
 #include "gpu_fixture.h"
 #include "test.h"
 #include <flashgui.h>
+#include <flashgui/path.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -127,30 +128,37 @@ namespace fgui::tests::pixel_scene {
 	}
 
 	inline void draw_mode(c_renderer& renderer, const s_assets& assets, bool mixed) {
-		FGUI_CHECK(renderer.dpi_scale() == 1);
-		const s_pointf offset = mixed ? s_pointf{ 8, 4 } : s_pointf{};
-		const auto point = [&](float x, float y) { return s_pointf{ x - offset.m_x, y - offset.m_y }; };
-		const auto box = [&](float x, float y, float w, float h) { return s_rectf::from_extent(point(x, y), { w, h }); };
+		const float scale = mixed ? 2.f : 1.f;
+		FGUI_CHECK(renderer.dpi_scale() == scale);
+		FGUI_CHECK(renderer.set_dpi_scale(mixed ? 1.f : 2.f)); // next frame only
+		const s_pointf offset = mixed ? s_pointf{ 4, 2 } : s_pointf{};
+		const auto point = [&](float x, float y) { return s_pointf{ x / scale - offset.m_x, y / scale - offset.m_y }; };
+		const auto box = [&](float x, float y, float w, float h) { return s_rectf::from_extent(point(x, y), { w / scale, h / scale }); };
+		s_image_desc tile{ assets.m_yellow, box(70, 38, 10, 4) };
+		tile.m_rotation_radians = 0.6435011f; // cos = 4/5, sin = 3/5; no edge through a pixel centre
 
 		// keep the centre rows of the circles and stop short of the triangle's diagonal edges
 		const auto row = box(40, 32, 32, 1), ring_row = box(40, 52, 16, 1), band = box(72, 48, 24, 8);
 		const s_fill_desc dot{ box(44, 28, 9, 9) };
 		const s_triangle_desc wedge{ point(60, 24), point(80, 32), point(60, 40) };
-		const s_line_desc line{ point(76.5f, 32.5f), point(87.5f, 32.5f) };
+		const s_line_desc line{ point(76.5f, 32.5f), point(87.5f, 32.5f), {}, 1 / scale };
 		s_outline_desc ring;
 		ring.m_bounds = box(44, 48, 9, 9);
-		ring.m_width = 2;
+		ring.m_width = 2 / scale;
 		auto rim = ring;
 		rim.m_bounds = box(60, 48, 9, 9);
 		s_rounded_quad_desc plate;
 		plate.m_bounds = box(74, 44, 18, 16);
-		plate.m_radii = 4;
+		plate.m_radii = 4 / scale;
 		plate.m_color = { 1, 0, 0 };
-		plate.m_border_width = 2;
+		plate.m_border_width = 2 / scale;
 		plate.m_border_color = { 0, 0, 1 };
 
+		s_path_mesh mesh;
 		if (!mixed) {
 			draw_scene(assets, renderer);
+			FGUI_CHECK(fill_path({ { { 8, 20 }, { 24, 20 }, { 24, 24 }, { 8, 24 } } }, fill_rule::nonzero, mesh));
+			FGUI_CHECK(renderer.draw_path(mesh, { 1, 0, 1 }));
 			renderer.push_clip_rect_f(row);
 			renderer.draw_circle_desc(dot);
 			renderer.draw_triangle_desc(wedge);
@@ -163,6 +171,17 @@ namespace fgui::tests::pixel_scene {
 			renderer.push_clip_rect_f(band);
 			renderer.draw_rounded_quad_desc(plate);
 			renderer.pop_clip_rect();
+
+			// four disjoint strips around the hole, already clipped in device pixels
+			const DirectX::XMFLOAT4 red{ 216.f / 255, 0, 0, 1.f / 3 };
+			renderer.draw_image(assets.m_green, { 44, 36 }, { 4, 8 });
+			renderer.draw_quad({ 44, 36 }, { 20, 2 }, red);
+			renderer.draw_quad({ 44, 38 }, { 4, 4 }, red);
+			renderer.draw_quad({ 56, 38 }, { 8, 4 }, red);
+			renderer.draw_quad({ 44, 42 }, { 20, 2 }, red);
+			renderer.draw_image(assets.m_green, { 56, 36 }, { 4, 8 });
+			renderer.draw_quad({ 62, 36 }, { 10, 8 }, { 0, 0, 216.f / 255, 1.f / 3 });
+			renderer.draw_image_desc(tile);
 			return;
 		}
 
@@ -171,7 +190,9 @@ namespace fgui::tests::pixel_scene {
 		batch.add_quad({ box(16, 0, 16, 16), s_color::from_rgba8(0, 0, 216, 85) });
 		batch.add_image({ assets.m_yellow, box(24, 0, 16, 16) });
 		batch.add_image({ assets.m_green, box(32, 0, 16, 16) });
-		batch.add_text("H", { L"Verdana", 24, point(4, 28) });
+		batch.add_text("H", { L"Verdana", 24 / scale, point(4, 28) });
+		batch.add_quad({ box(8, 20, 16, 4), { 1, 0, 1 } });
+		batch.add_image(tile);
 		batch.push_clip(row);
 		batch.add_circle(dot);
 		batch.add_triangle(wedge);
@@ -185,6 +206,12 @@ namespace fgui::tests::pixel_scene {
 		batch.add_rounded_quad(plate);
 		batch.pop_clip();
 		renderer.begin_layer(2);
+		FGUI_CHECK(fill_path({ { { 0, 0 }, { 4, 0 }, { 4, 5 }, { 0, 5 } } }, fill_rule::nonzero, mesh));
+		FGUI_CHECK(renderer.push_local_transform(s_affine2d::translation(31, 18)));
+		FGUI_CHECK(renderer.push_local_transform({ 0, 1, 0, 1, 0, 0 }));
+		FGUI_CHECK(renderer.draw_local_path(mesh, s_color::from_rgba8(0, 0, 216, 85)));
+		renderer.pop_local_transform();
+		renderer.pop_local_transform();
 		renderer.draw_batch(batch, offset);
 		renderer.end_layer();
 		FGUI_CHECK(batch.missing_items() == 0);
@@ -198,6 +225,20 @@ namespace fgui::tests::pixel_scene {
 		renderer.pop_clip_rect();
 		renderer.draw_quad({ 50, 0 }, { 10, 32 }, opaque);
 		renderer.pop_clip_rect();
+
+		FGUI_CHECK(fill_path({
+			{ { 42, 34 }, { 66, 34 }, { 66, 46 }, { 42, 46 } },
+			{ { 48, 38 }, { 56, 38 }, { 56, 42 }, { 48, 42 } }
+		}, fill_rule::even_odd, mesh));
+		renderer.push_clip_rect({ 44, 34 }, { 24, 10 });
+		renderer.push_clip_rect({ 40, 36 }, { 24, 10 });
+		renderer.draw_image(assets.m_green, { 44, 36 }, { 4, 8 });
+		FGUI_CHECK(renderer.push_local_transform(s_affine2d::translation(3, 2)));
+		FGUI_CHECK(renderer.draw_path(mesh, s_color::from_rgba8(216, 0, 0, 85)));
+		renderer.pop_local_transform();
+		renderer.draw_image(assets.m_green, { 56, 36 }, { 4, 8 });
+		renderer.pop_clip_rect();
+		renderer.pop_clip_rect();
 		renderer.end_layer();
 	}
 
@@ -209,10 +250,30 @@ namespace fgui::tests::pixel_scene {
 		const auto span = [&](int y, int left, int right, const rgba& color) {
 			for (int x = left; x < right; ++x) {
 				auto& pixel = scene[y * 96 + x];
+				if (pixel != color)
+					std::printf("mode (%d,%d): got [%d,%d,%d,%d] expected [%d,%d,%d,%d]\n", x, y,
+						pixel[0], pixel[1], pixel[2], pixel[3], color[0], color[1], color[2], color[3]);
 				FGUI_CHECK(pixel == color);
 				pixel = background;
 			}
 		};
+		for (int y = 20; y < 24; ++y)
+			span(y, 8, 24, { 255, 0, 255, 255 });
+
+		const bool external = background == host;
+		const rgba red = external ? rgba{ 72, 54, 0, 189 } : rgba{ 72, 0, 0, 85 };
+		const rgba blue = external ? rgba{ 0, 54, 72, 189 } : rgba{ 0, 0, 72, 85 };
+		constexpr int left[] = { 71, 71, 70, 71, 72, 74, 75, 76 };
+		constexpr int right[] = { 74, 75, 76, 78, 79, 80, 79, 79 };
+		for (int y = 36; y < 44; ++y) {
+			span(y, 44, 48, external ? rgba{ 72, 84, 0, 211 } : rgba{ 72, 48, 0, 142 });
+			span(y, 48, 56, y >= 38 && y < 42 ? background : red);
+			span(y, 56, 60, external ? rgba{ 48, 108, 0, 211 } : rgba{ 48, 72, 0, 142 });
+			span(y, 60, 62, red);
+			span(y, 62, 64, external ? rgba{ 48, 36, 72, 211 } : rgba{ 48, 0, 72, 142 });
+			span(y, 64, std::min(72, left[y - 36]), blue);
+			span(y, left[y - 36], right[y - 36], { 255, 255, 0, 255 });
+		}
 		span(32, 44, 53, white);
 		span(32, 60, 72, white);
 		span(32, 76, 88, white);

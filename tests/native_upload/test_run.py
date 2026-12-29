@@ -306,6 +306,20 @@ class c_launch(unittest.TestCase):
 					self.launch(out, '--case', 'healthy')
 				self.assertEqual(json.loads((out / 'summary.json').read_text())['exit'], 2)
 
+	def test_indexed_draw(self):
+		name = 'dx12_pipeline.h'
+		text = (run.root / 'flashgui' / name).read_text(encoding='utf-8-sig')
+		call = 'list->DrawIndexedInstanced(indexed ? draw.index_count : 6, draw_count, draw.first_index, 0, draw.first_instance);'
+		self.assertEqual(text.count(call), 1)
+
+		def check(replay):
+			return run.instrument.edit(replay, name, [], before=False, merged=True, pipeline=True, budget=True)
+
+		self.assertEqual(check(text), text)
+		for other in ('', call + call, call.replace('draw.first_index', '0'), call.replace('draw_count', '1'), call + '\nlist->Close();', call + '\nuse(list);'):
+			with self.subTest(other=other), self.assertRaises(ValueError):
+				check(text.replace(call, other))
+
 	def test_moved_draws(self):
 		source = run.root / '_scratch/hosted-d/source'
 		out = self.m_folder / 'moved'

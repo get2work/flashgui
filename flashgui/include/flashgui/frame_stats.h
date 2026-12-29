@@ -25,7 +25,7 @@ namespace fgui {
 		uint64_t m_texture_binds;
 		uint64_t m_scissor_sets;
 		uint64_t m_pipeline_binds;
-		uint64_t m_upload_bytes; // instance stream only, excluding textures and constants
+		uint64_t m_upload_bytes; // instances, vertices and indices, excluding textures and constants
 		// not comparable: DX11 counts the first lazy allocation; DX12 grows per slot after preallocation
 		uint64_t m_buffer_growths;
 		// offered to submit but not recorded in a draw; excludes clipping, abandonment before submit and later execution failures
@@ -45,7 +45,7 @@ namespace fgui {
 		bool m_abandoned; // caller abandoned or began again without ending
 		bool m_skipped; // ended without submission
 
-		uint64_t m_draw_list_capacity_bytes; // reserved CPU instance and command storage, excluding allocator overhead
+		uint64_t m_draw_list_capacity_bytes; // reserved CPU instances, commands, vertices and indices, excluding allocator overhead
 
 		// before this frame began, so it is no part of m_cpu_ns: what the pacing waited, in end_frame or wait_for_frame, and why.
 		// a wait of your own is not in it, and the wait for vsync is m_present_ns

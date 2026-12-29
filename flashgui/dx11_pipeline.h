@@ -30,7 +30,7 @@ namespace fgui {
 		void create_pipeline();
 		void release_pipeline(); // everything but the device
 		HRESULT upload_texture(texture_handle slot, UINT width, UINT height, const uint8_t* rgba_pixels);
-		HRESULT upload_buffer(ID3D11DeviceContext* context, ID3D11Buffer* buffer, const void* data, size_t bytes);
+		HRESULT upload_buffer(ID3D11DeviceContext* context, const s_draw_list& list);
 		HRESULT upload_projection(ID3D11DeviceContext* context, UINT width, UINT height);
 		void bind(ID3D11DeviceContext* context, ID3D11RenderTargetView* target, UINT width, UINT height, s_frame_stats* stats);
 		HRESULT reserve_instances(size_t bytes, s_frame_stats* stats);

@@ -442,6 +442,31 @@ def instrument(source, work):
 
 
 class c_sources(unittest.TestCase):
+	def test_indexed_draw(self):
+		# exercise the current replay with the otherwise frozen source the probes support
+		source = run.root / '_scratch/hosted-d/source'
+		header = Path('flashgui/dx12_pipeline.h')
+		replay = (run.root / header).read_text(encoding='utf-8-sig')
+		call = 'list->DrawIndexedInstanced(indexed ? draw.index_count : 6, draw_count, draw.first_index, 0, draw.first_instance);'
+		self.assertEqual(replay.count(call), 1)
+		read = Path.read_text
+
+		def stage(module, text):
+			def overlay(path, **kwargs):
+				return text if path == source / header else read(path, **kwargs)
+
+			with tempfile.TemporaryDirectory(dir=run.root / '_scratch') as work, patch.object(Path, 'read_text', overlay):
+				module.instrument(source, Path(work))
+				return read(Path(work) / header.name, encoding='utf-8')
+
+		for name, probe in (('instrument', 'completion_probe::draw(list, texture, draw_count);'), ('owned_instrument', 'owned_probe::draw(list, draw_count);')):
+			module = run.load(name, run.here / f'{name}.py')
+			with self.subTest(module=name):
+				self.assertEqual(stage(module, replay).count(probe + '\n\t\t\t' + call), 1)
+			for other in ('', call + call, '// ' + call, call.replace('draw.first_index', '0'), call.replace('draw_count', '1')):
+				with self.subTest(module=name, other=other), self.assertRaises(ValueError):
+					stage(module, replay.replace(call, other))
+
 	def test_staging(self):
 		for folder in ('night2', run.resize.merged['folder'], 'hosted-d', 'hosted-e/stage2'):
 			source = run.root / '_scratch' / folder / 'source'

@@ -341,10 +341,10 @@ void c_dx11_hosted_backend::fail_frame(HRESULT hr) noexcept {
 
 // the only part of a frame that can fail, and it leaves the host's state alone
 bool c_dx11_hosted_backend::upload(const s_draw_list& list, s_frame_stats* stats) noexcept {
-	const size_t count = list.instances.size();
-	const HRESULT grown = count > UINT_MAX / sizeof(s_shape_instance) ? E_OUTOFMEMORY : reserve_instances(count * sizeof(s_shape_instance), stats);
+	const size_t bytes = list.upload_bytes();
+	const HRESULT grown = reserve_instances(bytes, stats);
 	if (failed(grown, "grow the instance buffer")) {
-		m_result.m_dropped_instances = count;
+		m_result.m_dropped_instances = list.instances.size();
 		fail_frame(grown);
 		return false;
 	}
@@ -354,11 +354,13 @@ bool c_dx11_hosted_backend::upload(const s_draw_list& list, s_frame_stats* stats
 		fail_frame(hr);
 		return false;
 	}
-	hr = upload_buffer(m_immediate.Get(), m_instances.Get(), list.instances.data(), count * sizeof(s_shape_instance));
+	hr = upload_buffer(m_immediate.Get(), list);
 	if (failed(hr, "upload the instances")) {
 		fail_frame(hr);
 		return false;
 	}
+	if (stats)
+		stats->m_upload_bytes += bytes;
 	return true;
 }
 
@@ -377,8 +379,6 @@ void c_dx11_hosted_backend::submit(const s_draw_list& list) {
 		return;
 
 	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
-	if (stats)
-		stats->m_upload_bytes += count * sizeof(s_shape_instance);
 
 	struct s_restore {
 		c_dx11_hosted_backend& m_owner;

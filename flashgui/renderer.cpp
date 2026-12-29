@@ -310,7 +310,7 @@ namespace {
 
 	template <typename t_shape>
 	bool make_image(s_shape_instance& instance, t_shape type, const s_image_desc& desc, s_pointf size, double scale) {
-		return make_box(instance, type, desc.m_bounds, desc.m_tint, desc.m_snap, 0.f, 0.f, scale) &&
+		return make_box(instance, type, desc.m_bounds, desc.m_tint, desc.m_snap, 0.f, desc.m_rotation_radians, scale) &&
 			(!desc.m_source || set_source(instance, *desc.m_source, size));
 	}
 
@@ -535,11 +535,10 @@ namespace {
 		}
 	}
 
-	// the next push_back cannot throw
 	template <typename t>
-	void make_room(std::vector<t>& list) {
-		if (list.size() == list.capacity())
-			list.reserve((std::max)(list.size() * 2, size_t(8)));
+	void make_room(std::vector<t>& list, size_t count = 1) {
+		if (list.capacity() - list.size() < count)
+			list.reserve(std::max({ list.size() * 2, list.size() + count, size_t(8) }));
 	}
 
 	// a uniform change of units must not overflow the determinant or turn a good inverse into a singular one
@@ -557,6 +556,107 @@ namespace {
 	bool valid_transform(const s_affine2d& t) noexcept {
 		double magnitude, det;
 		return valid_transform(t, magnitude, det);
+	}
+
+	constexpr double path_limit = 2097152.;
+
+	bool clockwise(s_pointf a, s_pointf b, s_pointf c) noexcept {
+		// anchor at the horizontal edge so even the narrow end of a trapezoid retains its width
+		if (b.m_y == c.m_y)
+			return (double(c.m_x) - b.m_x) * (double(a.m_y) - b.m_y) > 0.;
+		const double left = (double(b.m_x) - a.m_x) * (double(c.m_y) - a.m_y);
+		const double right = (double(b.m_y) - a.m_y) * (double(c.m_x) - a.m_x);
+		if (std::abs(left - right) > 1.e-15 * (std::abs(left) + std::abs(right)))
+			return left > right;
+
+		// float products are exact in double. retain each addition's roundoff when the determinant cancels
+		double parts[6];
+		size_t count = 0;
+		for (double term : { double(a.m_x) * b.m_y, double(b.m_x) * c.m_y, double(c.m_x) * a.m_y,
+			-double(a.m_y) * b.m_x, -double(b.m_y) * c.m_x, -double(c.m_y) * a.m_x }) {
+			size_t out = 0;
+			for (size_t i = 0; i < count; ++i) {
+				const double sum = term + parts[i];
+				const double delta = sum - term;
+				const double error = (term - (sum - delta)) + (parts[i] - delta);
+				if (error != 0.)
+					parts[out++] = error;
+				term = sum;
+			}
+			if (term != 0.)
+				parts[out++] = term;
+			count = out;
+		}
+		return count && parts[count - 1] > 0.;
+	}
+
+	bool valid_path(const s_path_mesh& mesh) {
+		const auto& v = mesh.m_vertices;
+		const auto& indices = mesh.m_indices;
+		if (v.size() < 3 || v.size() > s_path_mesh::max_vertices || indices.empty() ||
+			indices.size() > s_path_mesh::max_indices || indices.size() % 3)
+			return false;
+
+		auto low = v.front(), high = low;
+		for (const auto point : v) {
+			if (!(std::abs(point.m_x) <= path_limit && std::abs(point.m_y) <= path_limit))
+				return false;
+			low.m_x = (std::min)(low.m_x, point.m_x);
+			low.m_y = (std::min)(low.m_y, point.m_y);
+			high.m_x = (std::max)(high.m_x, point.m_x);
+			high.m_y = (std::max)(high.m_y, point.m_y);
+		}
+		const auto& bounds = mesh.m_bounds;
+		if (bounds.m_left != low.m_x || bounds.m_top != low.m_y || bounds.m_right != high.m_x || bounds.m_bottom != high.m_y)
+			return false;
+
+		for (size_t i = 0; i < indices.size(); i += 3) {
+			const auto a = indices[i], b = indices[i + 1], c = indices[i + 2];
+			if (a >= v.size() || b >= v.size() || c >= v.size() || !clockwise(v[a], v[b], v[c]))
+				return false;
+		}
+		return true;
+	}
+
+	bool transform_path(const s_path_mesh& mesh, double scale, const s_affine2d* local, bool reverse, std::vector<s_pointf>& points) {
+		points.clear();
+		make_room(points, mesh.m_vertices.size());
+		for (const auto point : mesh.m_vertices) {
+			const s_device_point device(point, scale, local);
+			if (!(std::abs(device.m_x) <= path_limit && std::abs(device.m_y) <= path_limit))
+				return false;
+			points.push_back(device.packed());
+		}
+		// reject a collapse or a change of winding from narrowing to float
+		const auto& indices = mesh.m_indices;
+		for (size_t i = 0; i < indices.size(); i += 3) {
+			if (!clockwise(points[indices[i]], points[indices[i + (reverse ? 2 : 1)]], points[indices[i + (reverse ? 1 : 2)]]))
+				return false;
+		}
+		return true;
+	}
+
+	bool joins_path(const s_draw_list& list, const s_draw_cmd& last, const s_rect& scissor, size_t first, const s_shape_instance& paint) {
+		if (!last.index_count || last.scissor != scissor || size_t(last.first_index) + last.index_count != first)
+			return false;
+		const auto& color = list.instances[last.first_instance].clr;
+		return color.x == paint.clr.x && color.y == paint.clr.y && color.z == paint.clr.z && color.w == paint.clr.w;
+	}
+
+	// a joined path needs one paint, not an unused instance that backends would count as dropped
+	void compact_paints(std::vector<s_shape_instance>& instances, std::vector<s_draw_cmd>& cmds, std::vector<uint32_t>& removed) {
+		std::sort(removed.begin(), removed.end());
+		for (auto& cmd : cmds) {
+			const auto before = std::lower_bound(removed.begin(), removed.end(), cmd.first_instance);
+			cmd.first_instance -= static_cast<uint32_t>(before - removed.begin());
+		}
+		size_t out = removed.front();
+		for (size_t i = 0; i < removed.size(); ++i) {
+			const size_t end = i + 1 < removed.size() ? removed[i + 1] : instances.size();
+			for (size_t j = size_t(removed[i]) + 1; j < end; ++j)
+				instances[out++] = instances[j];
+		}
+		instances.resize(out);
 	}
 }
 
@@ -818,7 +918,8 @@ void c_backend::end_record_stats(const s_draw_list& list) noexcept {
 	m_phase_start = now;
 	m_stats.m_instances = list.instances.size();
 	m_stats.m_commands = std::count_if(list.cmds.begin(), list.cmds.end(), [](const s_draw_cmd& cmd) { return cmd.instance_count != 0; });
-	m_stats.m_draw_list_capacity_bytes = list.instances.capacity() * sizeof(s_shape_instance) + list.cmds.capacity() * sizeof(s_draw_cmd);
+	m_stats.m_draw_list_capacity_bytes = list.instances.capacity() * sizeof(s_shape_instance) + list.cmds.capacity() * sizeof(s_draw_cmd) +
+		list.vertices.capacity() * sizeof(s_pointf) + list.indices.capacity() * sizeof(uint32_t);
 }
 
 void c_backend::end_submit_stats() noexcept {
@@ -1151,6 +1252,8 @@ void c_renderer::merge_layers() {
 
 	auto& cmds = m_draw_list.cmds;
 	m_merged_cmds.clear();
+	m_joined_paths.clear();
+	m_joined_paths.reserve((std::min)(cmds.size(), m_draw_list.indices.size() / 3));
 	m_merged_cmds.reserve(cmds.size() + 1); // nothing below allocates
 
 	for (size_t i = 0; i < m_layer_runs.size(); ++i)
@@ -1166,10 +1269,15 @@ void c_renderer::merge_layers() {
 			if (!cmd.instance_count)
 				continue;
 
-			// the rule of s_draw_list::push, for neighbours in the instance stream
 			if (!m_merged_cmds.empty()) {
 				auto& last = m_merged_cmds.back();
-				if (last.scissor == cmd.scissor && last.first_instance + last.instance_count == cmd.first_instance &&
+				if (cmd.index_count) {
+					if (joins_path(m_draw_list, last, cmd.scissor, cmd.first_index, m_draw_list.instances[cmd.first_instance])) {
+						last.index_count += cmd.index_count;
+						m_joined_paths.push_back(cmd.first_instance);
+						continue;
+					}
+				} else if (!last.index_count && last.scissor == cmd.scissor && last.first_instance + last.instance_count == cmd.first_instance &&
 					(!last.texture || !cmd.texture || last.texture == cmd.texture)) {
 					last.texture = last.texture ? last.texture : cmd.texture;
 					last.instance_count += cmd.instance_count;
@@ -1179,6 +1287,9 @@ void c_renderer::merge_layers() {
 			m_merged_cmds.push_back(cmd);
 		}
 	}
+
+	if (!m_joined_paths.empty())
+		compact_paints(m_draw_list.instances, m_merged_cmds, m_joined_paths);
 
 	// push counts on a last command that ends where the stream ends
 	const auto end = static_cast<uint32_t>(m_draw_list.instances.size());
@@ -1354,6 +1465,78 @@ void c_renderer::draw_triangle_desc(const s_triangle_desc& desc) {
 	instance.shape_type = triangle;
 	if (make_triangle(instance, desc, m_dpi_scale))
 		push_instance(instance);
+}
+
+bool c_renderer::draw_path(const s_path_mesh& mesh, const s_color& color) {
+	return record_path(mesh, color, 1., nullptr);
+}
+
+bool c_renderer::draw_local_path(const s_path_mesh& mesh, const s_color& color) {
+	const auto* local = m_transforms.size() > local_root() ? &m_transforms.back().m_forward : nullptr;
+	return record_path(mesh, color, m_dpi_scale, local);
+}
+
+bool c_renderer::record_path(const s_path_mesh& mesh, const s_color& color, double scale, const s_affine2d* local) {
+	const auto& scissor = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
+	s_shape_instance paint;
+	if (!local_frame() || scissor.empty())
+		return false;
+	if (m_backend->mode() != render_mode::none &&
+		(m_backend->is_device_lost() || m_backend->frame_result().m_recording != frame_recording::recording))
+		return false;
+	if (!set_paint(paint, color, pixel_snap::none) || !valid_path(mesh))
+		return false;
+	paint.shape_type = indexed_path;
+	paint.size = { 1.f, 1.f };
+
+	auto& list = m_draw_list;
+	auto& cmds = list.cmds;
+	const bool join = !cmds.empty() && joins_path(list, cmds.back(), scissor, list.indices.size(), paint);
+	const bool marker = !cmds.empty() && !cmds.back().instance_count;
+	const size_t bytes = mesh.m_vertices.size() * sizeof(s_pointf) + mesh.m_indices.size() * sizeof(uint32_t) + (join ? 0 : sizeof(paint));
+	if (list.upload_bytes() > UINT32_MAX - bytes)
+		return false;
+
+	double magnitude, det = 1.;
+	if (local && !valid_transform(*local, magnitude, det))
+		return false;
+	const bool reverse = det < 0., transform = local || scale != 1.;
+	try {
+		if (transform && !transform_path(mesh, scale, local, reverse, m_path_points))
+			return false;
+		make_room(list.vertices, mesh.m_vertices.size());
+		make_room(list.indices, mesh.m_indices.size());
+		if (!join) {
+			make_room(list.instances);
+			if (!marker)
+				make_room(cmds);
+		}
+	} catch (const std::bad_alloc&) {
+		return false;
+	}
+
+	const auto base = static_cast<uint32_t>(list.vertices.size());
+	const auto first = static_cast<uint32_t>(list.indices.size());
+	const auto& points = transform ? m_path_points : mesh.m_vertices;
+	list.vertices.insert(list.vertices.end(), points.begin(), points.end());
+	const auto& indices = mesh.m_indices;
+	for (size_t i = 0; i < indices.size(); i += 3) {
+		list.indices.push_back(base + indices[i]);
+		list.indices.push_back(base + indices[i + (reverse ? 2 : 1)]);
+		list.indices.push_back(base + indices[i + (reverse ? 1 : 2)]);
+	}
+	const auto count = static_cast<uint32_t>(indices.size());
+	if (join) {
+		cmds.back().index_count += count;
+	} else {
+		const s_draw_cmd cmd{ 0, scissor, static_cast<uint32_t>(list.instances.size()), 1, first, count };
+		list.instances.push_back(paint);
+		if (marker)
+			cmds.back() = cmd;
+		else
+			cmds.push_back(cmd);
+	}
+	return true;
 }
 
 void c_renderer::draw_image_desc(const s_image_desc& desc) {
