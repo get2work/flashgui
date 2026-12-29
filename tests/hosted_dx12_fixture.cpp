@@ -609,6 +609,7 @@ namespace fgui::tests {
 			expected.m_unreported += frame.m_state == state::recorded;
 			expected.m_in_flight += frame.m_state == state::submitted;
 			expected.m_unknown += frame.m_state == state::unknown;
+			expected.m_retiring_textures += frame.m_retiring && unresolved(frame);
 		}
 		for (UINT i = 0; i < m_images.size(); ++i) {
 			const auto& image = m_images[i];
@@ -716,6 +717,13 @@ namespace fgui::tests {
 			m_frames[m_open].m_paints.push_back(paint);
 	}
 
+	void c_dx12_ui::expect_optional_refusal(UINT image) {
+		FGUI_CHECK(!m_loose && m_open != none && image < m_images.size() && pending(image));
+		auto& frame = m_frames[m_open];
+		FGUI_CHECK(frame.m_refused == none && !frame.m_copied.count(image));
+		frame.m_refused = image;
+	}
+
 	// 6.2: what it draws, or what no other unreported frame has copied
 	UINT c_dx12_ui::copy_missing(s_frame& frame) {
 		for (UINT i = 0; i < m_images.size(); ++i) {
@@ -724,7 +732,7 @@ namespace fgui::tests {
 			if (image.m_resident || (!image.m_loaded && !image.m_deferred && !drawn) || frame.m_copied.count(i))
 				continue;
 			const bool elsewhere = std::any_of(m_frames.begin(), m_frames.end(), [&](const s_frame& each) { return each.m_state == state::recorded && each.m_copied.count(i); });
-			if (!drawn && elsewhere)
+			if (!drawn && (elsewhere || i == frame.m_refused))
 				continue;
 			frame.m_copied.insert(i);
 			frame.m_used.insert(i);
@@ -733,15 +741,16 @@ namespace fgui::tests {
 		return UINT(frame.m_copied.size());
 	}
 
-	void c_dx12_ui::check_calls(UINT copies, bool drawn) const {
+	void c_dx12_ui::check_calls(UINT copies, bool drawn, bool producer) const {
 		const auto& watch = c_dx12_watch::get();
 		const auto barriers = watch.list_calls(list_barrier) - m_calls[1];
 		const auto copied = watch.list_calls(list_copy_texture) - m_calls[2];
 		const auto others = watch.all_calls(native::list) - m_calls[0] - barriers - copied - (watch.list_calls(list_type) - m_calls[3]);
-		if (copied != copies || barriers != UINT(copies != 0) || (others && !drawn))
+		const UINT expected = UINT(copies != 0) + (producer ? 2u : 0u);
+		if (copied != copies || barriers != expected || (others && !drawn && !producer))
 			std::printf("%u copies with %u barrier calls, %u calls that bind or draw\n", copied, barriers, others);
-		FGUI_CHECK(copied == copies && barriers == UINT(copies != 0)); // one call for all
-		FGUI_CHECK(!others || drawn); // a frame without draws leaves the state alone
+		FGUI_CHECK(copied == copies && barriers == expected); // one call for all copies, two for a producer
+		FGUI_CHECK(!others || drawn || producer); // even an empty producer must clear
 	}
 
 	void c_dx12_ui::count_calls() {
@@ -776,6 +785,15 @@ namespace fgui::tests {
 		return result;
 	}
 
+	void c_dx12_ui::expect_target(target_draws draws, bool retiring) {
+		FGUI_CHECK(m_open != none && !m_loose);
+		auto& frame = m_frames[m_open];
+		FGUI_CHECK(!frame.m_native && !frame.m_producer);
+		frame.m_producer = true;
+		frame.m_retiring = retiring;
+		c_dx12_watch::get().expect_target(frame.m_id, draws);
+	}
+
 	s_answer c_dx12_ui::end(std::optional<s_expected> other) {
 		auto& watch = c_dx12_watch::get();
 		FGUI_CHECK(m_open != none);
@@ -797,7 +815,7 @@ namespace fgui::tests {
 		const auto before = watch.copies(frame.m_id);
 		count_calls();
 		const auto result = end_frame_hosted(m_context);
-		check_calls(watch.copies(frame.m_id) - before, m_loose || !frame.m_paints.empty() || other);
+		check_calls(watch.copies(frame.m_id) - before, m_loose || !frame.m_paints.empty() || other, frame.m_producer);
 		auto expected = other ? *other : s_expected{ hosted_status::ok, UINT(frame.m_copied.size()), missing };
 		if (m_loose && !other)
 			expected.m_uploads = result.m_uploads;
@@ -806,7 +824,7 @@ namespace fgui::tests {
 			std::printf("copies, missing: %u %u, really %u copies, expected %u %u\n", result.m_uploads, result.m_missing_draws, watch.copies(frame.m_id), expected.m_uploads, expected.m_missing);
 		FGUI_CHECK(result.m_uploads == expected.m_uploads && result.m_missing_draws == expected.m_missing && watch.copies(frame.m_id) == expected.m_uploads);
 		FGUI_CHECK(result.m_ticket == frame.m_ticket);
-		close_frame(frame, m_loose || expected.m_status != hosted_status::ok ? watch.recorded(frame.m_id) : !frame.m_paints.empty());
+		close_frame(frame, m_loose || expected.m_status != hosted_status::ok ? watch.recorded(frame.m_id) : frame.m_producer || !frame.m_paints.empty());
 		return result;
 	}
 

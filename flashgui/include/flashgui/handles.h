@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace fgui {
-	// backend slots 0 and 1 are white and transparent, images and atlases share the rest
+	// backend slots 0 and 1 are white and transparent, images, atlases and targets share the rest
 	using texture_handle = uint16_t;
 	constexpr uint32_t texture_capacity = 254;
 
@@ -12,7 +12,7 @@ namespace fgui {
 	* always use the defaults.
 	*/
 	struct s_context_config {
-		uint32_t m_resource_capacity = texture_capacity; // live images and fonts together, 1..254
+		uint32_t m_resource_capacity = texture_capacity; // live images, fonts and targets together, 1..254
 
 		// standalone D3D12 only: what one call may wait for the gpu in total, 1..600000. after that the context stops and draws
 		// nothing until try_recover brings it back. with your window or your swapchain the waits have no limit, and hosted
@@ -21,7 +21,7 @@ namespace fgui {
 		uint32_t m_wait_timeout_ms = 5000;
 		uint32_t m_recovery_attempts = 3; // standalone D3D12: queue signals that try_recover may send per stop, 1..16
 
-		// standalone and hosted D3D12: bytes of one context, not 0. over it initialize fails, new images and fonts are empty,
+		// standalone and hosted D3D12: bytes of one context, not 0. over it initialize fails, new resources are empty,
 		// the last draws of a frame can be missing and a resize keeps the old size. s_context_status::m_rejections counts these
 		uint64_t m_memory_limit = 512ull * 1024 * 1024;
 	};
@@ -108,9 +108,10 @@ namespace fgui {
 		uint32_t m_live_fonts = 0;
 		uint32_t m_pending_releases = 0; // queued on the cpu, not a gpu completion count
 		uint32_t m_exhausted_slots = 0;
+		uint32_t m_live_targets = 0;
 	};
 
-	enum class resource_kind : uint8_t { none, image, font };
+	enum class resource_kind : uint8_t { none, image, font, target };
 
 	/*
 	* @brief Opaque renderer-local identity. Literal 0 and nullptr are empty. A nonempty handle
@@ -142,4 +143,5 @@ namespace fgui {
 
 	using image_handle = c_handle<resource_kind::image>;
 	using font_handle = c_handle<resource_kind::font>;
+	using target_handle = c_handle<resource_kind::target>;
 }

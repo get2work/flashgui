@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -35,7 +36,7 @@ namespace {
 		bool m_stop = false; // the upload itself stops the context
 	};
 
-	class c_recording_backend final : public c_backend {
+	class c_recording_backend : public c_backend {
 	public:
 		c_recording_backend(std::vector<s_draw_list>& frames, s_upload& upload) : m_frames(frames), m_upload(upload) {}
 
@@ -75,10 +76,12 @@ namespace {
 		bool is_device_lost() const override { return false; }
 		void set_vsync(bool) override {}
 
+	protected:
+		texture_handle m_next_texture = 2;
+
 	private:
 		std::vector<s_draw_list>& m_frames;
 		s_upload& m_upload;
-		texture_handle m_next_texture = 2;
 	};
 
 	class c_test_window {
@@ -1146,4 +1149,312 @@ FGUI_TEST(image_decode_failure) {
 	FGUI_CHECK(memory && upload.m_calls == 4);
 	renderer.unload_image(disk);
 	renderer.unload_image(memory);
+}
+
+namespace {
+	class c_target_recorder final : public c_recording_backend {
+	public:
+		using c_recording_backend::c_recording_backend;
+
+		texture_handle create_target(uint32_t width, uint32_t height) override {
+			++m_creations;
+			m_desc = { width, height };
+			return m_refuse ? 0 : m_next_texture++;
+		}
+		bool accepts_target() const noexcept override { return m_accept && m_frame_result.m_recording == frame_recording::recording; }
+		void begin_frame() override {
+			++m_begins;
+			m_frame_result = {};
+			m_frame_result.m_recording = frame_recording::recording;
+		}
+		void submit_target(texture_handle target, const s_draw_list& producer, const s_draw_list& root) override {
+			if (m_refuse)
+				throw std::runtime_error("target submission refused");
+			++m_pairs;
+			m_texture = target;
+			m_producer = producer;
+			c_recording_backend::submit(root);
+		}
+		void end_frame() override {
+			++m_ends;
+			m_frees_at_end = texture_free_count();
+			m_frame_result.m_issued = true;
+			m_frame_result.m_recording = frame_recording::closed;
+		}
+		void abandon_frame() override {
+			++m_abandons;
+			m_frame_result.m_recording = frame_recording::discarded;
+		}
+
+		s_target_desc m_desc{};
+		s_draw_list m_producer;
+		texture_handle m_texture = 0;
+		uint32_t m_creations = 0, m_begins = 0, m_pairs = 0, m_ends = 0, m_abandons = 0, m_frees_at_end = 0;
+		bool m_accept = true, m_refuse = false;
+	};
+
+	class c_target_fixture {
+	public:
+		std::vector<s_draw_list> m_frames;
+		s_upload m_upload;
+		c_input m_input;
+		std::unique_ptr<c_renderer> m_renderer;
+
+		explicit c_target_fixture(uint32_t capacity = texture_capacity) {
+			auto backend = std::make_unique<c_target_recorder>(m_frames, m_upload);
+			backend->set_mode(render_mode::hosted);
+			m_renderer = s_backend_access::make_renderer(std::move(backend), m_input, { capacity });
+			m_renderer->initialize();
+			m_renderer->set_frame_stats(true);
+		}
+		~c_target_fixture() { m_renderer->abandon_frame(); }
+		c_target_recorder& backend() { return dynamic_cast<c_target_recorder&>(*s_backend_access::get(m_renderer.get())); }
+	};
+}
+
+FGUI_TEST(renderer_target_handles) {
+	static_assert(!std::is_same_v<target_handle, image_handle> && !std::is_same_v<target_handle, font_handle>);
+	c_target_fixture fixture(1), other(1);
+	auto& r = *fixture.m_renderer;
+	auto& backend = fixture.backend();
+	const auto bounds = s_rectf::from_edges(1, 2, 9, 6);
+	const s_target_desc desc{ 8, 4 };
+	{
+		c_input source;
+		auto ordinary = std::make_unique<c_recording_backend>(fixture.m_frames, fixture.m_upload);
+		FGUI_CHECK(!ordinary->accepts_target());
+		auto renderer = s_backend_access::make_renderer(std::move(ordinary), source, {});
+		renderer->initialize();
+		FGUI_CHECK(!renderer->create_target(desc));
+	}
+	FGUI_CHECK(!r.create_target({}) && !r.create_target({ 1, 0 }) && !r.create_target({ 0, 1 }));
+	FGUI_CHECK(!r.create_target({ 16385, 1 }) && !r.create_target({ 1, 16385 }) && !r.create_target({ UINT32_MAX, UINT32_MAX }));
+	backend.stop(true);
+	FGUI_CHECK(!r.create_target(desc));
+	backend.stop(false);
+	FGUI_CHECK(!backend.m_creations && !fixture.m_upload.m_calls);
+	backend.m_refuse = true;
+	FGUI_CHECK(!r.create_target(desc) && backend.m_creations == 1 && !r.get_resource_stats().m_live_targets);
+	backend.m_refuse = false;
+	const auto first = r.create_target({ 16384, 1 });
+	const auto foreign = other.m_renderer->create_target(desc);
+	FGUI_CHECK(first && foreign && first != foreign && r.is_valid(first) && !r.is_valid(foreign));
+	FGUI_CHECK(backend.m_desc.m_width == 16384 && backend.m_desc.m_height == 1);
+	FGUI_CHECK(!r.create_target(desc) && !r.load_image(straight_rgba.data(), 3, 2));
+	FGUI_CHECK(backend.m_creations == 2 && !fixture.m_upload.m_calls && !r.destroy_target(foreign));
+	r.begin_frame();
+	FGUI_CHECK(!r.begin_target(foreign) && r.begin_target(first) && r.end_target());
+	FGUI_CHECK(!r.draw_target(foreign, bounds));
+	r.abandon_frame();
+	FGUI_CHECK(r.destroy_target(first) && !r.destroy_target(first));
+	const auto next = r.create_target({ 1, 16384 });
+	FGUI_CHECK(next && next != first && r.is_valid(next) && !r.is_valid(first));
+	FGUI_CHECK(!r.destroy_target(first) && !r.destroy_target({}) && !r.is_valid(target_handle{}));
+	r.begin_frame();
+	FGUI_CHECK(!r.begin_target({}) && !r.begin_target(first) && r.begin_target(next) && r.end_target());
+	FGUI_CHECK(!r.draw_target(first, bounds) && r.draw_target(next, bounds));
+	r.end_frame();
+	FGUI_CHECK(backend.m_texture == 3 && fixture.m_frames.at(0).instances.size() == 1);
+	FGUI_CHECK(r.destroy_target(next) && other.m_renderer->destroy_target(foreign));
+	FGUI_CHECK(fixture.m_upload.m_destroyed == std::vector<texture_handle>({ 2, 3 }));
+}
+
+FGUI_TEST(renderer_target_order) {
+	c_target_fixture fixture;
+	auto& r = *fixture.m_renderer;
+	auto& backend = fixture.backend();
+	const auto a = r.create_target({ 1, 1 }), b = r.create_target({ 12, 8 });
+	const auto bounds = s_rectf::from_edges(0, 0, 12, 8);
+	FGUI_CHECK(a && b && !r.begin_target(a) && !r.end_target() && !r.draw_target(a, bounds));
+	r.begin_frame();
+	FGUI_CHECK(!r.create_target({ 1, 1 }) && backend.m_creations == 2);
+	backend.m_accept = false;
+	FGUI_CHECK(!r.begin_target(b));
+	backend.m_accept = true;
+	FGUI_CHECK(!r.end_target() && !r.draw_target(b, bounds) && r.begin_target(b));
+	FGUI_CHECK(!r.begin_target(a) && !r.begin_target(b) && !r.draw_target(b, bounds) && !r.draw_target(a, bounds));
+	FGUI_CHECK(r.end_target() && !r.end_target() && !r.begin_target(a) && !r.begin_target(b));
+	FGUI_CHECK(!r.draw_target(a, bounds) && !r.draw_target(b, {}));
+	FGUI_CHECK(!r.draw_target(b, bounds, { 1, 1, 1, std::numeric_limits<float>::quiet_NaN() }));
+	r.push_clip_rect({ 0, 0 }, { 0, 0 });
+	FGUI_CHECK(!r.draw_target(b, bounds));
+	r.pop_clip_rect();
+	FGUI_CHECK(r.draw_target(b, bounds) && r.draw_target(b, s_rectf::from_edges(12, 0, 0, 8)));
+	r.end_frame();
+	FGUI_CHECK(backend.m_pairs == 1 && backend.m_texture == 3 && backend.m_producer.instances.empty());
+	const auto& list = fixture.m_frames.at(0);
+	FGUI_CHECK(list.instances.size() == 2 && matches(list, 0, 3, { 0, 0, 160, 100 }, 0, 2));
+	FGUI_CHECK(has_bounds(list.instances.at(1), image_quad, 12, 0, -12, 8));
+	r.begin_frame();
+	FGUI_CHECK(!r.draw_target(b, bounds));
+	r.draw_quad({ 7, 0 }, { 4, 4 }, tint);
+	FGUI_CHECK(!r.begin_target(a));
+	r.end_frame();
+	FGUI_CHECK(fixture.m_frames.at(1).instances.size() == 1 && is_draw(fixture.m_frames.at(1), 0, 7, quad));
+
+	r.begin_frame();
+	r.push_clip_rect({ 3, 4 }, { 8, 6 });
+	FGUI_CHECK(!r.begin_target(a));
+	r.draw_quad({ 5, 4 }, { 2, 2 }, tint);
+	r.pop_clip_rect();
+	r.end_frame();
+	FGUI_CHECK(matches(fixture.m_frames.at(2), 0, 0, { 3, 4, 11, 10 }, 0, 1));
+	r.begin_frame();
+	r.begin_layer(1);
+	FGUI_CHECK(!r.begin_target(a));
+	r.end_layer();
+	FGUI_CHECK(!r.begin_target(a));
+	r.abandon_frame();
+	r.begin_frame();
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(1, 2)) && !r.begin_target(a));
+	r.pop_local_transform();
+	FGUI_CHECK(!r.begin_target(a));
+	r.abandon_frame();
+	r.begin_frame();
+	r.push_clip_rect_f(bounds);
+	r.pop_clip_rect();
+	FGUI_CHECK(!r.begin_target(a));
+	r.abandon_frame();
+	FGUI_CHECK(backend.m_pairs == 1 && fixture.m_frames.size() == 3);
+	FGUI_CHECK(r.destroy_target(a) && r.destroy_target(b));
+}
+
+FGUI_TEST(renderer_target_layers) {
+	c_target_fixture fixture;
+	auto& r = *fixture.m_renderer;
+	const auto& backend = fixture.backend();
+	const auto target = r.create_target({ 40, 24 });
+	FGUI_CHECK(target && r.set_dpi_scale(2));
+	r.begin_frame();
+	FGUI_CHECK(r.begin_target(target));
+	FGUI_CHECK(r.target_size().m_x == 20 && r.target_size().m_y == 12 && r.dpi_scale() == 2);
+	FGUI_CHECK(r.set_dpi_scale(1));
+	r.push_clip_rect_f(s_rectf::from_edges(2, 1, 30, 15));
+	r.push_clip_rect({ 1, 3 }, { 39, 24 });
+	r.begin_layer(2);
+	r.draw_quad({ 1, 1 }, { 2, 2 }, tint);
+	r.end_layer();
+	r.draw_quad_desc({ s_rectf::from_edges(3, 2, 6, 5) });
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(10, 20)));
+	FGUI_CHECK(r.end_target()); // producer clips and transform stop here
+	s_pointf local;
+	FGUI_CHECK(r.client_to_local({ 90, 60 }, local) && local.m_x == 45 && local.m_y == 30);
+	FGUI_CHECK(r.target_size().m_x == 80 && r.target_size().m_y == 50 && r.dpi_scale() == 2);
+	FGUI_CHECK(fixture.m_frames.empty() && !backend.m_pairs && !backend.m_ends);
+	r.begin_layer(1);
+	FGUI_CHECK(r.draw_target(target, s_rectf::from_edges(42, 25, 62, 37), { .25f, .5f, 1, .75f }));
+	r.end_layer();
+	r.push_clip_rect_f(s_rectf::from_edges(44, 27, 90, 60));
+	r.draw_quad({ 90, 60 }, { 8, 8 }, tint);
+	r.pop_clip_rect();
+	r.end_frame();
+
+	FGUI_CHECK(backend.m_begins == 1 && backend.m_pairs == 1 && backend.m_ends == 1 && fixture.m_frames.size() == 1);
+	const auto& producer = backend.m_producer;
+	FGUI_CHECK(producer.instances.size() == 2 && has_bounds(producer.instances.at(1), quad, 6, 4, 6, 6));
+	FGUI_CHECK(matches(producer, 0, 0, { 4, 3, 40, 24 }, 1, 1) && matches(producer, 1, 0, { 0, 0, 40, 24 }, 0, 1));
+	const auto& root = fixture.m_frames.at(0);
+	FGUI_CHECK(root.instances.size() == 2 && is_draw(root, 1, 90, quad));
+	FGUI_CHECK(matches(root, 0, 0, { 88, 54, 160, 100 }, 1, 1) && matches(root, 1, backend.m_texture, { 0, 0, 160, 100 }, 0, 1));
+	const auto& sample = root.instances.at(0);
+	FGUI_CHECK(backend.m_texture == 2 && sample.pos.x == 84 && sample.pos.y == 50 && sample.size.x == 40 && sample.size.y == 24);
+	FGUI_CHECK(sample.clr.x == .25f && sample.clr.y == .5f && sample.clr.z == 1 && sample.clr.w == .75f);
+	s_frame_stats stats{};
+	FGUI_CHECK(r.get_frame_stats(stats) && stats.m_frame_id == 1 && stats.m_submitted && !stats.m_abandoned);
+	FGUI_CHECK(stats.m_instances == 4 && stats.m_commands == 4);
+	r.begin_frame();
+	FGUI_CHECK(r.dpi_scale() == 1 && r.target_size().m_x == 160 && r.target_size().m_y == 100);
+	FGUI_CHECK(r.begin_target(target) && r.end_target());
+	r.end_frame();
+	FGUI_CHECK(backend.m_pairs == 2 && backend.m_producer.instances.empty() && fixture.m_frames.at(1).instances.empty());
+	FGUI_CHECK(r.get_frame_stats(stats) && stats.m_frame_id == 2 && !stats.m_instances && !stats.m_commands);
+	FGUI_CHECK(r.destroy_target(target));
+}
+
+FGUI_TEST(renderer_target_abandon) {
+	c_target_fixture fixture;
+	auto& r = *fixture.m_renderer;
+	const auto& backend = fixture.backend();
+	const auto target = r.create_target({ 16, 8 });
+	const auto bounds = s_rectf::from_edges(1, 2, 17, 10);
+	const auto begin = [&] {
+		r.begin_frame();
+		FGUI_CHECK(!r.draw_target(target, bounds) && r.begin_target(target));
+		r.draw_quad({ 4, 0 }, { 1, 1 }, tint);
+	};
+	begin();
+	r.begin_layer(1);
+	r.push_clip_rect({ 1, 1 }, { 2, 2 });
+	FGUI_CHECK(r.push_local_transform(s_affine2d::translation(5, 0)));
+	r.abandon_frame();
+	FGUI_CHECK(!r.end_target() && backend.m_abandons == 1);
+	FGUI_CHECK(r.target_size().m_x == 160 && r.target_size().m_y == 100);
+	begin();
+	FGUI_CHECK(r.end_target() && r.draw_target(target, bounds));
+	r.abandon_frame();
+	FGUI_CHECK(backend.m_abandons == 2);
+	begin();
+	begin(); // forgotten producer
+	bool rejected = false;
+	try {
+		r.end_frame(); // unclosed producer
+	} catch (const std::logic_error&) {
+		rejected = true;
+	}
+	FGUI_CHECK(rejected);
+	FGUI_CHECK(!r.end_target() && !s_backend_access::frame_open(r));
+	FGUI_CHECK(!backend.m_ends && !backend.m_pairs && fixture.m_frames.empty());
+	s_frame_stats stats{};
+	FGUI_CHECK(r.get_frame_stats(stats) && stats.m_frame_id == 4 && stats.m_abandoned && !stats.m_submitted);
+	begin();
+	FGUI_CHECK(r.end_target() && r.draw_target(target, bounds));
+	r.end_frame();
+	FGUI_CHECK(backend.m_pairs == 1 && backend.m_ends == 1 && fixture.m_frames.size() == 1);
+	FGUI_CHECK(backend.m_producer.instances.size() == 1 && matches(backend.m_producer, 0, 0, { 0, 0, 16, 8 }, 0, 1));
+	FGUI_CHECK(fixture.m_frames.at(0).instances.size() == 1 && r.destroy_target(target));
+}
+
+FGUI_TEST(renderer_target_retire) {
+	c_target_fixture fixture;
+	auto& r = *fixture.m_renderer;
+	const auto& backend = fixture.backend();
+	const auto bounds = s_rectf::from_edges(0, 0, 8, 4);
+	const auto record = [&] {
+		const auto target = r.create_target({ 8, 4 });
+		FGUI_CHECK(target && r.get_resource_stats().m_live_targets == 1);
+		r.begin_frame();
+		FGUI_CHECK(r.begin_target(target));
+		r.draw_quad({ 0, 0 }, { 8, 4 }, tint);
+		FGUI_CHECK(r.end_target() && r.draw_target(target, bounds));
+		FGUI_CHECK(r.destroy_target(target) && !r.is_valid(target) && !r.destroy_target(target));
+		FGUI_CHECK(!r.draw_target(target, bounds));
+		const auto stats = r.get_resource_stats();
+		FGUI_CHECK(!stats.m_live_targets && stats.m_pending_releases == 1);
+	};
+	record();
+	FGUI_CHECK(fixture.m_upload.m_destroyed.empty());
+	r.end_frame();
+	FGUI_CHECK(backend.m_texture == 2 && !backend.m_frees_at_end && backend.m_producer.instances.size() == 1);
+	FGUI_CHECK(matches(fixture.m_frames.at(0), 0, 2, { 0, 0, 160, 100 }, 0, 1));
+	FGUI_CHECK(!r.get_resource_stats().m_pending_releases && fixture.m_upload.m_destroyed == std::vector<texture_handle>({ 2 }));
+	record();
+	fixture.backend().m_refuse = true;
+	bool refused = false;
+	try {
+		r.end_frame();
+	} catch (const std::runtime_error&) {
+		refused = true;
+	}
+	FGUI_CHECK(refused && r.get_resource_stats().m_pending_releases == 1);
+	r.abandon_frame();
+	FGUI_CHECK(backend.m_pairs == 1 && backend.m_ends == 1 && fixture.m_frames.size() == 1);
+	FGUI_CHECK(!r.get_resource_stats().m_pending_releases && fixture.m_upload.m_destroyed == std::vector<texture_handle>({ 2, 3 }));
+	fixture.backend().m_refuse = false;
+	const auto replacement = r.create_target({ 8, 4 });
+	r.begin_frame();
+	FGUI_CHECK(r.begin_target(replacement) && r.destroy_target(replacement));
+	FGUI_CHECK(r.end_target() && !r.draw_target(replacement, bounds));
+	r.end_frame();
+	FGUI_CHECK(backend.m_pairs == 2 && backend.m_texture == 4 && backend.m_frees_at_end == 2);
+	FGUI_CHECK(fixture.m_upload.m_destroyed == std::vector<texture_handle>({ 2, 3, 4 }));
 }

@@ -26,7 +26,13 @@ static void release(t_object* const* objects, UINT count) {
 		ComPtr<t_object>().Attach(objects[i]);
 }
 
-void c_dx11_saved_state::capture(ID3D11DeviceContext* context, ID3D11DeviceContext1* ranged, ID3D11RenderTargetView* target, UINT uav_slots) noexcept {
+static void unbind_texture(ID3D11DeviceContext* context) noexcept {
+	ID3D11ShaderResourceView* empty = nullptr;
+	context->PSSetShaderResources(0, 1, &empty);
+}
+
+void c_dx11_saved_state::capture(ID3D11DeviceContext* context, ID3D11DeviceContext1* ranged, ID3D11RenderTargetView* target,
+	UINT uav_slots, bool multiple_targets) noexcept {
 	context->OMGetRenderTargets(target_slots, m_targets, &m_depth);
 	context->OMGetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, uav_slots, m_output_uavs);
 	m_output_uav_count = count_bound(m_output_uavs, uav_slots);
@@ -61,7 +67,8 @@ void c_dx11_saved_state::capture(ID3D11DeviceContext* context, ID3D11DeviceConte
 	for (auto& count : m_resource_counts)
 		count = 0;
 	m_compute_uav_count = 0;
-	m_scanned = std::find(std::begin(m_targets), std::end(m_targets), target) == std::end(m_targets);
+	m_multiple_targets = multiple_targets;
+	m_scanned = multiple_targets || std::find(std::begin(m_targets), std::end(m_targets), target) == std::end(m_targets);
 	if (!m_scanned) {
 		context->PSGetShaderResources(0, 1, m_resources[ps]);
 		m_resource_counts[ps] = 1;
@@ -132,6 +139,9 @@ void c_dx11_saved_state::restore(ID3D11DeviceContext* context, ID3D11DeviceConte
 	context->RSSetScissorRects(m_scissor_count, m_scissors);
 	context->OMSetBlendState(m_blend, m_blend_factor, m_sample_mask);
 	context->OMSetDepthStencilState(m_depth_stencil, m_stencil_reference);
+
+	if (m_multiple_targets)
+		unbind_texture(context);
 
 	// before the views below, d3d11 refuses those that conflict with a bound target
 	if (m_output_uav_count) {
@@ -340,21 +350,25 @@ void c_dx11_hosted_backend::fail_frame(HRESULT hr) noexcept {
 }
 
 // the only part of a frame that can fail, and it leaves the host's state alone
-bool c_dx11_hosted_backend::upload(const s_draw_list& list, s_frame_stats* stats) noexcept {
+bool c_dx11_hosted_backend::upload(s_pass_buffers& pass, const s_draw_list& list, UINT width, UINT height,
+	uint64_t frame_count, s_frame_stats* stats) noexcept {
+	if (list.instances.empty())
+		return true;
+
 	const size_t bytes = list.upload_bytes();
-	const HRESULT grown = reserve_instances(bytes, stats);
+	const HRESULT grown = pass.reserve_instances(m_device.Get(), bytes, stats);
 	if (failed(grown, "grow the instance buffer")) {
-		m_result.m_dropped_instances = list.instances.size();
+		m_result.m_dropped_instances = frame_count;
 		fail_frame(grown);
 		return false;
 	}
 
-	HRESULT hr = upload_projection(m_immediate.Get(), m_target_width, m_target_height);
+	HRESULT hr = pass.upload_projection(m_immediate.Get(), width, height);
 	if (failed(hr, "upload the projection")) {
 		fail_frame(hr);
 		return false;
 	}
-	hr = upload_buffer(m_immediate.Get(), list);
+	hr = pass.upload_buffer(m_immediate.Get(), list);
 	if (failed(hr, "upload the instances")) {
 		fail_frame(hr);
 		return false;
@@ -365,7 +379,15 @@ bool c_dx11_hosted_backend::upload(const s_draw_list& list, s_frame_stats* stats
 }
 
 void c_dx11_hosted_backend::submit(const s_draw_list& list) {
-	const size_t count = list.instances.size();
+	submit_passes(list, nullptr, 0);
+}
+
+void c_dx11_hosted_backend::submit_target(texture_handle target, const s_draw_list& producer, const s_draw_list& root) {
+	submit_passes(root, &producer, target);
+}
+
+void c_dx11_hosted_backend::submit_passes(const s_draw_list& root, const s_draw_list* producer, texture_handle target) {
+	const uint64_t count = uint64_t(root.instances.size()) + (producer ? producer->instances.size() : 0);
 	auto stats = frame_stats();
 	if (stats)
 		stats->m_dropped_instances += count;
@@ -375,30 +397,71 @@ void c_dx11_hosted_backend::submit(const s_draw_list& list) {
 		fail_frame(device_error());
 		return;
 	}
-	if (count == 0 || !upload(list, stats))
-		return;
+	if (producer) {
+		const auto valid = [this](const s_draw_list& draws, texture_handle allowed) {
+			for (const auto& draw : draws.cmds) {
+				if (!draw.instance_count)
+					continue;
+				if (draw.texture >= m_managed.size() || (m_managed[draw.texture].m_view && draw.texture != allowed) ||
+					draw.first_instance >= draws.instances.size() || draw.instance_count > draws.instances.size() - draw.first_instance ||
+					!draws.valid_indices(draw))
+					return false;
+			}
+			return true;
+		};
+		if (target >= m_managed.size() || !m_managed[target].m_view || !m_textures[target] || !valid(*producer, 0) || !valid(root, target))
+			return fail_frame(E_INVALIDARG);
 
-	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
+		const auto& surface = m_managed[target];
+		ComPtr<ID3D11Resource> output, input;
+		m_target->GetResource(&output);
+		surface.m_view->GetResource(&input);
+		if (output == input)
+			return fail_frame(E_INVALIDARG);
+		if (!upload(m_producer, *producer, surface.m_width, surface.m_height, count, stats))
+			return;
+	} else if (!count) {
+		return;
+	}
+	if (!upload(m_root, root, m_target_width, m_target_height, count, stats))
+		return;
 
 	struct s_restore {
 		c_dx11_hosted_backend& m_owner;
-		~s_restore() { m_owner.m_saved.restore(m_owner.m_immediate.Get(), m_owner.m_ranged.Get()); }
+		s_frame_stats* m_stats;
+		uint64_t m_count, m_drawn_before;
+		~s_restore() {
+			m_owner.m_saved.restore(m_owner.m_immediate.Get(), m_owner.m_ranged.Get());
+			if (m_stats)
+				m_stats->m_dropped_instances -= (std::min)(m_count, m_stats->m_drawn_instances - m_drawn_before);
+		}
 	};
 	// the host may have swapped its context state since the last frame: other slot counts, and getters that write nothing
 	const UINT uav_slots = m_device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_1 ? D3D11_1_UAV_SLOT_COUNT : D3D11_PS_CS_UAV_REGISTER_COUNT;
 	m_saved = {};
-	m_saved.capture(m_immediate.Get(), m_ranged.Get(), m_target, uav_slots);
-	const s_restore restore{ *this };
+	m_saved.capture(m_immediate.Get(), m_ranged.Get(), m_target, uav_slots, producer != nullptr);
+	const s_restore restore{ *this, stats, count, stats ? stats->m_drawn_instances : 0 };
 
 	m_immediate->HSSetShader(nullptr, nullptr, 0);
 	m_immediate->DSSetShader(nullptr, nullptr, 0);
 	m_immediate->GSSetShader(nullptr, nullptr, 0);
 	m_immediate->SetPredication(nullptr, FALSE);
 	m_saved.unbind_views(m_immediate.Get());
-	bind(m_immediate.Get(), m_target, m_target_width, m_target_height, stats);
-	replay(m_immediate.Get(), list, m_target_width, m_target_height, stats);
-	if (stats)
-		stats->m_dropped_instances -= (std::min)(uint64_t(count), stats->m_drawn_instances - drawn_before);
+	if (producer) {
+		const auto& surface = m_managed[target];
+		constexpr float transparent[4]{};
+		m_immediate->ClearRenderTargetView(surface.m_view.Get(), transparent);
+		if (!producer->instances.empty()) {
+			bind(m_immediate.Get(), surface.m_view.Get(), surface.m_width, surface.m_height, stats, m_producer);
+			replay(m_immediate.Get(), *producer, surface.m_width, surface.m_height, stats, m_producer);
+			unbind_texture(m_immediate.Get());
+		}
+	}
+	if (!root.instances.empty()) {
+		// bind replaces the producer RTV before replay can sample it
+		bind(m_immediate.Get(), m_target, m_target_width, m_target_height, stats);
+		replay(m_immediate.Get(), root, m_target_width, m_target_height, stats);
+	}
 }
 
 void c_dx11_hosted_backend::end_frame() {
@@ -441,10 +504,48 @@ texture_handle c_dx11_hosted_backend::create_texture(uint32_t width, uint32_t he
 	return 0;
 }
 
+texture_handle c_dx11_hosted_backend::create_target(uint32_t width, uint32_t height) {
+	constexpr UINT max_size = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+	if (!m_device || m_armed || m_recording || !width || !height || width > max_size || height > max_size || lost())
+		return 0;
+
+	texture_handle slot = first_texture_slot;
+	while (slot < m_textures.size() && m_textures[slot])
+		++slot;
+	if (slot == m_textures.size())
+		return 0;
+
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = width;
+	desc.Height = height;
+	desc.MipLevels = 1;
+	desc.ArraySize = 1;
+	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	ComPtr<ID3D11Texture2D> texture;
+	ComPtr<ID3D11RenderTargetView> view;
+	ComPtr<ID3D11ShaderResourceView> resource;
+	if (failed(m_device->CreateTexture2D(&desc, nullptr, &texture), "create a target texture") ||
+		failed(m_device->CreateRenderTargetView(texture.Get(), nullptr, &view), "create a target view") ||
+		failed(m_device->CreateShaderResourceView(texture.Get(), nullptr, &resource), "create a target shader resource view"))
+		return 0;
+	if (!m_producer.m_projection && failed(m_producer.create_projection(m_device.Get()), "create the target projection buffer"))
+		return 0;
+	if (lost())
+		return 0;
+
+	m_managed[slot] = { std::move(view), width, height };
+	m_textures[slot] = std::move(resource);
+	return slot;
+}
+
 void c_dx11_hosted_backend::destroy_texture(texture_handle texture) {
 	if (texture < first_texture_slot || texture >= m_textures.size() || !m_textures[texture])
 		return;
 
+	m_managed[texture] = {};
 	m_textures[texture].Reset();
 	++m_freed_textures;
 }
@@ -452,6 +553,9 @@ void c_dx11_hosted_backend::destroy_texture(texture_handle texture) {
 void c_dx11_hosted_backend::shutdown() {
 	abandon_frame();
 	set_size(0, 0);
+	for (auto& target : m_managed)
+		target = {};
+	m_producer.reset();
 	release_pipeline();
 	m_ranged.Reset();
 	m_immediate.Reset();

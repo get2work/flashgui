@@ -2,7 +2,7 @@
 
 # Hosted rendering
 
-FlashGUI can draw inside a frame you record yourself. You own the device, the command list or context, the targets, submission and presentation; `end_frame_hosted` only adds the UI's draws, and FlashGUI never executes, signals, waits or presents. Status: new, and tested mainly on **WARP, Microsoft's software renderer**. On a graphics card there were only short offscreen tests, on one NVIDIA RTX 4070 Ti. Real GPU removal with D3D11 and performance are untested too.
+FlashGUI can draw inside a frame you record yourself. You own the device, the command list or context, the root target, submission and presentation. FlashGUI never executes, signals, waits or presents. Status: new, and tested mainly on **WARP, Microsoft's software renderer**. On a graphics card there were only short offscreen tests, on one NVIDIA RTX 4070 Ti. Real GPU removal with D3D11 and performance are untested too.
 
 ## Which mode to use
 
@@ -14,7 +14,7 @@ FlashGUI can draw inside a frame you record yourself. You own the device, the co
 
 (`hosted_demo/` is older than this mode: it shows the "your HWND" and "your swapchain" modes.)
 
-Hosted mode always uses an explicit `fgui::c_context`. Draw through `ui.get_renderer()` between begin and end, push input into `ui.get_input()`, pass the target size with every frame, and serialize every call on one context. Calls return an `s_hosted_result`; it converts to `true` for `hosted_status::ok` and `m_error` holds the `HRESULT`. Targets are `R8G8B8A8_UNORM`, `B8G8R8A8_UNORM` or `R10G10B10A2_UNORM` with 1, 2, 4 or 8 samples (quality 0), as far as the device supports them. **sRGB and float targets are refused** (`unsupported_format`); for an sRGB swapchain, pass a UNORM view of the buffer.
+Hosted mode always uses an explicit `fgui::c_context`. Draw through `ui.get_renderer()` between begin and end, push input into `ui.get_input()`, pass the target size with every frame, and serialize every call on one context. Calls return an `s_hosted_result`; it converts to `true` for `hosted_status::ok` and `m_error` holds the `HRESULT`. Root targets are `R8G8B8A8_UNORM`, `B8G8R8A8_UNORM` or `R10G10B10A2_UNORM` with 1, 2, 4 or 8 samples (quality 0), as far as the device supports them. **sRGB and float targets are refused** (`unsupported_format`); for an sRGB swapchain, pass a UNORM view of the buffer.
 
 ## D3D11 example
 
@@ -109,18 +109,39 @@ bool stop_ui(fgui::c_context& ui) {
 ```
 An empty ticket (a skipped frame) may be reported like any other; it does nothing.
 
+## Managed targets
+
+Hosted D3D11 and D3D12 only, outside native render passes (`hosted_pass::none` on D3D12). Between frames, create a `target_handle` with `auto panel = draw.create_target({ 128, 64 });` and check for an empty handle. FlashGUI owns the texture and views. Each dimension is 1–16384 pixels, subject to device, slot and memory limits. The format is always premultiplied `R8G8B8A8_UNORM`, one sample, one mip, regardless of the root.
+
+Call this helper immediately after a successful `begin_frame_hosted`, before any root draws, clips, transforms or layers. It assumes scale 1 for the example sizes.
+
+```cpp
+bool draw_panel(fgui::c_renderer& draw, fgui::target_handle panel) {
+	if (!draw.begin_target(panel))
+		return false;
+	draw.draw_quad({ 0, 0 }, { 128, 64 }, { 0.1f, 0.4f, 0.8f, 0.8f });
+	return draw.end_target() && draw.draw_target(panel, fgui::s_rectf::from_edges(16, 16, 144, 80));
+}
+```
+
+- One scope per frame, no nesting. Replay clears it to transparent black even without draws, never clears the root, and finishes the target's layers before the root's. Each starts with full clip and identity transform. `target_size()` follows the active surface at the frame's unchanged DPI scale.
+- Only the root may sample the live target just ended, repeatedly in that frame. No feedback, previous-frame sampling or native texture access. `draw_target` records the full texture with linear clamp, directed logical bounds and optional straight RGBA tint.
+- Finish with `end_frame_hosted` even on a false return, or abandon the frame. An open target at frame end causes abandonment and failure (direct `end_frame()` throws `std::logic_error`). If drawing throws, call `draw.abandon_frame()`. On D3D12 keep and report the original begin ticket in all cases.
+- When finished, call `draw.destroy_target(panel)`. This invalidates copies immediately, not recorded uses; still end an open scope. To change size, create another target between frames. See [resource lifetime](resource_lifetime.md#ids-atlases-and-uploads-today).
+
 ## Rules that are easy to get wrong (D3D12)
 - **Report every frame whose begin returned `ok`**, also after a failed end, an abandoned or an empty frame. Use `report_submitted` with your fence, `report_discarded` for lists that never ran and never will, or `report_completed` if you have no fence and know the GPU is done. Unreported frames fill the `m_frame_count` slots, then begin returns `unreported`.
-- **Close or release the frame's lists before you report it completed, discarded or idle.** After a failed `Close`, only release the list: closing it again is an error, and it cannot be reset.
+- **Close or release the frame's lists before you report it completed, discarded or idle.** A managed clear alone records barriers and a write, even with zero draws and uploads. After a failed `Close`, only release the list: closing it again is an error, and it cannot be reset.
 - **Wait for your fence before `shutdown_hosted`**, otherwise it returns `busy` and releases nothing.
 - **After a device loss, release the last reference to the command queue before you shut FlashGUI down** (`shutdown_hosted`, `context.shutdown()` or the destructor). Swapchains created on that queue hold a reference too. Close or release the unreported lists first.
 - **To recover from a device loss**, shut every context on that device down that way before you create the new device. If a context was destroyed, or `context.shutdown()` called, with work still in flight, what it left behind holds the lost device and creating a new one can fail. Close or release its lists, release the command queue, then call `initialize_hosted` once with the lost device and an empty context: it returns `device_lost` and frees what was left. Then release the lost device and create the new one. (This needs a loss reason that FlashGUI counts as confirmed, see [device loss](hosted_rendering_design.md#103-device-loss).)
 - **Inside a native render pass** set `frame.m_pass = fgui::hosted_pass::native` and call `record_uploads_hosted(ui, list)` after drawing and before `BeginRenderPass`. If you forget, `end_frame_hosted` still returns `ok`; only its `m_missing_draws` shows that new text and images were not drawn.
+- **With a managed target**, uploads are automatic at end. Both passes' required inputs take priority over unrelated retries, which may stay pending. If explicit `record_uploads_hosted` fails preparing a required copy, retries and `end_frame_hosted` return the same failure without recording either pass. A bad list argument is correctable. End or abandon; earlier copies remain on the ticket.
 - **Set your state again after `end_frame_hosted`:** pipeline, graphics root signature and root arguments, both descriptor heaps (and compute descriptor tables), viewports, scissor rectangles, topology, index buffer, vertex buffers 0 and 1, and, outside a native pass, render targets. Disable predication, variable rate shading, programmable sample positions and view instancing masks before it (predication also before `record_uploads_hosted`); they would affect the UI.
 - Run a frame's lists again only if `m_uploads` from `end_frame_hosted` is 0. If one frame uses several lists, execute all of them in recording order, or none.
 - All frames of a context go to one DIRECT queue. The device needs shader model 6.0.
 - `context.shutdown()` and the destructor do not check: work that cannot be proven finished stays allocated, with a reference to your device. Hosted and standalone D3D12 contexts share a limit of eight per linked copy of FlashGUI (`limit_reached`).
-- One hosted context may use 512 MiB (`s_context_config::m_memory_limit`), and nothing new is allocated while earlier contexts still hold 1 GiB (`fgui::set_retention_limit`). Over a limit `initialize_hosted` returns `limit_reached`, new images and fonts are empty, and a frame can miss draws (`m_missing_draws`, `m_dropped_instances`).
+- One hosted context may use 512 MiB (`s_context_config::m_memory_limit`), and nothing new is allocated while earlier contexts still hold 1 GiB (`fgui::set_retention_limit`). Over a limit `initialize_hosted` returns `limit_reached`, new images, fonts and managed targets can return empty handles, and a frame can miss draws (`m_missing_draws`, `m_dropped_instances`).
 - With frame statistics on, `m_presented` is always false in hosted mode, and `m_gpu_missing` grows with every recorded frame, on both APIs: there is no GPU timing.
 
 ## Linking

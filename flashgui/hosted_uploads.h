@@ -37,6 +37,11 @@ namespace fgui {
 			++m_pending;
 		}
 
+		// managed targets have no staging copy. draw pins the writer too, even for a clear alone
+		void load_resident(uint32_t texture) noexcept {
+			m_textures[texture] = { state::resident };
+		}
+
 		s_released unload(uint32_t texture) noexcept {
 			if (!loaded(texture))
 				return {};

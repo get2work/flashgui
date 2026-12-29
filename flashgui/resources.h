@@ -39,7 +39,7 @@ namespace fgui {
 		// resource calls are serialized; the candidate stays private until upload succeeds
 		template <typename t_handle>
 		t_handle candidate() const noexcept {
-			static_assert(std::is_same_v<t_handle, image_handle> || std::is_same_v<t_handle, font_handle>);
+			static_assert(std::is_same_v<t_handle, image_handle> || std::is_same_v<t_handle, font_handle> || std::is_same_v<t_handle, target_handle>);
 			for (uint16_t i = 0; i < m_capacity; ++i) {
 				const auto& slot = m_slots[i];
 				if (!slot.m_texture && !slot.m_exhausted)
@@ -79,10 +79,12 @@ namespace fgui {
 			return i ? m_slots[i - 1].m_texture : 0;
 		}
 
-		s_pointf size(image_handle img) const noexcept {
-			if (!resolve(img))
+		template <resource_kind kind>
+		s_pointf size(c_handle<kind> handle) const noexcept {
+			static_assert(kind == resource_kind::image || kind == resource_kind::target);
+			if (!resolve(handle))
 				return {};
-			const auto& slot = m_slots[img.m_index - 1];
+			const auto& slot = m_slots[handle.m_index - 1];
 			return { static_cast<float>(slot.m_width), static_cast<float>(slot.m_height) };
 		}
 
@@ -127,6 +129,8 @@ namespace fgui {
 					++result.m_live_images;
 				else if (slot.m_kind == resource_kind::font)
 					++result.m_live_fonts;
+				else if (slot.m_kind == resource_kind::target)
+					++result.m_live_targets;
 				else if (slot.m_exhausted)
 					++result.m_exhausted_slots;
 			}
@@ -139,7 +143,7 @@ namespace fgui {
 			texture_handle m_texture = 0;
 			resource_kind m_kind = resource_kind::none;
 			bool m_exhausted = false;
-			uint32_t m_width = 0; // of an image, in pixels
+			uint32_t m_width = 0; // of an image or target, in pixels
 			uint32_t m_height = 0;
 		};
 
@@ -182,9 +186,20 @@ namespace fgui {
 		*/
 		static bool start_window(c_context& context, const s_window_desc* desc, HWND hwnd, std::unique_ptr<c_backend> (*make)(c_window& target));
 
-		// what the open frame has drawn so far
+		// the list currently being drawn into
 		static const s_draw_list& draws(const c_renderer& renderer) noexcept {
 			return renderer.m_draw_list;
+		}
+
+		// explicit uploads can come on either side of end_target, which swaps the lists
+		static const s_draw_list& root_draws(const c_renderer& renderer) noexcept {
+			return renderer.m_target_open ? renderer.m_producer : renderer.m_draw_list;
+		}
+
+		static const s_draw_list* producer_draws(const c_renderer& renderer) noexcept {
+			if (!renderer.m_target_texture)
+				return nullptr;
+			return renderer.m_target_open ? &renderer.m_draw_list : &renderer.m_producer;
 		}
 
 		// without a window. defined in hosted.cpp, this header is also compiled without a complete c_backend

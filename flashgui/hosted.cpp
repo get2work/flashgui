@@ -158,7 +158,7 @@ namespace fgui {
 		const auto& renderer = *context.get_renderer();
 		if (!s_backend_access::frame_open(renderer) || !backend->recording())
 			return { hosted_status::no_frame };
-		return backend->record_uploads(list, s_backend_access::draws(renderer));
+		return backend->record_uploads(list, s_backend_access::root_draws(renderer), s_backend_access::producer_draws(renderer));
 	}
 
 	s_hosted_result end_frame_hosted(c_context& context) noexcept {
@@ -172,8 +172,12 @@ namespace fgui {
 
 		// render->begin_frame() opened a skipped frame, close that one too
 		const bool hosted = backend->recording();
+		const bool upload_failed = hosted && !backend->result();
 		try {
-			renderer.end_frame();
+			if (upload_failed)
+				renderer.abandon_frame();
+			else
+				renderer.end_frame();
 			return hosted ? backend->result() : s_hosted_result{ hosted_status::no_frame };
 		} catch (...) {
 			const auto failure = caught("end");
@@ -182,6 +186,8 @@ namespace fgui {
 			} catch (...) {
 				(void)caught("abandon");
 			}
+			if (upload_failed)
+				return backend->result();
 			auto result = backend->result();
 			result.m_status = failure.m_status;
 			result.m_error = failure.m_error;

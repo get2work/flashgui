@@ -18,7 +18,7 @@ namespace fgui {
 		standalone,    // the library's own window, device and swapchain
 		caller_window, // the caller's window, the library's device and swapchain
 		external,      // the caller's swapchain, the library submits its own work
-		hosted         // the caller owns everything, the library only adds its draws
+		hosted         // the caller owns the root target, recording context or list, submission and presentation
 	};
 
 	/*

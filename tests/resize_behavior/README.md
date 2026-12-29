@@ -4,6 +4,8 @@ Opt-in controls for [P03-003.b](../../docs/roadmap.md#p03--contexts-generations-
 
 The fixture supplies context wiring, a two-buffer swapchain, device, command objects, immediately completing fences, client sizes and a retry clock. Allocation sizes and retained pressure are synthetic; the latter sets a comparison value, not a second live context. No window, GPU, submission or Present. These checks do not establish native synchronization, pixel correctness or a production fix.
 
+The baseline uses the checkout renderer. Managed target swaps, producer clears and target submissions abort the fixture; frame statistics are disabled. Paired runs compile separately pinned v2 renderer bodies for the candidate and its mutations, not the baseline. Neither path tests hosted rendering.
+
 ## Run the checkout baseline
 
 Use Python 3 and an x64 Visual Studio Native Tools command prompt with the Windows SDK. Start at the repository root. No candidate or Git history required.

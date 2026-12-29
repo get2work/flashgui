@@ -1622,6 +1622,258 @@ FGUI_DX12_TEST(hosted_indexed_dx12) {
 	std::puts("indexed dx12 rebind none native ok");
 }
 
+FGUI_DX12_TEST(hosted_target_dx12) {
+	c_dx12_host host;
+	const auto root = host.make_target();
+	c_dx12_ui ui(host, 1);
+	ui.start();
+	auto& renderer = ui.renderer();
+	auto& watch = c_dx12_watch::get();
+	const auto setup = get_context_status(ui.context());
+	const auto storage = [&](bool retained) {
+		const auto status = get_context_status(ui.context());
+		FGUI_CHECK(status.m_bytes == watch.live_bytes() && status.m_native_resources == setup.m_native_resources + retained);
+		FGUI_CHECK(watch.live(made::texture) == UINT(retained) && watch.live(made::descriptors) == 1u + retained);
+		FGUI_CHECK(retained ? status.m_descriptor_bytes > setup.m_descriptor_bytes : status.m_descriptor_bytes == setup.m_descriptor_bytes);
+		FGUI_CHECK(retained ? status.m_bytes > setup.m_bytes : status.m_bytes == setup.m_bytes);
+	};
+	const auto submit = [&](s_recording& recording, bool retiring) {
+		host.capture(recording, root);
+		host.check();
+		const auto value = submit_checked(host, recording);
+		FGUI_RESULT(ui.submitted(ui.frame(), value), ok);
+		if (retiring)
+			storage(true);
+		FGUI_RESULT(ui.idle(), ok);
+		host.check();
+		if (retiring)
+			storage(false);
+		return host.read(recording);
+	};
+	const auto end = [&](target_draws draws, bool retiring = false) {
+		ui.expect_target(draws, retiring);
+		const auto result = ui.end();
+		FGUI_CHECK(result && !result.m_error && !result.m_missing_draws && !result.m_dropped_instances);
+		FGUI_CHECK(ui.blocking() == 1 && !renderer.get_resource_stats().m_pending_releases);
+		if (retiring) {
+			FGUI_RESULT(ui.shutdown(), unreported);
+			storage(true);
+		}
+	};
+
+	const s_target_desc desc{ 32, 16 };
+	const auto bounds = s_rectf::from_edges(8, 8, 40, 24);
+	FGUI_CHECK(!renderer.create_target({ 0, 1 }) && !renderer.create_target({ 1, 0 }));
+	FGUI_CHECK(!renderer.create_target({ 1, 16385 }) && !renderer.create_target({ 16385, 1 }));
+	const auto target = watch.create_target(renderer, desc);
+	FGUI_CHECK(renderer.get_resource_stats().m_live_targets == 1 && !renderer.begin_target(target));
+	storage(true);
+
+	// a rejected producer must leave native recording alone
+	auto native_list = host.record();
+	host.clear(native_list, root, background);
+	FGUI_CHECK(ui.begin(native_list, root, hosted_pass::native));
+	FGUI_CHECK(!renderer.begin_target(target) && !renderer.draw_target(target, bounds));
+	ui.quad(blue, 0, 0, 8, 8);
+	host.begin_pass(native_list, root);
+	const auto native_result = ui.end();
+	host.end_pass(native_list);
+	FGUI_CHECK(native_result && !native_result.m_dropped_instances);
+	host.close(native_list);
+	FGUI_RESULT(ui.discarded(ui.frame()), ok);
+	host.check();
+
+	// the discarded producer's upload must be retried on the same frame slot
+	const auto image = ui.image(white);
+	const auto paint = [&] {
+		auto recording = host.record();
+		host.clear(recording, root, background);
+		FGUI_CHECK(ui.begin(recording, root));
+		FGUI_CHECK(!renderer.create_target(desc) && !renderer.draw_target(target, bounds));
+		FGUI_CHECK(renderer.begin_target(target));
+		FGUI_CHECK(!renderer.begin_target(target) && !renderer.draw_target(target, bounds));
+		ui.quad({ 216, 0, 0, 85 }, 0, 0, 16, 16);
+		ui.draw(image, 16, 0, 16, 8);
+		FGUI_CHECK(renderer.end_target() && !renderer.end_target() && !renderer.begin_target(target));
+		FGUI_CHECK(renderer.draw_target(target, bounds));
+		FGUI_CHECK(renderer.draw_target(target, s_rectf::from_edges(48, 32, 80, 48), { 0, 0, 1 }));
+		ui.quad(yellow, 76, 44, 12, 12);
+		end(target_draws::paint_and_sample);
+		return recording;
+	};
+
+	// drawing only into the producer must still rebind the host target
+	const auto producer = host.record();
+	FGUI_CHECK(ui.begin(producer, root));
+	FGUI_CHECK(renderer.begin_target(target));
+	ui.draw(image, 0, 0, 16, 8);
+	FGUI_CHECK(renderer.end_target());
+	end(target_draws::paint_only);
+	host.close(producer);
+	FGUI_RESULT(ui.discarded(ui.frame()), ok);
+	FGUI_CHECK(ui.pending(image) && renderer.is_valid(target));
+	host.check();
+
+	// discard freed the destination, so the pending upload needs another allocation
+	const auto destination = [](void* const* args) {
+		const auto& resource = *static_cast<const D3D12_RESOURCE_DESC*>(args[3]);
+		return resource.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && UINT(UINT_PTR(args[4])) == D3D12_RESOURCE_STATE_COPY_DEST;
+	};
+	const pixels untouched(96 * 64, background);
+	auto optional = host.record();
+	host.clear(optional, root, background);
+	FGUI_CHECK(ui.begin(optional, root));
+	FGUI_CHECK(renderer.begin_target(target) && renderer.end_target());
+	ui.expect_target(target_draws::clear_only);
+	{
+		const c_quiet quiet;
+		const c_dx12_fault fault(native::device, create_resource, 1, code(E_OUTOFMEMORY), true, destination);
+		const auto result = ui.end({ { hosted_status::ok, 0, 0 } });
+		FGUI_CHECK(fault.calls() == 1 && !result.m_error && !result.m_dropped_instances && ui.blocking() == 1);
+	}
+	compare("managed optional upload refused", submit(optional, false), untouched, 96, 64);
+	FGUI_CHECK(ui.pending(image));
+
+	// the same failure on a required input must leave the host list untouched
+	const auto required = host.record();
+	FGUI_CHECK(ui.begin(required, root));
+	FGUI_CHECK(renderer.begin_target(target));
+	ui.draw(image, 0, 0, 16, 8);
+	FGUI_CHECK(renderer.end_target() && renderer.draw_target(target, bounds));
+	{
+		const c_quiet quiet;
+		const c_dx12_fault fault(native::device, create_resource, 1, code(E_OUTOFMEMORY), true, destination);
+		const auto calls = watch.all_calls(native::list);
+		const auto result = ui.end({ { hosted_status::failed, 0, 0 } });
+		FGUI_CHECK(fault.calls() == 1 && result.m_error == E_OUTOFMEMORY);
+		FGUI_CHECK(watch.all_calls(native::list) == calls && !ui.blocking());
+	}
+	host.close(required);
+	FGUI_RESULT(ui.discarded(ui.frame()), ok);
+	FGUI_CHECK(ui.pending(image) && renderer.is_valid(target));
+	host.check();
+
+	const auto discarded = paint();
+	host.close(discarded);
+	FGUI_RESULT(ui.discarded(ui.frame()), ok);
+	FGUI_CHECK(ui.pending(image) && renderer.is_valid(target));
+	host.check();
+	auto painted = paint();
+	pixels expected(96 * 64, background);
+	fill(expected, { 72, 54, 0, 189 }, 8, 8, 16, 16);
+	fill(expected, white, 24, 8, 16, 8);
+	fill(expected, { 0, 54, 0, 189 }, 48, 32, 16, 16);
+	fill(expected, blue, 64, 32, 16, 8);
+	fill(expected, yellow, 76, 44, 12, 12);
+	compare("managed producer", submit(painted, false), expected, 96, 64);
+	FGUI_CHECK(!ui.pending(image));
+	ui.unload(image);
+	storage(true);
+
+	// both 4x4 images need new destinations, but only the second is drawn
+	const auto a = ui.image(red);
+	const auto b = ui.image(blue);
+	const auto seed = host.record();
+	FGUI_CHECK(ui.begin(seed, root));
+	FGUI_CHECK(ui.uploads(seed).m_uploads == 2 && ui.end().m_uploads == 2);
+	host.close(seed);
+	FGUI_RESULT(ui.discarded(ui.frame()), ok);
+	FGUI_CHECK(ui.pending(a) && ui.pending(b) && watch.live_staging() == 2 && watch.live(made::texture) == 1);
+	host.check();
+
+	auto priority = host.record();
+	host.clear(priority, root, background);
+	FGUI_CHECK(ui.begin(priority, root));
+	FGUI_CHECK(renderer.begin_target(target));
+	ui.draw(b, 0, 0, 32, 16);
+	FGUI_CHECK(renderer.end_target() && renderer.draw_target(target, bounds));
+	ui.expect_optional_refusal(a);
+	{
+		const c_quiet quiet;
+		const c_dx12_fault fault(native::device, create_resource, 2, code(E_OUTOFMEMORY), true, destination);
+		const auto invalid = record_uploads_hosted(ui.context(), nullptr);
+		FGUI_CHECK(returns(invalid, hosted_status::invalid_argument) && !invalid.m_uploads && !fault.calls());
+		const auto result = ui.uploads(priority);
+		FGUI_CHECK(fault.calls() == 2 && result.m_ticket == ui.ticket(ui.frame()) && !result.m_error && result.m_uploads == 1);
+		end(target_draws::paint_and_sample);
+	}
+	FGUI_CHECK(ui.pending(a) && ui.pending(b) && watch.live(made::texture) == 2);
+	auto blue_only = untouched;
+	fill(blue_only, blue, 8, 8, 32, 16);
+	compare("managed upload priority", submit(priority, false), blue_only, 96, 64);
+	FGUI_CHECK(ui.pending(a) && !ui.pending(b) && watch.live_staging() == 1);
+	ui.unload(b);
+
+	// a one-shot required failure must survive a retry and preserve the earlier copy on this ticket
+	const auto commands = [&] { return watch.all_calls(native::list) - watch.list_calls(list_type); };
+	enum class cleanup { end_open, end_closed, abandon };
+	for (const auto how : { cleanup::end_open, cleanup::end_closed, cleanup::abandon }) {
+		const auto prior = ui.image(green);
+		const auto recording = host.record();
+		FGUI_CHECK(ui.begin(recording, root));
+		ui.expect_optional_refusal(a);
+		{
+			const c_quiet quiet;
+			const c_dx12_fault fault(native::device, create_resource, 1, code(E_OUTOFMEMORY), true, destination);
+			const auto result = ui.uploads(recording);
+			FGUI_CHECK(fault.calls() == 1 && result.m_ticket == ui.ticket(ui.frame()) && !result.m_error && result.m_uploads == 1);
+		}
+		FGUI_CHECK(renderer.begin_target(target));
+		ui.draw(a, 0, 0, 32, 16);
+		if (how == cleanup::end_closed)
+			FGUI_CHECK(renderer.end_target() && renderer.draw_target(target, bounds));
+		const auto before = commands();
+		{
+			const c_quiet quiet;
+			const c_dx12_fault fault(native::device, create_resource, 1, code(E_INVALIDARG), false, destination);
+			for (int attempt = 0; attempt < 2; ++attempt) {
+				const auto result = ui.uploads(recording, { { hosted_status::failed, 1, 0 } });
+				FGUI_CHECK(result.m_ticket == ui.ticket(ui.frame()) && result.m_error == E_INVALIDARG);
+				FGUI_CHECK(fault.calls() == 1 && commands() == before);
+			}
+			if (how == cleanup::abandon)
+				ui.abandon();
+			else
+				FGUI_CHECK(ui.end({ { hosted_status::failed, 1, 0 } }).m_error == E_INVALIDARG);
+			FGUI_CHECK(fault.calls() == 1 && commands() == before && ui.blocking() == 1);
+		}
+		host.close(recording);
+		FGUI_RESULT(ui.discarded(ui.frame()), ok);
+		FGUI_CHECK(ui.pending(a) && ui.pending(prior) && renderer.is_valid(target));
+		ui.unload(prior);
+		host.check();
+	}
+	ui.unload(a);
+	FGUI_CHECK(!watch.live_staging());
+	storage(true);
+
+	// an empty producer must erase previous content, even when destroyed before the list is recorded
+	auto empty = host.record();
+	host.clear(empty, root, background);
+	FGUI_CHECK(ui.begin(empty, root));
+	FGUI_CHECK(!renderer.draw_target(target, bounds) && renderer.begin_target(target) && renderer.end_target());
+	FGUI_CHECK(renderer.draw_target(target, bounds) && renderer.destroy_target(target));
+	FGUI_CHECK(!renderer.is_valid(target) && !renderer.draw_target(target, bounds) && !renderer.destroy_target(target));
+	FGUI_CHECK(renderer.get_resource_stats().m_pending_releases == 1 && !renderer.get_resource_stats().m_live_targets);
+	end(target_draws::sample_only, true);
+	compare("managed empty", submit(empty, true), untouched, 96, 64);
+
+	// no draw on either side: only the write can keep this ticket and its texture alive
+	const auto next = watch.create_target(renderer, desc);
+	FGUI_CHECK(next != target && !renderer.is_valid(target));
+	auto clear = host.record();
+	host.clear(clear, root, background);
+	FGUI_CHECK(ui.begin(clear, root));
+	FGUI_CHECK(!renderer.begin_target(target) && renderer.begin_target(next));
+	FGUI_CHECK(renderer.destroy_target(next) && renderer.end_target());
+	end(target_draws::clear_only, true);
+	compare("managed clear only", submit(clear, true), untouched, 96, 64);
+	FGUI_RESULT(ui.shutdown(), ok);
+	check_empty(ui.context());
+	finish_checked(host);
+	std::puts("managed dx12 native refusal discard reuse sample clear retire ok");
+}
+
 // the host presents and resizes by itself, nothing of the ui is in its way
 FGUI_DX12_TEST(hosted_swapchain_dx12) {
 	c_dx12_host host;

@@ -64,7 +64,9 @@ namespace fgui {
 	* @param list - open DIRECT list outside any native render pass, with predication disabled. It has to be executed before
 	* this frame's draws, and only together with them.
 	* @brief Records the uploads this frame still needs. Call after drawing, before BeginRenderPass. Only hosted_pass::native
-	* needs it: without it new text and images stay invisible, see m_missing_draws.
+	* needs it: without it new text and images stay invisible, see m_missing_draws. Native passes forbid begin_target.
+	* With a managed target, failure preparing a required upload sticks through retries and end_frame_hosted. End or
+	* abandon the frame and report its ticket: earlier copies remain recorded. A bad list argument can be corrected.
 	*/
 	s_hosted_result record_uploads_hosted(c_context& context, ID3D12GraphicsCommandList* list) noexcept;
 

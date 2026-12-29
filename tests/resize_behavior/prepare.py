@@ -17,22 +17,26 @@ baseline = {
 	'dx12_backend.cpp': '555f56e2425bbfdfb2d56593292c9bf6b2c5aa4bcc466edce35386a0d7485e6b',
 	'dx12_backend.h': '7e0f04acefd51c2f1e881817c9ff552d3161a5db3b16aac745913756dbf58c48',
 	'flashgui.cpp': '57faa8219d2d4d72b895f7f6a588c072b1497968af3d03feef09c8fdced2c0c4',
-	'backend.h': '92f07b2eb4697388fda023236592e19f7b1bf9115ed574810aaff54017ec142e',
+	'backend.h': '200a0585b1695d327b153ee35d7d089643d2e3c7c92b8ff6a0b7447e9d226d1d',
 	'dx12_custody.h': '67c63bcdbb0fd54bd09fdc16ae214f9ad3b8586df03bb7e1c77ddd53e5fc51cc',
 	'dx12_custody.cpp': '289a0af12706a0dd1575c04f8925295adcd8df798cf7326b1841f6388d508819',
 	'dx12_frame_resource.h': 'b9a0fd1c3b5eb043195b2efe6df0cbdd4943642640504d6ca78a68b94b490f79',
-	'include/flashgui/handles.h': 'aca12146a0e328722a2aa0cb02730923a82a73c5619d4ac358b37f7d1fc0b9dd',
+	'include/flashgui/handles.h': '1b8a59ef6412a802a05f3e2a466bdfb52262d9dd5f32197a0670f71466659b71',
 	'include/flashgui/window.h': '1915b1248621c1d7aead13158773e2333707046d721dda066a3a0bd06b243be1',
 	'window.cpp': '0c9f026822afb423e8cb1dc0f33426e9066c6cbc24b462e06bf84b1a2d72d482',
-	'renderer.cpp': 'eec6efcd4ab5035d8740cca33ce30e0790cfbddb9ad98d809005555c94544f26',
+	'renderer.cpp': '7d96314b0ec0d74f889309e30e576ebd3cd4a1e6f0a8891e5dfedc804574f5b9',
 	'tests/runner.cpp': 'b43fc86c4638b832a66643bac0c494c26dbf91a14f796c22cf6287e86641239e',
 }
 v2 = {
+	'backend.h': '92f07b2eb4697388fda023236592e19f7b1bf9115ed574810aaff54017ec142e',
+	'include/flashgui/handles.h': 'aca12146a0e328722a2aa0cb02730923a82a73c5619d4ac358b37f7d1fc0b9dd',
 	'dx12_backend.cpp': '3e2041b8555b08b43002cf75dd7cb519860d05a477d1e5662018ee59b8a769e2',
 	'dx12_backend.h': '57ca305d9e23b24698aa93292454e386020a6a4ce0f45f64f7bfe6ca2305b34d',
 	'flashgui.cpp': '713fcbcf14a06310f2bc616ff2d37ad0386bd0ebb653c025fe8f0416b5a92508',
 	'renderer.cpp': '539995f8e33bbf9da4c1097239405ab48ca65e564cc9386da91415e0924061f7',
 }
+live_renderer = '08c10707e29480d7714cb634a769e252a9dd66b4639cca6b3912d7421a92ef60'
+v2_renderer = '4836d2ccd0df6bd92165e8b5960b82d05b643dbe6b3a0d0ccab0ab25deca1bab'
 candidate_inventory = 'abed57f7d58fab137d2ffb097937d19ca4bb0553569168bb011932d5e1b47152'
 
 
@@ -163,15 +167,27 @@ def shared(src, paired=None):
 		header('DWORD await_wake('), header('bool prove(', 'bool counters_left('),
 		header('UINT64 next_upload_value()', 'bool signal_upload('), header('UINT64 resource_size(', 'void require_room('),
 	])
-	return {
+	# Only begin/finish differ. Compile both reviewed bodies rather than patching either one.
+	resources = renderer('void c_renderer::release_resources()', 'void c_renderer::create_resources()')
+
+	def frame_renderer(source, expected):
+		span = source['renderer.cpp'].span
+		text = resources + span('void c_renderer::begin_frame()') + span('void c_renderer::abandon_frame()', 'void c_renderer::finish_frame(')
+		if digest(text.encode()) != expected:
+			raise ValueError('renderer span differs: frame')
+		return text
+
+	includes = {
 		'common.inc': common,
 		'base.inc': base + 'bool fence_proven(ID3D12Device*, ID3D12Fence*, UINT64, UINT64*) noexcept;\n',
 		'members.inc': members,
 		'frame.inc': frame('HRESULT reset(ID3D12PipelineState*'),
 		'proof.inc': account('bool fgui::fence_proven('),
-		'renderer.inc': (renderer('void c_renderer::release_resources()', 'void c_renderer::create_resources()') +
-			renderer('void c_renderer::begin_frame()') + renderer('void c_renderer::abandon_frame()', 'void c_renderer::finish_frame(')),
-	}, retry, base
+		'renderer.inc': frame_renderer(src, live_renderer),
+	}
+	if paired is not None:
+		includes['v2_renderer.inc'] = frame_renderer(paired, v2_renderer)
+	return includes, retry, base
 
 
 def track(src, candidate=False):
@@ -220,7 +236,7 @@ def faults(data):
 def mutants(candidate, retry, base, tables):
 	result = {}
 	reserved = {Path(path).stem for path in handwritten}
-	reserved.update(('before', 'candidate', 'common', 'members', 'base', 'frame', 'renderer', 'proof', 'tracks'))
+	reserved.update(('before', 'candidate', 'common', 'members', 'base', 'frame', 'renderer', 'v2_renderer', 'proof', 'tracks'))
 	for index, table in enumerate(tables):
 		text = retry if index else candidate
 		for name, pair in table.items():

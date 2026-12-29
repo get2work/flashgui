@@ -4,7 +4,9 @@ These are deterministic **CPU** regressions. The renderer cases (`draw_order`, `
 
 Other cases have their own scope and prerequisites: [gpu_tests.md](gpu_tests.md) (external-swapchain WARP cases, which do use real D3D11/D3D12 devices) and [ansi_tests.md](ansi_tests.md) (ANSI window input; also builds `ansi_jp.vcxproj`, with `/t:flashgui_tests,ansi_jp` from the root). Also see [dx11_wait_tests.md](dx11_wait_tests.md) (real-device DX11 blocking waits: `gpu_wait_host_dx11`, `gpu_wait_unload_dx11`), [lifecycle_tests.md](lifecycle_tests.md) (**scripted** failures with a fake backend, plus separate WARP lifetime cases on real devices), [stats_tests.md](stats_tests.md) (frame statistics) [owned_tests.md](owned_tests.md) (library-owned swapchain lifecycle; each case runs in a child process on a private desktop) and [owned_pixels](owned_pixels/README.md) (library-owned pixel readback through a test-only private backend variant, a separate executable). `gpu_watchdog.h`, `owned_process.h` and `desktop_batch.h` support them; all are registered in `flashgui_tests.vcxproj`.
 
-**Current `flashgui_tests` inventory:** 848 selectors, 531 requiring neither window nor device. `owned_pixels` has four separate selectors. Check each executable with `--needs`; inventory is not a run result.
+**Current `flashgui_tests` inventory:** 855 selectors, 536 requiring neither window nor device. `owned_pixels` has four separate selectors. Check each executable with `--needs`; inventory is not a run result.
+
+[Managed targets](../docs/hosted_rendering.md#managed-targets): `renderer_target_{abandon,handles,layers,order,retire}` use CPU recording. `hosted_target_dx11` and `hosted_target_dx12` require a WARP device and desktop test permission.
 
 **[December 28 integration](../docs/handoff.md#december-28-integration) (before tables and plots):** Debug passed 451 CPU cases; Release passed 446 with five Debug-heap skips. No window or device cases ran on this source.
 

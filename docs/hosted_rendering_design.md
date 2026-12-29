@@ -12,7 +12,7 @@
 
 All findings of both rounds are resolved below. **[§4](#4-public-api) is frozen:** a change needs a new API review. A, B and C are accepted. D, E and F were accepted on 2026-12-22, after Phase 3 slice 1a; the GPU-safety review of E and F found R2-1 to R2-5 closed in the design and followed by the code ([§17](#17-review-findings)).
 
-In hosted mode the application owns the device, recording, targets, synchronization and presentation. FlashGUI only adds its draws to the host's pass.
+In hosted mode the application owns the device, recording, root target, synchronization and presentation. This design describes the original root pass. For the later P07 producer pass, including upload failures and clear-only lists, see [managed targets](hosted_rendering.md#managed-targets).
 
 **The design in ten points:**
 
@@ -190,7 +190,7 @@ Included by both backend headers.
 
 #include "handles.h"
 
-// hosted rendering: the application owns device, recording, targets, submission and presentation, flashgui adds its draws.
+// hosted rendering: the application owns device, recording, root target, submission and presentation.
 // serialize every call on one context, drawing and reports included, also when another thread submits
 namespace fgui {
 	class c_context;
@@ -275,16 +275,16 @@ namespace fgui {
 	/*
 	* @brief None of this frame's lists was or ever will be executed, for example because Close failed. Its uploads are
 	* recorded again. The same warning applies.
-	* Close first: every list with draws or uploads of this frame must be closed or released before this call. The debug layer
-	* does not always notice an open one. If Close failed, the list may be released later, but never closed again. A frame
-	* that recorded nothing needs nothing.
+	* Close or release every list with this frame's commands first, even just a managed target clear or uploads. The debug
+	* layer does not always notice an open list. If Close failed, the list may be released later, but never closed again.
+	* If nothing was recorded, only the report is needed.
 	* @return ok also for an empty ticket.
 	*/
 	s_hosted_result report_discarded(c_context& context, c_hosted_ticket ticket) noexcept;
 
 	/*
-	* @brief Settles every frame at once, for lost tickets and before shutdown: each list with this context's draws or uploads
-	* has finished executing or will never be executed. The same warning applies.
+	* @brief Settles every frame at once, for lost tickets and before shutdown: each list with this context's commands
+	* (even a managed clear alone) has finished executing or will never be executed. The same warning applies.
 	* Close first: see report_discarded, for the lists of all these frames.
 	* @return busy while a reported fence value has not passed, then the call settles nothing itself. Wait for it, or withdraw
 	* it with report_submitted if it never will.
@@ -656,7 +656,7 @@ public:
 | Records several frames before submitting | Allowed, one slot each, submitted in any order. |
 | Reports a frame while one of its lists is still **open**, and closes the list later | Not allowed, see the next rule. |
 
-**Close first.** Before `report_discarded`, `report_completed` or `report_idle`, every list with draws or uploads of the frames they settle must be closed or released. The report frees the frame's copies at once, `shutdown_hosted` may then free the heap, root signature and pipeline, and D3D12 looks at all of them again in `Close`. Measured on WARP, on 2026-12-22:
+**Close first.** Before `report_discarded`, `report_completed` or `report_idle`, every list with draws, uploads or managed target clears of the frames they settle must be closed or released. The report frees the frame's copies at once, `shutdown_hosted` may then free the heap, root signature and pipeline, and D3D12 looks at all of them again in `Close`. Measured on WARP, on 2026-12-22:
 
 | The host's list | After the report and shutdown |
 | --- | --- |
@@ -737,7 +737,7 @@ Order for a host with native render passes:
 begin_frame_hosted → draw calls → record_uploads_hosted(list) → BeginRenderPass → end_frame_hosted → EndRenderPass
 ```
 
-`record_uploads_hosted` returns `ok` when a destination cannot be allocated; end counts the draw in `m_missing_draws`. After a loss it returns `device_lost` and records nothing.
+Without a managed target, `record_uploads_hosted` returns `ok` when a destination cannot be allocated; end counts the draw in `m_missing_draws`. After a loss it returns `device_lost` and records nothing.
 
 All textures that this frame has to copy ([§6.2](#62-one-copy-per-unreported-frame)) and has not copied yet are recorded together: one `CopyTextureRegion` each, then one `ResourceBarrier` call with `COPY_DEST → PIXEL_SHADER_RESOURCE` for all. A second `record_uploads_hosted` in the same frame adds only what is new.
 

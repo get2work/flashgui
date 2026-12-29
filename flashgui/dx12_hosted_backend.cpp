@@ -6,6 +6,7 @@
 
 using namespace fgui;
 
+static constexpr DXGI_FORMAT target_format = DXGI_FORMAT_R8G8B8A8_UNORM;
 static constexpr size_t initial_instance_bytes = 1024 * 1024; // per slot, grows on demand
 
 static bool same_device(const ComPtr<ID3D12Device>& a, const ComPtr<ID3D12Device>& b) noexcept {
@@ -228,11 +229,8 @@ s_hosted_result c_dx12_hosted_backend::arm(const s_hosted_dx12_frame& frame) {
 
 	m_armed = true;
 	create_pipeline(*pipeline, format, samples);
-	m_pipeline = pipeline->Get();
+	m_root = { pipeline->Get(), frame.m_target, frame.m_width, frame.m_height };
 	m_list = frame.m_list;
-	m_target = frame.m_target;
-	m_target_width = frame.m_width;
-	m_target_height = frame.m_height;
 	m_native_pass = native;
 	return { hosted_status::ok };
 }
@@ -254,8 +252,9 @@ void c_dx12_hosted_backend::begin_frame() {
 		return;
 	}
 
-	set_size(m_target_width, m_target_height);
+	set_size(m_root.m_width, m_root.m_height);
 	m_slots[m_slot].m_instances.upload_cursor = 0;
+	m_produced = 0;
 	m_recording = true;
 	m_frame_result.m_recording = frame_recording::recording;
 	m_frame_result.m_slot = m_slot;
@@ -286,50 +285,82 @@ void c_dx12_hosted_backend::fail_frame(HRESULT hr) noexcept {
 	m_frame_result.m_finish_error = m_result.m_error;
 }
 
-void c_dx12_hosted_backend::reserve_instances(s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept {
+HRESULT c_dx12_hosted_backend::reserve_instances(size_t bytes, s_frame_stats* stats) noexcept {
 	auto& heap = m_slots[m_slot].m_instances;
-	if (upload.m_bytes <= heap.upload_size)
-		return;
+	if (bytes <= heap.upload_size)
+		return S_OK;
 
-	const size_t size = heap.grown_size(upload.m_bytes);
-	if (admit(resource_size(CD3DX12_RESOURCE_DESC::Buffer(size))) && !failed(create_instances(heap, size), "grow the instance buffer")) {
-		if (stats)
-			++stats->m_buffer_growths;
-		return;
-	}
-	upload.truncate(heap.upload_size);
+	const size_t size = heap.grown_size(bytes);
+	const UINT64 charge_bytes = resource_size(CD3DX12_RESOURCE_DESC::Buffer(size));
+	if (size < bytes || !charge_bytes || !admit(charge_bytes))
+		return E_OUTOFMEMORY;
+	const HRESULT hr = create_instances(heap, size);
+	if (!failed(hr, "grow the instance buffer") && stats)
+		++stats->m_buffer_growths;
+	return hr;
 }
 
 // everything here can fail, nothing is recorded yet
-void c_dx12_hosted_backend::prepare_copies(const s_draw_list& draws, s_copies& copies) noexcept {
+HRESULT c_dx12_hosted_backend::prepare_copies(const s_draw_list& draws, s_copies& copies, const s_draw_list* producer) noexcept {
 	if (!m_uploads.pending_count())
-		return;
+		return S_OK;
 
 	std::bitset<c_hosted_uploads::capacity> drawn;
-	for (const auto& draw : draws.cmds) {
-		if (draw.instance_count && draw.texture < drawn.size())
-			drawn.set(draw.texture);
-	}
+	const auto include = [&](const s_draw_list& list) {
+		for (const auto& draw : list.cmds) {
+			if (draw.instance_count && draw.texture < drawn.size())
+				drawn.set(draw.texture);
+		}
+	};
+	include(draws);
+	if (producer)
+		include(*producer);
 
 	auto& slot = m_slots[m_slot];
-	for (UINT i = c_hosted_uploads::first_texture; i < c_hosted_uploads::capacity; ++i) {
-		if (!m_uploads.needs_copy(i, m_slot, drawn[i]))
-			continue;
-
+	const auto prepare = [&](UINT i) -> HRESULT {
 		auto& texture = m_textures[i];
 		auto& copy = slot.m_copies[i];
-		if (texture.m_resource)
-			copy = std::move(texture.m_resource);
-		if (!copy) {
+		if (!texture.m_resource && !copy) {
 			const auto& size = texture.m_layout.Footprint;
 			const auto desc = CD3DX12_RESOURCE_DESC::Tex2D(size.Format, size.Width, size.Height, 1, 1);
-			if (!admit(resource_size(desc)) || failed(create_resource(D3D12_HEAP_TYPE_DEFAULT, desc, D3D12_RESOURCE_STATE_COPY_DEST, copy), "create a texture copy"))
-				continue; // the frame's draws with it are missing
+			const UINT64 bytes = resource_size(desc);
+			HRESULT hr = E_OUTOFMEMORY;
+			if (bytes && admit(bytes)) {
+				hr = create_resource(D3D12_HEAP_TYPE_DEFAULT, desc, D3D12_RESOURCE_STATE_COPY_DEST, copy);
+				failed(hr, "create a texture copy");
+			}
+			if (FAILED(hr))
+				return hr;
 		}
 
-		describe((m_slot + 1) * region_size + i, copy.Get());
+		describe((m_slot + 1) * region_size + i, texture.m_resource ? texture.m_resource.Get() : copy.Get());
 		copies.m_textures[copies.m_count++] = static_cast<texture_handle>(i);
+		return S_OK;
+	};
+
+	// a discarded upload can need another destination. reserve both passes' inputs before unrelated retries
+	if (producer) {
+		for (UINT i = c_hosted_uploads::first_texture; i < c_hosted_uploads::capacity; ++i) {
+			if (!drawn[i] || !m_uploads.needs_copy(i, m_slot, true))
+				continue;
+			if (const HRESULT hr = prepare(i); FAILED(hr))
+				return hr;
+		}
 	}
+
+	for (UINT i = c_hosted_uploads::first_texture; i < c_hosted_uploads::capacity; ++i) {
+		if ((producer && drawn[i]) || !m_uploads.needs_copy(i, m_slot, drawn[i]))
+			continue;
+		if (const HRESULT hr = prepare(i); FAILED(hr) && producer && is_device_lost())
+			return hr;
+	}
+	return S_OK;
+}
+
+void c_dx12_hosted_backend::cancel_copies(const s_copies& copies) noexcept {
+	// the original destinations stay on their textures until recording. only extra copies need undoing
+	for (UINT i = 0; i < copies.m_count; ++i)
+		release_resource(m_slots[m_slot].m_copies[copies.m_textures[i]]);
 }
 
 void c_dx12_hosted_backend::record_copies(ID3D12GraphicsCommandList* list, const s_copies& copies) noexcept {
@@ -339,7 +370,10 @@ void c_dx12_hosted_backend::record_copies(ID3D12GraphicsCommandList* list, const
 	D3D12_RESOURCE_BARRIER barriers[texture_capacity];
 	for (UINT i = 0; i < copies.m_count; ++i) {
 		const auto handle = copies.m_textures[i];
-		const auto copy = m_slots[m_slot].m_copies[handle].Get();
+		auto& destination = m_slots[m_slot].m_copies[handle];
+		if (m_textures[handle].m_resource)
+			destination = std::move(m_textures[handle].m_resource);
+		const auto copy = destination.Get();
 		const CD3DX12_TEXTURE_COPY_LOCATION to(copy, 0), from(m_textures[handle].m_staging.Get(), m_textures[handle].m_layout);
 		list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
 		barriers[i] = CD3DX12_RESOURCE_BARRIER::Transition(copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -350,44 +384,60 @@ void c_dx12_hosted_backend::record_copies(ID3D12GraphicsCommandList* list, const
 	m_result.m_uploads += copies.m_count;
 }
 
-s_hosted_result c_dx12_hosted_backend::record_uploads(ID3D12GraphicsCommandList* list, const s_draw_list& draws) noexcept {
-	s_hosted_result result{ hosted_status::ok };
-	if (lost())
-		result = { hosted_status::device_lost, device_error() };
-	else
-		result.m_status = check_list(list);
+s_hosted_result c_dx12_hosted_backend::record_uploads(ID3D12GraphicsCommandList* list, const s_draw_list& root, const s_draw_list* producer) noexcept {
+	if (!m_result)
+		return m_result;
 
-	if (result) {
+	auto result = m_result;
+	bool removed = lost();
+	if (!removed) {
+		result.m_status = check_list(list);
+		if (!result)
+			return result;
+
 		s_copies copies;
-		prepare_copies(draws, copies);
-		if (is_device_lost())
-			result = { hosted_status::device_lost, device_error() };
-		else
+		const HRESULT hr = prepare_copies(root, copies, producer);
+		removed = producer ? lost() : is_device_lost();
+		if (!removed && SUCCEEDED(hr)) {
 			record_copies(list, copies);
+			return m_result;
+		}
+		cancel_copies(copies);
+		result.m_error = hr;
 	}
-	result.m_ticket = m_ticket;
-	result.m_uploads = m_result.m_uploads;
+
+	result.m_status = removed ? hosted_status::device_lost : hosted_status::failed;
+	if (removed)
+		result.m_error = device_error();
+	if (producer) {
+		// keep the frame open for cleanup and the ticket responsible for any earlier uploads
+		m_result = result;
+		m_frame_result.m_finish_error = result.m_error;
+	}
 	return result;
 }
 
-void c_dx12_hosted_backend::record_draws(const s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept {
+void c_dx12_hosted_backend::record_draws(const s_pass& pass, const s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept {
 	m_listed |= 1u << m_slot;
 
 	// nothing of the last frame counts, the host has used the list since and may have changed its state
 	if (!m_native_pass)
-		m_list->OMSetRenderTargets(1, &m_target, FALSE, nullptr);
+		m_list->OMSetRenderTargets(1, &pass.m_target, FALSE, nullptr);
+	if (!upload.m_count)
+		return;
+
 	ID3D12DescriptorHeap* heaps[] = { m_descriptors.Get() };
 	m_list->SetDescriptorHeaps(1, heaps);
 	m_list->SetGraphicsRootSignature(m_root_signature.Get());
-	m_list->SetPipelineState(m_pipeline);
+	m_list->SetPipelineState(pass.m_pipeline);
 	if (stats)
 		++stats->m_pipeline_binds;
 
 	// top-left origin, y grows downwards
 	DirectX::XMFLOAT4X4 projection;
-	DirectX::XMStoreFloat4x4(&projection, DirectX::XMMatrixOrthographicOffCenterLH(0.0f, static_cast<float>(m_target_width), static_cast<float>(m_target_height), 0.0f, 0.0f, 1.0f));
+	DirectX::XMStoreFloat4x4(&projection, DirectX::XMMatrixOrthographicOffCenterLH(0.0f, static_cast<float>(pass.m_width), static_cast<float>(pass.m_height), 0.0f, 0.0f, 1.0f));
 	m_list->SetGraphicsRoot32BitConstants(0, 16, &projection, 0);
-	const D3D12_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(m_target_width), static_cast<float>(m_target_height), 0.0f, 1.0f };
+	const D3D12_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(pass.m_width), static_cast<float>(pass.m_height), 0.0f, 1.0f };
 	m_list->RSSetViewports(1, &viewport);
 
 	const auto quad = m_quad->GetGPUVirtualAddress();
@@ -401,7 +451,7 @@ void c_dx12_hosted_backend::record_draws(const s_dx12_draw_upload& upload, s_fra
 
 		switch (m_uploads.draw(texture, m_slot)) {
 		case c_hosted_uploads::source::resident:
-			return texture;
+			return m_textures[texture].m_rtv && texture != m_produced ? transparent_texture : texture;
 		case c_hosted_uploads::source::own_copy:
 			return (m_slot + 1) * region_size + texture;
 		case c_hosted_uploads::source::missing:
@@ -429,7 +479,8 @@ void c_dx12_hosted_backend::submit(const s_draw_list& list) {
 
 	// what can fail comes first, so that a failure leaves nothing half recorded
 	s_dx12_draw_upload upload(list);
-	reserve_instances(upload, stats);
+	if (FAILED(reserve_instances(upload.m_bytes, stats)))
+		upload.truncate(m_slots[m_slot].m_instances.upload_size);
 	m_result.m_dropped_instances = count - upload.m_count;
 	s_copies copies;
 	if (!m_native_pass)
@@ -447,9 +498,90 @@ void c_dx12_hosted_backend::submit(const s_draw_list& list) {
 	}
 
 	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
-	record_draws(upload, stats);
+	record_draws(m_root, upload, stats);
 	if (stats)
 		stats->m_dropped_instances -= (std::min)(uint64_t(count), stats->m_drawn_instances - drawn_before);
+}
+
+void c_dx12_hosted_backend::submit_target(texture_handle target, const s_draw_list& producer, const s_draw_list& root) {
+	const uint64_t count = producer.instances.size() + uint64_t(root.instances.size());
+	auto stats = frame_stats();
+	if (stats)
+		stats->m_dropped_instances += count;
+	if (!m_recording)
+		return;
+	if (!m_result) // direct renderer end after an explicit upload failure
+		return abandon_frame();
+	if (lost())
+		return fail_frame(device_error());
+
+	const auto valid = [this](const s_draw_list& draws, texture_handle allowed) {
+		for (const auto& draw : draws.cmds) {
+			if (!draw.instance_count)
+				continue;
+			if (draw.texture >= m_textures.size() || (m_textures[draw.texture].m_rtv && draw.texture != allowed) ||
+				draw.first_instance >= draws.instances.size() || draw.instance_count > draws.instances.size() - draw.first_instance ||
+				!draws.valid_indices(draw))
+				return false;
+		}
+		return true;
+	};
+	if (!accepts_target() || target >= m_textures.size() || !m_textures[target].m_rtv || !valid(producer, 0) || !valid(root, target))
+		return fail_frame(E_INVALIDARG);
+	const auto pipeline = find_pipeline(target_format, 1);
+	if (!pipeline || !*pipeline)
+		return fail_frame(E_FAIL);
+	const auto& texture = m_textures[target];
+	const s_pass pass{ pipeline->Get(), texture.m_rtv->GetCPUDescriptorHandleForHeapStart(), texture.m_width, texture.m_height };
+	if (pass.m_target.ptr == m_root.m_target.ptr)
+		return fail_frame(E_INVALIDARG);
+
+	// both lists share one slot. grow once, before either range has an address in the heap
+	auto& heap = m_slots[m_slot].m_instances;
+	const size_t first = producer.upload_bytes();
+	const size_t second = root.upload_bytes();
+	constexpr size_t alignment = s_dx12_draw_upload::alignment;
+	if (heap.upload_cursor || first > SIZE_MAX - (alignment - 1) || second == SIZE_MAX)
+		return fail_frame(E_INVALIDARG);
+	const size_t offset = second ? s_instance_heap::align_up(first, alignment) : first;
+	if (second > SIZE_MAX - offset)
+		return fail_frame(E_INVALIDARG);
+	if (const HRESULT hr = reserve_instances(offset + second, stats); FAILED(hr)) {
+		m_result.m_dropped_instances = count;
+		return fail_frame(hr);
+	}
+
+	s_copies copies;
+	const auto cancel = [&](HRESULT hr) {
+		cancel_copies(copies);
+		fail_frame(hr);
+	};
+	const HRESULT hr = prepare_copies(root, copies, &producer);
+	if (lost() || FAILED(hr))
+		return cancel(hr);
+	s_dx12_draw_upload before(producer), after(root);
+	if ((first && !before.push(heap, stats)) || (second && !after.push(heap, stats)))
+		return cancel(E_FAIL);
+
+	// every list starts and ends in the same state, even if another ticket executes first or is discarded
+	if (m_uploads.draw(target, m_slot) != c_hosted_uploads::source::resident)
+		return cancel(E_INVALIDARG);
+	const auto drawn_before = stats ? stats->m_drawn_instances : 0;
+	m_listed |= 1u << m_slot;
+	record_copies(m_list, copies);
+	const auto write = CD3DX12_RESOURCE_BARRIER::Transition(texture.m_resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+	const auto sample = CD3DX12_RESOURCE_BARRIER::Transition(texture.m_resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	const float clear[4]{};
+	m_list->ResourceBarrier(1, &write);
+	m_list->ClearRenderTargetView(pass.m_target, clear, 0, nullptr);
+	if (before.m_count)
+		record_draws(pass, before, stats);
+	m_list->ResourceBarrier(1, &sample);
+	m_produced = target;
+	if (before.m_count || after.m_count)
+		record_draws(m_root, after, stats);
+	if (stats)
+		stats->m_dropped_instances -= (std::min)(count, stats->m_drawn_instances - drawn_before);
 }
 
 void c_dx12_hosted_backend::end_frame() {
@@ -469,6 +601,72 @@ void c_dx12_hosted_backend::end_frame() {
 	}
 }
 
+uint32_t c_dx12_hosted_backend::free_texture() noexcept {
+	if (const auto slot = m_uploads.find_free())
+		return slot;
+
+	// an unloaded texture may only wait for a fence that has passed by now
+	collect();
+	return m_uploads.find_free();
+}
+
+texture_handle c_dx12_hosted_backend::create_target(uint32_t width, uint32_t height) {
+	constexpr UINT max_size = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+	if (!m_custody || m_armed || m_recording || !width || !height || width > max_size || height > max_size || lost())
+		return 0;
+
+	const auto slot = free_texture();
+	if (!slot)
+		return 0;
+	const auto pipeline = find_pipeline(target_format, 1);
+	if (!pipeline)
+		return 0;
+
+	auto desc = CD3DX12_RESOURCE_DESC::Tex2D(target_format, width, height, 1, 1);
+	desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+	const UINT64 bytes = resource_size(desc);
+	D3D12_DESCRIPTOR_HEAP_DESC rtv{};
+	rtv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+	rtv.NumDescriptors = 1;
+	if (!m_rtv_size)
+		m_rtv_size = m_device->GetDescriptorHandleIncrementSize(rtv.Type);
+	if (!m_rtv_size || !bytes || bytes > UINT64_MAX - m_rtv_size || !admit(bytes + m_rtv_size))
+		return 0;
+
+	// the resident srv was charged at setup. keep the texture and cpu view together until the last writer or reader retires
+	s_byte_charge charge_bytes(*this, bytes + m_rtv_size);
+	s_texture texture;
+	texture.m_width = width;
+	texture.m_height = height;
+	texture.m_target_bytes = bytes;
+	const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);
+	D3D12_CLEAR_VALUE clear{};
+	clear.Format = target_format;
+	if (failed(m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+		&clear, IID_PPV_ARGS(&texture.m_resource)), "create a managed target") ||
+		failed(m_device->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(&texture.m_rtv)), "create a managed target view heap"))
+		return 0;
+
+	try {
+		create_pipeline(*pipeline, target_format, 1);
+	} catch (const s_dx12_failure& error) {
+		failed(error.m_error, "create the managed target pipeline");
+		return 0;
+	} catch (const std::exception&) {
+		return 0;
+	}
+	m_device->CreateRenderTargetView(texture.m_resource.Get(), nullptr, texture.m_rtv->GetCPUDescriptorHandleForHeapStart());
+	describe(slot, texture.m_resource.Get());
+	if (lost())
+		return 0;
+
+	m_textures[slot] = std::move(texture);
+	m_uploads.load_resident(slot);
+	m_rtv_bytes += m_rtv_size;
+	charge_bytes.keep();
+	return static_cast<texture_handle>(slot);
+}
+
 texture_handle c_dx12_hosted_backend::create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) {
 	const UINT64 rejections = m_rejections;
 	const texture_handle texture = add_texture(width, height, rgba_pixels);
@@ -482,12 +680,7 @@ texture_handle c_dx12_hosted_backend::add_texture(uint32_t width, uint32_t heigh
 		width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION)
 		return 0;
 
-	uint32_t slot = m_uploads.find_free();
-	if (!slot) {
-		// an unloaded texture may only wait for a fence that has passed by now
-		collect();
-		slot = m_uploads.find_free();
-	}
+	const auto slot = free_texture();
 	if (!slot)
 		return 0;
 
@@ -528,7 +721,14 @@ void c_dx12_hosted_backend::release_texture(uint32_t texture, uint32_t slot, con
 	if (released.m_staging)
 		release_resource(m_textures[texture].m_staging);
 	if (released.m_texture) {
-		release_resource(m_textures[texture].m_resource);
+		auto& entry = m_textures[texture];
+		if (entry.m_rtv) {
+			credit(entry.m_target_bytes + m_rtv_size);
+			m_rtv_bytes -= m_rtv_size;
+			entry = {};
+		} else {
+			release_resource(entry.m_resource);
+		}
 		m_freed_textures += counts_free();
 	}
 }
@@ -654,7 +854,7 @@ s_context_status c_dx12_hosted_backend::status() const noexcept {
 	result.m_native_resources = resource_count();
 	result.m_bytes = m_bytes;
 	result.m_peak_bytes = m_peak_bytes;
-	result.m_descriptor_bytes = UINT64(1 + m_slots.size()) * region_size * m_descriptor_size; // as charged by initialize
+	result.m_descriptor_bytes = UINT64(1 + m_slots.size()) * region_size * m_descriptor_size + m_rtv_bytes;
 	result.m_memory_limit = m_config.m_memory_limit;
 	result.m_rejections = m_rejections;
 	result.m_last_rejection = m_last_rejection;

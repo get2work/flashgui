@@ -13,7 +13,7 @@ namespace fgui::tests {
 		{ "effect_*", needs::nothing }, { "preview_*", needs::nothing },
 		{ "frame_stats_samples", needs::nothing }, { "hosted_frames_*", needs::nothing }, { "image_decoder", needs::nothing }, { "image_part_*", needs::nothing },
 		{ "input_click_long_press", needs::nothing }, { "input_event_*", needs::nothing }, { "layer_*", needs::nothing }, { "legacy_consumer", needs::nothing },
-		{ "resource_generations", needs::nothing }, { "retention_*", needs::nothing }, { "shape_flat_inputs", needs::nothing },
+		{ "renderer_target_*", needs::nothing }, { "resource_generations", needs::nothing }, { "retention_*", needs::nothing }, { "shape_flat_inputs", needs::nothing },
 		{ "text_*", needs::nothing }, { "ui_*", needs::nothing }, { "wait_budget", needs::nothing },
 		{ "pace_*", needs::nothing }, { "window_styles", needs::nothing }, { "window_desc_invalid", needs::nothing }, { "window_hit_*", needs::nothing },
 		{ "window_client_rect", needs::nothing }, { "window_place", needs::nothing }, { "window_limits", needs::nothing }, { "window_wakes", needs::nothing }, { "window_thread_dpi", needs::nothing },

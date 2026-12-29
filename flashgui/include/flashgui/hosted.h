@@ -3,7 +3,7 @@
 
 #include "handles.h"
 
-// hosted rendering: the application owns device, recording, targets, submission and presentation, flashgui adds its draws.
+// hosted rendering: the application owns device, recording, root target, submission and presentation.
 // serialize every call on one context, drawing and reports included, also when another thread submits
 namespace fgui {
 	class c_context;
@@ -88,16 +88,16 @@ namespace fgui {
 	/*
 	* @brief None of this frame's lists was or ever will be executed, for example because Close failed. Its uploads are
 	* recorded again. The same warning applies.
-	* Close first: every list with draws or uploads of this frame must be closed or released before this call. The debug layer
-	* does not always notice an open one. If Close failed, the list may be released later, but never closed again. A frame
-	* that recorded nothing needs nothing.
+	* Close or release every list with this frame's commands first, even just a managed target clear or uploads. The debug
+	* layer does not always notice an open list. If Close failed, the list may be released later, but never closed again.
+	* If nothing was recorded, only the report is needed.
 	* @return ok also for an empty ticket.
 	*/
 	s_hosted_result report_discarded(c_context& context, c_hosted_ticket ticket) noexcept;
 
 	/*
-	* @brief Settles every frame at once, for lost tickets and before shutdown: each list with this context's draws or uploads
-	* has finished executing or will never be executed. The same warning applies.
+	* @brief Settles every frame at once, for lost tickets and before shutdown: each list with this context's commands
+	* (even a managed clear alone) has finished executing or will never be executed. The same warning applies.
 	* Close first: see report_discarded, for the lists of all these frames.
 	* @return busy while a reported fence value has not passed, then the call settles nothing itself. Wait for it, or withdraw
 	* it with report_submitted if it never will.

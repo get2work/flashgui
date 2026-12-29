@@ -15,13 +15,13 @@ import prepare
 
 class c_extraction(unittest.TestCase):
 	def test_reviewed_spans(self):
-		# Original reviewed extracts with only the generated source-line comments removed.
+		# Only the renderer gained managed target scope handling.
 		expected = {
 			'common': '01ae4eba31ac0709de1f9e9e6ab18fbe37477f12b2721dc5a1e4d23557b6ea8b',
 			'members': '9c7563c0b41a32671390337639fa693c60e32350fff315bed9d93e70830a8f93',
 			'proof': 'adaa47771aa8a18a90ee1d97cfd2c98face34c0c081a114edd29af11355a1893',
 			'frame': '2e2f3d8fa10d6595ac0708a413451117d2fad12e7b40690eef67d14b64b5b968',
-			'renderer': '4836d2ccd0df6bd92165e8b5960b82d05b643dbe6b3a0d0ccab0ab25deca1bab',
+			'renderer': '08c10707e29480d7714cb634a769e252a9dd66b4639cca6b3912d7421a92ef60',
 			'base': '8ea9346eca8bbe10c08df768213434372be1e60ad7b282a309f66afb9d7acd24',
 			'before': 'd94bd3f297e12971acd61564e27567b376add9df3167731d169fd2c027728e08',
 		}
@@ -30,11 +30,28 @@ class c_extraction(unittest.TestCase):
 		self.assertEqual(files['tracks.inc'], b'namespace before {\n#include "before.inc"\n}\n')
 		self.assertEqual(set(files), {*prepare.handwritten, 'tracks.inc', 'inputs.txt', *(name + '.inc' for name in expected)})
 
-	def test_paired_renderer_drift(self):
+	def test_live_renderer_drift(self):
 		before = prepare.sources()
 		data = ''.join(before['renderer.cpp'].m_lines).encode()
-		for site in (b'm_resize_retry.done();', b'm_backend->release_resources();', b'++m_frame_count;', b'finish_frame(drain::abandoned);'):
+		for site in (b'm_scope_started = false;', b'm_backend->end_record_stats(m_draw_list, m_producer);', b'm_producer.clear();'):
 			changed = data.replace(site, site + b' ')
+			self.assertNotEqual(data, changed)
+			source = {**before, 'renderer.cpp': prepare.c_source('renderer.cpp', changed)}
+			with self.subTest(site=site), patch.object(prepare, 'sources', return_value=source):
+				with self.assertRaisesRegex(ValueError, 'renderer span differs'):
+					prepare.inputs(None)
+
+	@patch.object(prepare, 'v2_renderer', prepare.live_renderer)
+	def test_paired_renderer_drift(self):
+		# Stand in for v2 with a second live extract so the unmodified pair passes without private sources.
+		before = prepare.sources()
+		includes, _, _ = prepare.shared(before, before)
+		self.assertEqual(includes['renderer.inc'], includes['v2_renderer.inc'])
+		data = ''.join(before['renderer.cpp'].m_lines).encode()
+		for site in (b'm_resize_retry.done();', b'm_backend->release_resources();', b'++m_frame_count;', b'finish_frame(drain::abandoned);',
+				b'm_backend->abandon_frame();'):
+			changed = data.replace(site, site + b' ')
+			self.assertNotEqual(data, changed)
 			after = {**before, 'renderer.cpp': prepare.c_source('renderer.cpp', changed)}
 			with self.subTest(site=site), patch.object(prepare, 'sources', side_effect=[before, after]):
 				with self.assertRaisesRegex(ValueError, 'renderer span differs'):
@@ -64,7 +81,7 @@ class c_extraction(unittest.TestCase):
 		for pair in (('A',), 'AB', ('A', 1), ('', 'B'), ('A', 'A'), ('A', ''), ('missing', 'X'), ('BB', 'X')):
 			with self.subTest(pair=pair), self.assertRaises(ValueError):
 				prepare.mutants('ABBB', '', '', ({'ordinary': pair}, {}))
-		for name in ('before', 'tracks', 'binding', 'nul', '../file', 'same'):
+		for name in ('before', 'tracks', 'binding', 'v2_renderer', 'nul', '../file', 'same'):
 			with self.subTest(name=name), self.assertRaises(ValueError):
 				prepare.mutants('A', 'R', '', ({name: ('A', 'a')}, {'same': ('R', 'r')}))
 
@@ -131,7 +148,7 @@ class c_staging(unittest.TestCase):
 
 	def test_stale_shadow_and_forged_manifest(self):
 		files = prepare.prepare(self.m_out)
-		for name in ('Windows.h', 'candidate.inc', 'Debug.obj', 'Debug.exe', 'prepare.py'):
+		for name in ('Windows.h', 'candidate.inc', 'v2_renderer.inc', 'Debug.obj', 'Debug.exe', 'prepare.py'):
 			path = self.m_out / name
 			path.touch()
 			with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'unexpected or stale'):

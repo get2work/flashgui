@@ -19,6 +19,10 @@ void c_dx11_pipeline::throw_on_failure(HRESULT hr, const char* what) {
 		throw s_dx11_failure(hr, std::string("DX11: failed to ") + what + ", HRESULT: " + std::to_string(hr));
 }
 
+HRESULT c_dx11_pipeline::s_pass_buffers::create_projection(ID3D11Device* device) {
+	return make_buffer(device, D3D11_BIND_CONSTANT_BUFFER, sizeof(DirectX::XMFLOAT4X4), nullptr, &m_projection);
+}
+
 void c_dx11_pipeline::create_pipeline() {
 	throw_on_failure(m_device->CreateVertexShader(dx11_quad_vs, sizeof(dx11_quad_vs), nullptr, &m_vertex_shader), "create the vertex shader");
 	throw_on_failure(m_device->CreatePixelShader(dx11_quad_ps, sizeof(dx11_quad_ps), nullptr, &m_pixel_shader), "create the pixel shader");
@@ -42,7 +46,7 @@ void c_dx11_pipeline::create_pipeline() {
 	const uint16_t indices[6] = { 0, 1, 2, 0, 2, 3 };
 	throw_on_failure(make_buffer(m_device.Get(), D3D11_BIND_VERTEX_BUFFER, sizeof(vertices), vertices, &m_quad_vertices), "create the quad vertex buffer");
 	throw_on_failure(make_buffer(m_device.Get(), D3D11_BIND_INDEX_BUFFER, sizeof(indices), indices, &m_quad_indices), "create the quad index buffer");
-	throw_on_failure(make_buffer(m_device.Get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(DirectX::XMFLOAT4X4), nullptr, &m_projection), "create the projection buffer");
+	throw_on_failure(m_root.create_projection(m_device.Get()), "create the projection buffer");
 
 	D3D11_BLEND_DESC blend{};
 	auto& rt = blend.RenderTarget[0];
@@ -77,12 +81,16 @@ void c_dx11_pipeline::create_pipeline() {
 	throw_on_failure(m_device->CreateSamplerState(&sampler, &m_linear_sampler), "create the linear sampler");
 }
 
-void c_dx11_pipeline::release_pipeline() {
-	for (auto& texture : m_textures)
-		texture.Reset();
+void c_dx11_pipeline::s_pass_buffers::reset() {
 	m_instances.Reset();
 	m_instance_bytes = 0;
 	m_projection.Reset();
+}
+
+void c_dx11_pipeline::release_pipeline() {
+	for (auto& texture : m_textures)
+		texture.Reset();
+	m_root.reset();
 	m_quad_indices.Reset();
 	m_quad_vertices.Reset();
 	m_linear_sampler.Reset();
@@ -124,7 +132,7 @@ static HRESULT write_discard(ID3D11DeviceContext* context, ID3D11Buffer* buffer,
 	return hr;
 }
 
-HRESULT c_dx11_pipeline::upload_buffer(ID3D11DeviceContext* context, const s_draw_list& list) {
+HRESULT c_dx11_pipeline::s_pass_buffers::upload_buffer(ID3D11DeviceContext* context, const s_draw_list& list) {
 	return write_discard(context, m_instances.Get(), [&list](uint8_t* dest) noexcept {
 		memcpy(dest, list.instances.data(), list.vertex_offset());
 		if (!list.vertices.empty())
@@ -134,7 +142,7 @@ HRESULT c_dx11_pipeline::upload_buffer(ID3D11DeviceContext* context, const s_dra
 	});
 }
 
-HRESULT c_dx11_pipeline::upload_projection(ID3D11DeviceContext* context, UINT width, UINT height) {
+HRESULT c_dx11_pipeline::s_pass_buffers::upload_projection(ID3D11DeviceContext* context, UINT width, UINT height) {
 	DirectX::XMFLOAT4X4 projection;
 	DirectX::XMStoreFloat4x4(&projection, DirectX::XMMatrixOrthographicOffCenterLH(0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 0.f, 1.f));
 	return write_discard(context, m_projection.Get(), [&projection](uint8_t* dest) noexcept {
@@ -142,9 +150,9 @@ HRESULT c_dx11_pipeline::upload_projection(ID3D11DeviceContext* context, UINT wi
 	});
 }
 
-void c_dx11_pipeline::bind(ID3D11DeviceContext* context, ID3D11RenderTargetView* target, UINT width, UINT height, s_frame_stats* stats) {
+void c_dx11_pipeline::bind(ID3D11DeviceContext* context, ID3D11RenderTargetView* target, UINT width, UINT height, s_frame_stats* stats, const s_pass_buffers& pass) {
 	const D3D11_VIEWPORT viewport{ 0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f };
-	ID3D11Buffer* cb = m_projection.Get();
+	ID3D11Buffer* cb = pass.m_projection.Get();
 	ID3D11SamplerState* samplers[] = { m_point_sampler.Get(), m_linear_sampler.Get() };
 	context->OMSetRenderTargets(1, &target, nullptr);
 	context->OMSetBlendState(m_blend.Get(), nullptr, UINT_MAX);
@@ -162,7 +170,7 @@ void c_dx11_pipeline::bind(ID3D11DeviceContext* context, ID3D11RenderTargetView*
 		++stats->m_pipeline_binds;
 }
 
-HRESULT c_dx11_pipeline::reserve_instances(size_t bytes, s_frame_stats* stats) {
+HRESULT c_dx11_pipeline::s_pass_buffers::reserve_instances(ID3D11Device* device, size_t bytes, s_frame_stats* stats) {
 	if (bytes == SIZE_MAX)
 		return E_OUTOFMEMORY;
 	if (bytes <= m_instance_bytes)
@@ -171,7 +179,7 @@ HRESULT c_dx11_pipeline::reserve_instances(size_t bytes, s_frame_stats* stats) {
 	const size_t grown = (std::max)(size_t(64 * 1024), size_t(m_instance_bytes) * 2);
 	const UINT capacity = static_cast<UINT>((std::max)(bytes, (std::min)(grown, size_t(UINT_MAX))));
 	ComPtr<ID3D11Buffer> buffer;
-	const HRESULT hr = make_buffer(m_device.Get(), D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER, capacity, nullptr, &buffer);
+	const HRESULT hr = make_buffer(device, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER, capacity, nullptr, &buffer);
 	if (FAILED(hr))
 		return hr;
 
@@ -182,9 +190,9 @@ HRESULT c_dx11_pipeline::reserve_instances(size_t bytes, s_frame_stats* stats) {
 	return hr;
 }
 
-void c_dx11_pipeline::replay(ID3D11DeviceContext* context, const s_draw_list& list, UINT width, UINT height, s_frame_stats* stats) {
+void c_dx11_pipeline::replay(ID3D11DeviceContext* context, const s_draw_list& list, UINT width, UINT height, s_frame_stats* stats, const s_pass_buffers& pass) {
 	const size_t count = list.instances.size();
-	ID3D11Buffer* buffers[] = { m_quad_vertices.Get(), m_instances.Get() };
+	ID3D11Buffer* buffers[] = { m_quad_vertices.Get(), pass.m_instances.Get() };
 	const UINT strides[] = { 2 * sizeof(float), sizeof(s_shape_instance) };
 	const UINT offsets[] = { 0, 0 };
 	context->IASetVertexBuffers(0, _countof(buffers), buffers, strides, offsets);
@@ -202,11 +210,11 @@ void c_dx11_pipeline::replay(ID3D11DeviceContext* context, const s_draw_list& li
 		if (!list.valid_indices(draw))
 			continue;
 		if (indexed != bound_indexed) {
-			ID3D11Buffer* vertices = indexed ? m_instances.Get() : m_quad_vertices.Get();
+			ID3D11Buffer* vertices = indexed ? pass.m_instances.Get() : m_quad_vertices.Get();
 			const UINT offset = indexed ? static_cast<UINT>(list.vertex_offset()) : 0;
 			context->IASetVertexBuffers(0, 1, &vertices, strides, &offset);
 			if (indexed)
-				context->IASetIndexBuffer(m_instances.Get(), DXGI_FORMAT_R32_UINT, static_cast<UINT>(list.index_offset()));
+				context->IASetIndexBuffer(pass.m_instances.Get(), DXGI_FORMAT_R32_UINT, static_cast<UINT>(list.index_offset()));
 			else
 				context->IASetIndexBuffer(m_quad_indices.Get(), DXGI_FORMAT_R16_UINT, 0);
 			bound_indexed = indexed;

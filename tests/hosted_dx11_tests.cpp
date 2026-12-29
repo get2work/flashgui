@@ -1064,6 +1064,127 @@ FGUI_HOSTED_TEST(hosted_indexed_dx11) {
 	std::puts("indexed dx11 restore retry ok");
 }
 
+FGUI_HOSTED_TEST(hosted_target_dx11) {
+	c_dx11_host host;
+	const auto root = host.make_target(96, 64);
+	c_context context;
+	auto& r = start(context, host);
+	r.set_frame_stats(true);
+	{
+		// refuse the shader view after creating both the texture and the render view
+		const auto live = host.live_objects();
+		UINT creations = 0;
+		{
+			const c_refusal_log log;
+			c_dx11_hook hook(host.device(), creation_slots(), c_dx11_hook::refuse(3, E_OUTOFMEMORY, creations));
+			FGUI_CHECK(!r.create_target({ 32, 16 }));
+		}
+		FGUI_CHECK(creations == 3 && !r.get_resource_stats().m_live_targets && host.live_objects() == live);
+	}
+	const auto target = r.create_target({ 32, 16 });
+	FGUI_CHECK(target && r.is_valid(target));
+	const auto strip = [](float left, float right) {
+		return s_path_mesh{ { { left, 0 }, { right, 0 }, { right, 16 }, { left, 16 } }, { 0, 1, 2, 0, 2, 3 }, s_rectf::from_edges(left, 0, right, 16) };
+	};
+	const auto sample = s_rectf::from_edges(8, 8, 40, 24);
+	const auto draw = [&] {
+		FGUI_RESULT(begin_frame_hosted(context, root.frame()), ok);
+		FGUI_CHECK(!r.draw_target(target, sample) && r.begin_target(target) && !r.draw_target(target, sample));
+		FGUI_CHECK(r.draw_path(strip(0, 12), s_color::from_rgba8(255, 0, 0, 85)));
+		r.draw_quad({ 12, 0 }, { 12, 16 }, opaque);
+		FGUI_CHECK(r.end_target() && r.draw_target(target, sample));
+		r.push_clip_rect({ 68, 24 }, { 20, 16 });
+		FGUI_CHECK(r.draw_target(target, s_rectf::from_edges(56, 24, 88, 40), s_color::from_rgba8(0, 216, 0, 85)));
+		r.pop_clip_rect();
+		FGUI_CHECK(r.draw_path(strip(88, 96), { 0, 0, 1 }));
+	};
+	// a third of red over the host. premultiplying the sampled target again would turn 85 into 28
+	pixels expected(96 * 64, background);
+	for (int y = 0; y < 16; ++y) {
+		const auto row = expected.begin() + y * 96;
+		std::fill(row + 8 * 96 + 8, row + 8 * 96 + 20, rgba{ 85, 54, 0, 189 });
+		std::fill(row + 8 * 96 + 20, row + 8 * 96 + 32, white);
+		std::fill(row + 24 * 96 + 68, row + 24 * 96 + 80, rgba{ 0, 126, 0, 189 });
+		std::fill(row + 88, row + 96, blue);
+	}
+	s_frame_stats stats{};
+	const auto drawn = [&](uint64_t frame) {
+		FGUI_CHECK(r.get_frame_stats(stats) && stats.m_frame_id == frame && stats.m_instances == 5 && stats.m_commands == 5);
+		FGUI_CHECK(stats.m_submitted && !stats.m_skipped && !stats.m_abandoned && !stats.m_presented);
+		FGUI_CHECK(stats.m_drawn_instances == 5 && stats.m_draw_calls == 5 && !stats.m_dropped_instances);
+		FGUI_CHECK(stats.m_upload_bytes == 5 * sizeof(s_shape_instance) + 8 * sizeof(s_pointf) + 12 * sizeof(uint32_t));
+		compare("target alpha", host.read(root), expected, 96, 64);
+	};
+
+	host.clear(root, background);
+	host.bind_everything(root, target_use::input);
+	const c_dx11_state aliased(host.context());
+	const auto before = host.references();
+	draw();
+	FGUI_CHECK(c_dx11_state(host.context()).matches(aliased, "target recording"));
+	FGUI_RESULT(end_frame_hosted(context), ok);
+	FGUI_CHECK(c_dx11_state(host.context()).matches(aliased, "target replay") && host.references() == before);
+	host.check_messages();
+	host.release_predicate();
+	host.check_counters();
+	drawn(1);
+
+	host.clear(root, background);
+	const c_dx11_state state(host.context());
+	const auto counts = host.references();
+	const auto restored = [&](const char* label) {
+		FGUI_CHECK(c_dx11_state(host.context()).matches(state, label) && host.references() == counts);
+		host.check_messages();
+	};
+	// the previous producer had opaque white in the middle
+	FGUI_RESULT(begin_frame_hosted(context, root.frame()), ok);
+	FGUI_CHECK(r.begin_target(target) && r.end_target() && r.draw_target(target, sample));
+	FGUI_RESULT(end_frame_hosted(context), ok);
+	FGUI_CHECK(r.get_frame_stats(stats) && stats.m_frame_id == 2 && stats.m_instances == 1 && stats.m_drawn_instances == 1);
+	restored("empty producer");
+	check_color(host, root, background, "empty producer");
+
+	FGUI_RESULT(begin_frame_hosted(context, root.frame()), ok);
+	FGUI_CHECK(r.begin_target(target));
+	fill(r, red);
+	{
+		const c_refusal_log log;
+		FGUI_RESULT(end_frame_hosted(context), failed);
+	}
+	FGUI_RESULT(end_frame_hosted(context), no_frame);
+	FGUI_CHECK(r.get_frame_stats(stats) && stats.m_frame_id == 3 && stats.m_abandoned && !stats.m_submitted);
+	restored("unclosed target");
+	check_color(host, root, background, "unclosed target");
+
+	draw();
+	UINT calls = 0;
+	s_hosted_result result;
+	{
+		// projection and stream per pass. refuse the last upload before either pass can draw
+		const c_refusal_log log;
+		c_dx11_hook hook(host.context(), { map }, c_dx11_hook::refuse(4, E_OUTOFMEMORY, calls));
+		result = end_frame_hosted(context);
+	}
+	FGUI_CHECK(calls == 4 && returns(result, hosted_status::failed) && result.m_error == E_OUTOFMEMORY && !is_device_lost(context));
+	FGUI_RESULT(end_frame_hosted(context), no_frame);
+	FGUI_CHECK(r.get_frame_stats(stats) && stats.m_frame_id == 4 && stats.m_instances == 5 && stats.m_dropped_instances == 5);
+	FGUI_CHECK(stats.m_skipped && !stats.m_submitted && !stats.m_draw_calls && !stats.m_drawn_instances);
+	FGUI_CHECK(!stats.m_pipeline_binds && !stats.m_scissor_sets && !stats.m_texture_binds);
+	restored("target root upload failure");
+	check_color(host, root, background, "target root upload failure");
+
+	draw();
+	FGUI_CHECK(r.destroy_target(target) && !r.is_valid(target) && !r.draw_target(target, sample));
+	FGUI_CHECK(r.get_resource_stats().m_pending_releases == 1);
+	FGUI_RESULT(end_frame_hosted(context), ok);
+	FGUI_CHECK(!r.get_resource_stats().m_pending_releases && !r.destroy_target(target));
+	restored("retired target");
+	drawn(5);
+	FGUI_RESULT(shutdown_hosted(context), ok);
+	restored("target shutdown");
+	host.finish();
+}
+
 // 8.1: the calls that can fail come before the first change
 FGUI_HOSTED_TEST(hosted_state_faults_dx11) {
 	const auto draw_many = [](c_renderer& r) {

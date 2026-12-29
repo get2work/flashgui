@@ -25,6 +25,12 @@ namespace fgui {
 			ComPtr<ID3D12Resource> m_resource; // the resident one, before that the destination for the first copy
 			ComPtr<ID3D12Resource> m_staging;
 			D3D12_PLACED_SUBRESOURCE_FOOTPRINT m_layout{};
+
+			// managed targets only, released with the resident slot
+			ComPtr<ID3D12DescriptorHeap> m_rtv;
+			UINT64 m_target_bytes = 0;
+			UINT m_width = 0;
+			UINT m_height = 0;
 		};
 		std::vector<s_texture> m_textures;
 

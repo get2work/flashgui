@@ -122,6 +122,7 @@ namespace fgui::tests {
 		SIZE_T m_cpu_start = 0;     // descriptor heaps
 		UINT64 m_gpu_start = 0;
 		UINT m_descriptors = 0;
+		bool m_rtv = false;
 		std::vector<UINT> m_views;  // object behind each descriptor, 0 is none
 		std::vector<UINT> m_copied_by;
 		std::vector<UINT> m_unsent; // of these, dropped before they ran
@@ -132,6 +133,11 @@ namespace fgui::tests {
 		ID3D12GraphicsCommandList* m_list = nullptr;
 		const void* m_device = nullptr;
 		D3D12_CPU_DESCRIPTOR_HANDLE m_target{};
+		enum class step { initial, writing, cleared, ready } m_step = step::initial;
+		UINT m_producer = 0;
+		target_draws m_expected = target_draws::clear_only;
+		bool m_producer_drawn = false, m_root_drawn = false, m_sampled = false;
+		bool m_producer_bound = false, m_root_bound = false;
 		std::set<UINT> m_objects;
 		std::set<std::pair<UINT, UINT>> m_descriptors;
 		std::set<UINT> m_copied, m_ready; // destinations, and those with their barrier
@@ -155,6 +161,8 @@ namespace fgui::tests {
 		UINT m_next_object = 1;
 		UINT m_current = UINT_MAX;
 		phase m_phase = phase::other;
+		std::optional<s_target_desc> m_creating;
+		UINT m_managed = 0;
 		std::map<std::pair<native, UINT>, UINT> m_calls;
 		struct s_hook {
 			UINT m_id;
@@ -200,7 +208,7 @@ namespace fgui::tests {
 		static void observe(const s_slot& slot, void* const* arguments);
 		static void observe_list(c_dx12_watch::s_frame& frame, UINT slot, void* const* arguments);
 		static bool allowed(const s_slot& slot, void* const* arguments);
-		static void write_view(SIZE_T handle, UINT object);
+		static void write_view(SIZE_T handle, UINT object, bool rtv = false);
 		static void copy_views(SIZE_T to, SIZE_T from, UINT count);
 		static UINT& created() { return c_dx12_watch::get().m_created; }
 	};
@@ -392,8 +400,15 @@ namespace fgui::tests {
 			ComPtr<ID3D12Device> device;
 			FGUI_CHECK(resource->GetDevice(IID_PPV_ARGS(&device)) == S_OK);
 			entry.m_charge = device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-			if (desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
-				violate("made a render target");
+			if (desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) {
+				if (!s.m_creating || s.m_managed || desc.Flags != D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET ||
+					desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+					desc.Width != s.m_creating->m_width || desc.Height != s.m_creating->m_height || desc.DepthOrArraySize != 1 ||
+					desc.MipLevels != 1 || desc.SampleDesc.Count != 1 || desc.SampleDesc.Quality)
+					violate("made an unexpected render target");
+				else
+					s.m_managed = id;
+			}
 		}
 		if (kind == made::descriptors) {
 			auto* const heap = static_cast<ID3D12DescriptorHeap*>(address);
@@ -407,7 +422,8 @@ namespace fgui::tests {
 				entry.m_gpu_start = heap->GetGPUDescriptorHandleForHeapStart().ptr;
 			entry.m_bytes = device->GetDescriptorHandleIncrementSize(desc.Type); // of one
 			entry.m_charge = desc.NumDescriptors * entry.m_bytes;
-			if (desc.Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && desc.Type != D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
+			entry.m_rtv = desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+			if (desc.Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && desc.Type != D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER && !(s.m_creating && entry.m_rtv))
 				violate("made a heap for target views");
 		}
 		auto* const tag = new c_tag(id);
@@ -415,11 +431,13 @@ namespace fgui::tests {
 		tag->Release();
 	}
 
-	void s_watch_access::write_view(SIZE_T handle, UINT object) {
+	void s_watch_access::write_view(SIZE_T handle, UINT object, bool rtv) {
 		auto& s = state();
 		for (auto& [id, heap] : s.m_objects) {
 			if (!heap.m_live || heap.m_kind != made::descriptors || handle < heap.m_cpu_start || handle >= heap.m_cpu_start + heap.m_descriptors * heap.m_bytes)
 				continue;
+			if (heap.m_rtv != rtv || (handle - heap.m_cpu_start) % heap.m_bytes)
+				return violate("wrote a view to an incompatible descriptor");
 			const auto index = UINT((handle - heap.m_cpu_start) / heap.m_bytes);
 			for (const auto& [frame, data] : s.m_frames)
 				if (data.m_descriptors.count({ id, index }))
@@ -463,6 +481,8 @@ namespace fgui::tests {
 			return true;
 		switch (slot.m_table) {
 		case native::device:
+			if (i == create_rtv)
+				return state().m_creating.has_value();
 			return i == 7 || i == create_pipeline || i == check_feature || i == create_descriptors || i == 15 || i == create_root_signature || i == create_view || i == 22 ||
 				i == 23 || i == 24 || i == 25 || i == create_resource || i == create_heap || i == create_placed || i == removed_reason || i == 38 || i == 43 ||
 				i == 47 || i == 53 || i == 56 || i == 68 || i == 69 || i == 72 || i == 76; // newer forms of the same: queries, pipeline and committed resources
@@ -476,6 +496,10 @@ namespace fgui::tests {
 				return true;
 			if (now == phase::uploads)
 				return i == list_copy_texture || i == list_barrier;
+			if (now == phase::end && i == list_clear_rtv) {
+				const auto frame = state().m_frames.find(state().m_current);
+				return frame != state().m_frames.end() && frame->second.m_producer;
+			}
 			if (now == phase::end && (i == list_copy_texture || i == list_barrier || i == list_targets))
 				return true;
 			if (now == phase::end || now == phase::native_end)
@@ -489,7 +513,16 @@ namespace fgui::tests {
 
 	void s_watch_access::observe(const s_slot& slot, void* const* a) {
 		auto& s = state();
-		if (slot.m_table == native::device && slot.m_index == create_view) {
+		if (slot.m_table == native::device && slot.m_index == create_resource && s.m_creating) {
+			const auto* desc = static_cast<const D3D12_RESOURCE_DESC*>(a[3]);
+			if (desc && (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) && UINT(UINT_PTR(a[4])) != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+				violate("created a target outside the shader resource state");
+		} else if (slot.m_table == native::device && slot.m_index == create_rtv) {
+			const auto* object = find(a[1]);
+			if (!object || object->m_id != s.m_managed)
+				return violate("made an RTV of another resource");
+			write_view(SIZE_T(a[3]), object->m_id, true);
+		} else if (slot.m_table == native::device && slot.m_index == create_view) {
 			const auto* const object = a[1] ? find(a[1]) : nullptr;
 			if (a[1] && !object)
 				violate("made a view of something it does not own");
@@ -518,6 +551,23 @@ namespace fgui::tests {
 				violate(std::string("refers to ") + what + " it does not own");
 			return object;
 		};
+		using step = c_dx12_watch::s_frame::step;
+		const auto producer_view = [&](SIZE_T handle) {
+			if (!frame.m_producer || s.m_phase != phase::end)
+				return false;
+			for (const auto& [id, heap] : s.m_objects) {
+				if (!heap.m_live || !heap.m_rtv || heap.m_device != frame.m_device || handle < heap.m_cpu_start)
+					continue;
+				const auto offset = handle - heap.m_cpu_start;
+				const auto index = offset / heap.m_bytes;
+				if (!(offset % heap.m_bytes) && index < heap.m_views.size() && heap.m_views[index] == frame.m_producer) {
+					frame.m_objects.insert(id);
+					frame.m_descriptors.insert({ id, UINT(index) });
+					return true;
+				}
+			}
+			return false;
+		};
 		switch (slot) {
 		case list_copy_texture: {
 			const auto& to = *static_cast<const D3D12_TEXTURE_COPY_LOCATION*>(a[1]);
@@ -540,6 +590,21 @@ namespace fgui::tests {
 			const auto* barriers = static_cast<const D3D12_RESOURCE_BARRIER*>(a[2]);
 			for (UINT i = 0; i < UINT(UINT_PTR(a[1])); ++i) {
 				const auto* const object = barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION ? find(barriers[i].Transition.pResource) : nullptr;
+				if (object && object->m_id == frame.m_producer && s.m_phase == phase::end) {
+					const auto& transition = barriers[i].Transition;
+					frame.m_objects.insert(object->m_id); // a clear alone keeps the texture on the ticket
+					if (barriers[i].Flags || (transition.Subresource && transition.Subresource != D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES))
+						violate("invalid target subresource or split transition");
+					if (frame.m_step == step::initial && transition.StateBefore == D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE &&
+						transition.StateAfter == D3D12_RESOURCE_STATE_RENDER_TARGET)
+						frame.m_step = step::writing;
+					else if (frame.m_step == step::cleared && transition.StateBefore == D3D12_RESOURCE_STATE_RENDER_TARGET &&
+						transition.StateAfter == D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+						frame.m_step = step::ready;
+					else
+						violate("wrong managed target transition or order");
+					continue;
+				}
 				if (!object || barriers[i].Transition.StateBefore != D3D12_RESOURCE_STATE_COPY_DEST ||
 					barriers[i].Transition.StateAfter != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE || !frame.m_copied.count(object->m_id) || !frame.m_ready.insert(object->m_id).second)
 					violate("recorded a barrier that is not one of its uploads");
@@ -586,14 +651,34 @@ namespace fgui::tests {
 			for (UINT i = 0; a[3] && i < UINT(UINT_PTR(a[2])); ++i)
 				refer(find_gpu(frame.m_device, static_cast<const D3D12_VERTEX_BUFFER_VIEW*>(a[3])[i].BufferLocation), "a vertex buffer");
 			return;
+		case list_clear_rtv: {
+			const auto* color = static_cast<const float*>(a[2]);
+			if (frame.m_step != step::writing || !producer_view(SIZE_T(a[1])) || UINT(UINT_PTR(a[3])) ||
+				!color || color[0] != 0.f || color[1] != 0.f || color[2] != 0.f || color[3] != 0.f)
+				return violate("expected one full transparent managed clear");
+			frame.m_step = step::cleared;
+			return;
+		}
 		case list_targets: {
 			const auto* target = static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(a[2]);
-			if (UINT_PTR(a[1]) != 1 || !target || target->ptr != frame.m_target.ptr || a[4])
-				violate("bound another target");
+			if (UINT_PTR(a[1]) != 1 || !target || a[4])
+				return violate("bound another target");
+			if (frame.m_producer && (frame.m_step == step::writing || frame.m_step == step::cleared) && producer_view(target->ptr))
+				frame.m_producer_bound = true;
+			else if (target->ptr == frame.m_target.ptr && (!frame.m_producer || frame.m_step == step::ready))
+				frame.m_root_bound = true;
+			else
+				violate("bound another target or bound out of order");
 			return;
 		}
 		case list_draw:
 		case list_draw_indexed: {
+			if (frame.m_producer && !(frame.m_step == step::cleared && frame.m_producer_bound) && !(frame.m_step == step::ready && frame.m_root_bound))
+				violate("drew before the managed clear or without binding the right target");
+			if (frame.m_step == step::cleared)
+				frame.m_producer_drawn = true;
+			else if (frame.m_step == step::ready)
+				frame.m_root_drawn = true;
 			// 7.5: the host may have changed anything since the last frame, also in the same list
 			if (!frame.m_drawn)
 				for (const UINT needed : { list_topology, list_viewports, list_scissors, list_pipeline, list_descriptors, list_root, list_table, list_constants, list_indices, list_vertices, list_targets })
@@ -612,7 +697,11 @@ namespace fgui::tests {
 			frame.m_objects.insert(id);
 			if (!texture.m_live)
 				violate("samples texture " + std::to_string(id) + ", which is gone");
-			else if (!frame.m_ready.count(id) && !texture.m_executed)
+			else if (id == frame.m_producer) {
+				if (frame.m_step != step::ready || !frame.m_root_bound)
+					violate("sampled the producer before returning to the root");
+				frame.m_sampled = true;
+			} else if (!frame.m_ready.count(id) && !texture.m_executed)
 				violate("samples texture " + std::to_string(id) + ", whose copy is not certain to run");
 			return;
 		}
@@ -678,6 +767,26 @@ namespace fgui::tests {
 
 	void c_dx12_watch::set_phase(phase now) noexcept { m_state->m_phase = now; }
 
+	target_handle c_dx12_watch::create_target(c_renderer& renderer, const s_target_desc& desc) {
+		FGUI_CHECK(!m_state->m_creating && (!m_state->m_managed || !m_state->m_objects.at(m_state->m_managed).m_live));
+		m_state->m_managed = 0;
+		m_state->m_creating = desc;
+		set_phase(phase::load);
+		const auto target = renderer.create_target(desc);
+		set_phase(phase::other);
+		m_state->m_creating.reset();
+		check();
+		FGUI_CHECK(target && renderer.is_valid(target) && m_state->m_managed);
+		return target;
+	}
+
+	void c_dx12_watch::expect_target(UINT frame, target_draws draws) {
+		auto& data = m_state->m_frames.at(frame);
+		FGUI_CHECK(m_state->m_managed && m_state->m_objects.at(m_state->m_managed).m_live);
+		data.m_producer = m_state->m_managed;
+		data.m_expected = draws;
+	}
+
 	void c_dx12_watch::open(UINT frame, ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE target) {
 		auto& data = m_state->m_frames[frame];
 		data.m_list = list;
@@ -693,6 +802,14 @@ namespace fgui::tests {
 		if (found == m_state->m_frames.end())
 			return;
 		auto& data = found->second;
+		if (data.m_producer) {
+			FGUI_CHECK(data.m_step == s_frame::step::ready && data.m_objects.count(data.m_producer));
+			const bool painted = data.m_expected == target_draws::paint_only || data.m_expected == target_draws::paint_and_sample;
+			const bool sampled = data.m_expected == target_draws::sample_only || data.m_expected == target_draws::paint_and_sample;
+			FGUI_CHECK(data.m_producer_bound == painted && data.m_producer_drawn == painted);
+			FGUI_CHECK(data.m_root_drawn == sampled && data.m_sampled == sampled);
+			FGUI_CHECK(data.m_drawn == (painted || sampled) && data.m_root_bound == data.m_drawn);
+		}
 		for (const auto id : data.m_copied)
 			if (!data.m_ready.count(id))
 				violate("left a copy without its barrier");

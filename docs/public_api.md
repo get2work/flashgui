@@ -176,7 +176,7 @@ signatures and `render.reset()` then `window.reset()`. Only standalone DX12 can 
 [Status and recovery](#status-and-recovery). The snippet is illustrative, not compiled here.
 
 ```cpp
-fgui::c_context ctx(fgui::s_context_config{ 64 }); // 64 shared images and fonts
+fgui::c_context ctx(fgui::s_context_config{ 64 }); // 64 shared image, font and target slots
 if (fgui::initialize_dx11(ctx, hwnd)) {
 	auto* r = ctx.get_renderer();
 	fgui::image_handle img = r->load_image(rgba, w, h);
@@ -197,7 +197,7 @@ if (fgui::initialize_dx11(ctx, hwnd)) {
 | `standalone` | FlashGUI's own window, device and swapchain. |
 | `caller_window` | Your window, FlashGUI's device and swapchain. |
 | `external` | Your swapchain; FlashGUI submits its own work. |
-| `hosted` | You own everything, FlashGUI only adds its draws ([Hosted rendering](#hosted-rendering)). |
+| `hosted` | You own the root target, recording context or list, submission and presentation ([Hosted rendering](#hosted-rendering)). |
 
 A refused or repeated `initialize` on an active context does not change the mode. Device loss and a stopped context keep it.
 
@@ -211,11 +211,12 @@ on one graphics card on 2026-12-23 ([first graphics card run](handoff.md#first-g
 [design section 4](hosted_rendering_design.md#4-public-api) the statuses and examples. The integration guide
 (P17 slice J) and a demo (slice H) do not exist yet. No overload takes the global `fgui::render`.
 
+**[Managed targets](hosted_rendering.md#managed-targets) (partial P07).** [c_renderer](../flashgui/include/flashgui/renderer.h) adds `target_handle create_target(const s_target_desc&)` (`uint32_t m_width, m_height` in pixels), `bool destroy_target(target_handle)`, `bool is_valid(target_handle) const noexcept`, `bool begin_target(target_handle)`, `bool end_target()` and `bool draw_target(target_handle, s_rectf bounds, s_color tint = {})`. Only one producer before the hosted root; no native pass.
+
 **DX12 memory limits (accepted on 2026-12-23; refusals while running and hosted refusals tested on WARP only).** `m_memory_limit` (512 MiB
 per context) and the retained limit (1 GiB, `set_retention_limit`) apply here too. Over one of them `initialize_hosted`
-returns `limit_reached`, new images and fonts return empty handles, and a frame can miss draws: `m_missing_draws` counts
-those whose texture got no copy, `m_dropped_instances` those that did not fit the draw upload (the whole list if it contains indexed paths). Begin, end, reports and
-shutdown are never refused. Hosted contexts never wait, so `m_wait_timeout_ms` and `m_recovery_attempts` do nothing, but a
+returns `limit_reached`, new images, fonts and managed targets can return empty handles, and a frame can miss draws: `m_missing_draws` counts
+those whose texture got no copy, `m_dropped_instances` those that did not fit the draw upload (the whole list if it contains indexed paths). For a managed target, failure to reserve both passes' draw data or prepare a required upload fails the frame instead. Reports and shutdown are not refused for memory limits. Hosted contexts never wait, so `m_wait_timeout_ms` and `m_recovery_attempts` do nothing, but a
 value out of range still fails the setup with `invalid_argument`.
 
 <a id="standalone-dx12-lifetime"></a>
@@ -591,7 +592,7 @@ fgui::render->draw_rounded_quad_desc(button);
   capitals, put its top at `centre - m_ascent + m_cap_height / 2`. It returns false for an invalid descriptor or an
   unavailable font and leaves `out` as it was. Like measuring, it can create an atlas.
 - **Target size (new, tested on WARP only).** `target_size()` is the logical size of the render target as of the last
-  `begin_frame`, also in hosted mode, and zero while there is no target.
+  `begin_frame`, overridden inside a managed target scope, and zero while there is no target.
 - **Font cache ownership.** Both text descriptor calls, including the const `measure_text_desc`, can create
   and cache the atlas for the rounded pixel size. Scale changes do not evict it. Each distinct pixel size and weight holds
   a font slot and a texture until unloaded. To release one, take its handle with
@@ -836,7 +837,7 @@ vec2f measure_text(std::string_view text, const wchar_t* font_family, int px_siz
   retry after a backend texture free, and after a refusal by a memory limit once there is more room; exhausting font IDs alone is not permanently
   cached. Mid-frame unload normally frees the texture only after submit or abandon.
 
-**Typed handles.** `image_handle` and `font_handle` are distinct opaque `c_handle<kind>` types
+**Typed handles.** `image_handle`, `font_handle` and `target_handle` are distinct opaque `c_handle<kind>` types
 ([handles.h](../flashgui/include/flashgui/handles.h)); `texture_handle` remains the raw `uint16_t`
 backend slot and is not accepted by the public draw calls. A default or `nullptr` handle is empty and
 load/lookup failure returns it. `explicit operator bool` is true for any nonempty handle, **not** for a
@@ -844,13 +845,13 @@ live one; use `c_renderer::is_valid`. Same-kind `==` and `!=` compare identity; 
 conversions and arithmetic do not compile. Passing a handle through C varargs is unsupported, not
 diagnosed at compile time. A stale, foreign or wrong-kind handle draws nothing,
 measures zero and is ignored by unload. Handles are valid only for the renderer that returned them and
-must not be persisted as numbers. Images and font atlases share one logical table of
+must not be persisted as numbers. Images, font atlases and managed targets share one logical table of
 `s_context_config::m_resource_capacity` entries (1–254, default 254) and the 254 raw slots (2–255;
 0/1 are internal white/transparent). Backend availability can be lower while releases are deferred.
 Unload invalidates every copy immediately, even later in the same frame; instances already recorded keep
 their texture until submission or abandonment. Outside a frame destruction can block immediately. No
 public update/replace API yet. `s_resource_stats c_renderer::get_resource_stats() const noexcept`
-reports capacity, live images and fonts, queued CPU releases and permanently exhausted entries on request
+reports capacity, live images, fonts and targets, queued CPU releases and permanently exhausted entries on request
 (render thread; not GPU residency).
 
 ## Input and windows
@@ -1370,6 +1371,7 @@ the UI.** Tab belongs to the UI from the start; a left click outside of the UI t
 **Planned, not callable today** except where marked implemented. These sketches
 describe migration, not final signatures. See [decisions](decisions.md) and [roadmap](roadmap.md).
 
+- **Managed targets:** rebuild the library and all callers together; `c_renderer` and `s_resource_stats` changed layout. The appended `m_live_targets` makes five-name structured bindings ill-formed. Add a sixth name or access members by name.
 - **Hosted rendering (implemented):** additive ([Hosted rendering](#hosted-rendering)). One static library holds both
   backends, so a DX11-only host links the DX12 import libraries too.
 - **Standalone DX12 lifetime (Phase 3 slice 1a; accepted on 2026-12-22):** no signature

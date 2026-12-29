@@ -824,6 +824,10 @@ bool c_renderer::is_valid(font_handle font) const noexcept {
 	return m_resources->resolve(font) != 0;
 }
 
+bool c_renderer::is_valid(target_handle target) const noexcept {
+	return m_resources->resolve(target) != 0;
+}
+
 s_resource_stats c_renderer::get_resource_stats() const noexcept {
 	return m_resources->stats(static_cast<uint32_t>(m_released_textures.size()));
 }
@@ -926,17 +930,23 @@ void c_backend::begin_record_stats() noexcept {
 		m_phase_start = std::chrono::steady_clock::now();
 }
 
-void c_backend::end_record_stats(const s_draw_list& list) noexcept {
+void c_backend::end_record_stats(const s_draw_list& list, const s_draw_list& producer) noexcept {
 	if (!m_stats_active)
 		return;
 
 	const auto now = std::chrono::steady_clock::now();
 	m_stats.m_record_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_phase_start).count();
 	m_phase_start = now;
-	m_stats.m_instances = list.instances.size();
-	m_stats.m_commands = std::count_if(list.cmds.begin(), list.cmds.end(), [](const s_draw_cmd& cmd) { return cmd.instance_count != 0; });
-	m_stats.m_draw_list_capacity_bytes = list.instances.capacity() * sizeof(s_shape_instance) + list.cmds.capacity() * sizeof(s_draw_cmd) +
-		list.vertices.capacity() * sizeof(s_pointf) + list.indices.capacity() * sizeof(uint32_t);
+	const auto commands = [](const s_draw_list& draws) {
+		return std::count_if(draws.cmds.begin(), draws.cmds.end(), [](const s_draw_cmd& cmd) { return cmd.instance_count != 0; });
+	};
+	const auto capacity = [](const s_draw_list& draws) {
+		return draws.instances.capacity() * sizeof(s_shape_instance) + draws.cmds.capacity() * sizeof(s_draw_cmd) +
+			draws.vertices.capacity() * sizeof(s_pointf) + draws.indices.capacity() * sizeof(uint32_t);
+	};
+	m_stats.m_instances = list.instances.size() + producer.instances.size();
+	m_stats.m_commands = commands(list) + commands(producer);
+	m_stats.m_draw_list_capacity_bytes = capacity(list) + capacity(producer);
 }
 
 void c_backend::end_submit_stats() noexcept {
@@ -1036,6 +1046,7 @@ void c_renderer::begin_frame() {
 	m_clip_stack.clear();
 	m_transforms.clear();
 	m_layers.clear();
+	m_scope_started = false;
 	m_frame_open = true;
 	m_backend->begin_record_stats();
 }
@@ -1043,6 +1054,10 @@ void c_renderer::begin_frame() {
 //TODO: optimize by multithreading upload and draw calls, optimize draws as well
 void c_renderer::end_frame() {
 	const s_call_mark mark(m_pacer->use(), &m_frame_open);
+	if (m_target_open) {
+		finish_frame(drain::abandoned);
+		throw std::logic_error("A managed target is still open at frame end");
+	}
 	const bool open = m_frame_open;
 	finish_frame(drain::ended);
 	if (!open)
@@ -1081,14 +1096,23 @@ void c_renderer::finish_frame(drain action) {
 		else {
 			if (action == drain::ended)
 				merge_layers();
-			m_backend->end_record_stats(m_draw_list);
+			m_backend->end_record_stats(m_draw_list, m_producer);
 			if (action == drain::abandoned)
 				m_backend->abandon_frame();
 			else if (action == drain::ended && !m_skip_frame && !m_backend->stopped()) {
-				m_backend->submit(m_draw_list);
+				if (m_target_texture)
+					m_backend->submit_target(m_target_texture, m_producer, m_draw_list);
+				else
+					m_backend->submit(m_draw_list);
 				m_backend->end_submit_stats();
 				m_backend->end_frame();
 			}
+		}
+		if (m_target_texture) {
+			if (m_target_open)
+				swap_target();
+			m_producer.clear();
+			m_target_texture = 0;
 		}
 		m_draw_list.clear();
 		m_layer_runs.clear();
@@ -1182,6 +1206,7 @@ void c_renderer::push_clip_rect(vec2i pos, vec2i size) {
 	const s_rect& parent = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
 
 	m_clip_stack.push_back(rect.intersect(parent));
+	m_scope_started = true;
 }
 
 void c_renderer::push_clip_rect_f(s_rectf bounds) {
@@ -1191,6 +1216,7 @@ void c_renderer::push_clip_rect_f(s_rectf bounds) {
 	const s_rect& parent = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
 	if (parent.empty() || bounds.empty()) {
 		m_clip_stack.push_back({});
+		m_scope_started = true;
 		return;
 	}
 
@@ -1199,6 +1225,7 @@ void c_renderer::push_clip_rect_f(s_rectf bounds) {
 		clip_edge(bounds.m_right, m_dpi_scale, m_target_rect.right), clip_edge(bounds.m_bottom, m_dpi_scale, m_target_rect.bottom)
 	};
 	m_clip_stack.push_back(rect.intersect(parent));
+	m_scope_started = true;
 }
 
 void c_renderer::pop_clip_rect() {
@@ -1225,6 +1252,7 @@ bool c_renderer::push_local_transform(const s_affine2d& child) {
 		return false;
 	make_room(m_transforms);
 	m_transforms.push_back(next);
+	m_scope_started = true;
 	return true;
 }
 
@@ -1251,6 +1279,7 @@ void c_renderer::begin_layer(uint32_t order) {
 	start_run(order);
 	m_layers.push_back({ order, m_clip_stack.size(), m_transforms.size() });
 	m_clip_stack.push_back(m_target_rect);
+	m_scope_started = true;
 }
 
 void c_renderer::end_layer() {
@@ -1856,6 +1885,86 @@ void c_renderer::draw_batch(c_draw_batch& batch, s_pointf offset, float opacity)
 		throw;
 	}
 	batch.m_built.m_missing = missing;
+}
+
+target_handle c_renderer::create_target(const s_target_desc& desc) {
+	constexpr uint32_t limit = 16384;
+	if (m_frame_open || !desc.m_width || !desc.m_height || desc.m_width > limit || desc.m_height > limit ||
+		m_backend->stopped() || m_backend->is_device_lost())
+		return 0;
+
+	const auto target = m_resources->candidate<target_handle>();
+	if (!target)
+		return 0;
+
+	const auto texture = m_backend->create_target(desc.m_width, desc.m_height);
+	m_resources->commit(target, texture, desc.m_width, desc.m_height);
+	return is_valid(target) ? target : target_handle{};
+}
+
+bool c_renderer::destroy_target(target_handle target) {
+	const auto texture = m_resources->remove(target);
+	release_texture(texture);
+	return texture != 0;
+}
+
+void c_renderer::swap_target() noexcept {
+	m_draw_list.instances.swap(m_producer.instances);
+	m_draw_list.cmds.swap(m_producer.cmds);
+	m_draw_list.vertices.swap(m_producer.vertices);
+	m_draw_list.indices.swap(m_producer.indices);
+	std::swap(m_target_rect, m_other_rect);
+	m_target_open = !m_target_open;
+	m_clip_stack.clear();
+	m_transforms.clear();
+	m_layers.clear();
+	m_layer_runs.clear();
+}
+
+bool c_renderer::begin_target(target_handle target) {
+	if (!local_frame() || m_target_texture || m_scope_started || !m_draw_list.cmds.empty() ||
+		m_backend->is_device_lost() || !m_backend->accepts_target())
+		return false;
+
+	const auto texture = m_resources->resolve(target);
+	if (!texture)
+		return false;
+
+	const auto size = m_resources->size(target);
+	m_other_rect = { 0, 0, static_cast<int32_t>(size.m_x), static_cast<int32_t>(size.m_y) };
+	m_target_texture = texture;
+	swap_target();
+	return true;
+}
+
+bool c_renderer::end_target() {
+	if (!m_target_open)
+		return false;
+
+	merge_layers();
+	swap_target();
+	return true;
+}
+
+bool c_renderer::draw_target(target_handle target, s_rectf bounds, s_color tint) {
+	if (!local_frame() || m_target_open || !m_target_texture || m_backend->is_device_lost() ||
+		m_resources->resolve(target) != m_target_texture)
+		return false;
+
+	const auto& scissor = m_clip_stack.empty() ? m_target_rect : m_clip_stack.back();
+	s_shape_instance instance;
+	if (scissor.empty() || !make_box(instance, image_quad, bounds, tint, pixel_snap::none, 0.f, 0.f, m_dpi_scale))
+		return false;
+	instance.shape_type = image_quad;
+
+	// open_command can turn an untextured run into a textured one
+	try {
+		make_room(m_draw_list.instances);
+		m_draw_list.push(instance, m_target_texture, scissor);
+	} catch (const std::bad_alloc&) {
+		return false;
+	}
+	return true;
 }
 
 image_handle c_renderer::create_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height) {

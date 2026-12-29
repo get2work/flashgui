@@ -13,10 +13,11 @@ namespace fgui {
 	public:
 		/*
 		* @param ranged - the same context if its driver supports constant buffer ranges, otherwise nullptr.
-		* @param target - the view that will be bound. If it is bound already, nothing else can conflict with it.
+		* @param target - the host's view.
 		* @param uav_slots - 8, or 64 from feature level 11.1 on.
+		* @param multiple_targets - also capture possible conflicts with a producer even if the host's view is already bound.
 		*/
-		void capture(ID3D11DeviceContext* context, ID3D11DeviceContext1* ranged, ID3D11RenderTargetView* target, UINT uav_slots) noexcept;
+		void capture(ID3D11DeviceContext* context, ID3D11DeviceContext1* ranged, ID3D11RenderTargetView* target, UINT uav_slots, bool multiple_targets) noexcept;
 
 		// d3d11 would null the conflicting views itself, but with debug layer warnings in every frame of the host
 		void unbind_views(ID3D11DeviceContext* context) const noexcept;
@@ -75,7 +76,8 @@ namespace fgui {
 		ID3D11Predicate* m_predicate;
 		BOOL m_predicate_value;
 
-		bool m_scanned; // the target was not bound yet, so every view that could conflict with it was captured
+		bool m_multiple_targets;
+		bool m_scanned; // captured every view that could conflict with an output
 		// slots up to the last bound one, 0 for a stage that was not captured
 		ID3D11ShaderResourceView* m_resources[stage_count][resource_slots];
 		UINT m_resource_counts[stage_count];
@@ -108,6 +110,9 @@ namespace fgui {
 		// without arm the frame is skipped
 		void begin_frame() override;
 		void submit(const s_draw_list& list) override;
+		texture_handle create_target(uint32_t width, uint32_t height) override;
+		bool accepts_target() const noexcept override { return m_recording && !is_device_lost(); }
+		void submit_target(texture_handle target, const s_draw_list& producer, const s_draw_list& root) override;
 		void end_frame() override;
 		void abandon_frame() override;
 		texture_handle create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) override;
@@ -118,10 +123,17 @@ namespace fgui {
 	private:
 		enum class support : uint8_t { unknown, yes, no };
 
+		struct s_managed_target {
+			ComPtr<ID3D11RenderTargetView> m_view;
+			UINT m_width = 0;
+			UINT m_height = 0;
+		};
+
 		int32_t removed_reason() const noexcept override { return m_device->GetDeviceRemovedReason(); }
 		bool failed(HRESULT hr, const char* what) noexcept;
 		void fail_frame(HRESULT hr) noexcept;
-		bool upload(const s_draw_list& list, s_frame_stats* stats) noexcept;
+		bool upload(s_pass_buffers& pass, const s_draw_list& list, UINT width, UINT height, uint64_t frame_count, s_frame_stats* stats) noexcept;
+		void submit_passes(const s_draw_list& root, const s_draw_list* producer, texture_handle target);
 		bool supports(DXGI_FORMAT format, UINT samples) noexcept;
 
 		ComPtr<ID3D11DeviceContext> m_immediate;
@@ -131,6 +143,8 @@ namespace fgui {
 		UINT m_target_height = 0;
 		std::array<std::array<support, 4>, 3> m_support{}; // per format and sample count
 		uint32_t m_freed_textures = 0;
+		std::array<s_managed_target, first_texture_slot + texture_capacity> m_managed;
+		s_pass_buffers m_producer;
 		c_dx11_saved_state m_saved;
 	};
 }

@@ -15,14 +15,14 @@ namespace fgui::tests {
 	// places in the com tables, fixed by the abi
 	enum dx12_slot : UINT {
 		get_device = 7,
-		create_pipeline = 10, check_feature = 13, create_descriptors = 14, create_root_signature = 16, create_view = 18, create_resource = 27,
+		create_pipeline = 10, check_feature = 13, create_descriptors = 14, create_root_signature = 16, create_view = 18, create_rtv = 20, create_resource = 27,
 		create_heap = 28, create_placed = 29, removed_reason = 37,
 		queue_execute = 10, queue_signal = 14, queue_wait = 15,
 		allocator_reset = 8,
 		import_blob = 0, import_serialize = 1, // free functions of the setup
 		list_type = 8, list_close = 9, list_reset = 10, list_draw = 12, list_draw_indexed = 13, list_copy_texture = 16, list_topology = 20,
 		list_viewports = 21, list_scissors = 22, list_blend_factor = 23, list_pipeline = 25, list_barrier = 26, list_descriptors = 28,
-		list_root = 30, list_table = 32, list_constants = 36, list_indices = 43, list_vertices = 44, list_targets = 46,
+		list_root = 30, list_table = 32, list_constants = 36, list_indices = 43, list_vertices = 44, list_targets = 46, list_clear_rtv = 48,
 		fence_value = 8, fence_event = 9, fence_signal = 10,
 		resource_map = 8
 	};
@@ -44,6 +44,7 @@ namespace fgui::tests {
 	};
 
 	enum class made : uint8_t { texture, upload, buffer, descriptors, pipeline, root, heap, count };
+	enum class target_draws : uint8_t { clear_only, paint_only, sample_only, paint_and_sample };
 
 	/*
 	* @brief Sees every method call on device, queue, allocator, list, fence and resource and every free function that waits, creates
@@ -56,6 +57,8 @@ namespace fgui::tests {
 
 		void attach(IUnknown* object, native table);
 		void set_phase(phase now) noexcept;
+		target_handle create_target(c_renderer& renderer, const s_target_desc& desc);
+		void expect_target(UINT frame, target_draws draws); // the one managed target, on this list only
 
 		// frames are named by the test. an open one collects what the library's list calls refer to
 		void open(UINT frame, ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE target);
@@ -248,7 +251,9 @@ namespace fgui::tests {
 		void draw(UINT image, int x, int y, int width, int height);
 		void quad(const rgba& color, int x, int y, int width, int height);
 		void text(UINT font, int x, int y);
+		void expect_optional_refusal(UINT image);
 		s_answer uploads(const s_recording& recording, std::optional<s_expected> other = {});
+		void expect_target(target_draws draws, bool retiring = false);
 		s_answer end(std::optional<s_expected> other = {});
 		void ended(); // the test called end_frame_hosted itself
 		void abandon();
@@ -294,11 +299,13 @@ namespace fgui::tests {
 			state m_state = state::recording;
 			bool m_in_list = false;
 			bool m_native = false;
+			bool m_producer = false, m_retiring = false;
 			ID3D12GraphicsCommandList* m_list = nullptr;
 			std::set<const void*> m_lists; // the uploads can be in another one
 			D3D12_CPU_DESCRIPTOR_HANDLE m_target{};
 			ComPtr<ID3D12Fence> m_fence;
 			UINT64 m_value = 0;
+			UINT m_refused = none;
 			std::set<UINT> m_copied, m_used;
 			std::vector<s_paint> m_paints;
 		};
@@ -308,7 +315,7 @@ namespace fgui::tests {
 		bool prepare_load(); // true if the table is full, so that the library looks at the fences
 		void finish_load();
 		void count_calls();
-		void check_calls(UINT copies, bool drawn) const; // what the last call did to the list, by 6.3 and 7.5
+		void check_calls(UINT copies, bool drawn, bool producer = false) const; // what the last call did to the list, by 6.3 and 7.5
 		void resolve(s_frame& frame, bool unsent = false);
 		void execute(s_frame& frame);
 		void check_closed(const s_frame& frame) const; // the host's part before a report that lets memory go

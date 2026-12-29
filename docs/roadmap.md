@@ -256,9 +256,11 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P07 — Render targets and native textures
 
-**Status:** Planned. **Objective:** Compose offscreen work safely with caller-owned graphics resources.
+**Status:** Partial (hosted only). **Objective:** Compose offscreen work safely with caller-owned graphics resources.
 
-**Exists today:** Swapchain rendering and uploaded RGBA images; external presentation is not general texture import. **Required changes:** Add managed targets and isolated native adapters.
+**Exists today:** One [managed RGBA8 target](hosted_rendering.md#managed-targets) before the hosted DX11 or DX12 root, sampled in the same frame. **Required changes:** Resize and replacement, nesting and native interop remain open.
+
+**2026-12-29:** Private Debug and Release checks passed: 14 CPU cases and serialized WARP `hosted_target_dx11` and `hosted_target_dx12`. No delayed GPU use or hardware coverage.
 
 **Dependencies:** P03, P05-002. **Affected modules:** Resources, draw commands, DX-specific headers and backends. **Responsible:** DirectX Engineer, Graphics Architect, GPU Validation Reviewer.
 

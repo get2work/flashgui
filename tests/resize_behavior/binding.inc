@@ -19,6 +19,12 @@ struct c_renderer {
 	int m_fps = 0;
 	std::chrono::steady_clock::time_point m_last_fps_update{};
 	std::vector<int> m_draw_list, m_clip_stack, m_layer_runs, m_layers, m_transforms;
+#ifndef FGUI_RESIZE_CANDIDATE
+	bool m_scope_started = false, m_target_open = false;
+	uint16_t m_target_texture = 0;
+	c_backend::s_producer m_producer;
+	void swap_target() noexcept { unexpected(); }
+#endif
 	c_window* target_window() const { return &m_backend->m_window; }
 	void update_target_rect() {}
 	void merge_layers() { unexpected(); }
@@ -31,7 +37,11 @@ struct c_renderer {
 	void release_resources();
 	void create_resources();
 };
+#ifdef FGUI_RESIZE_CANDIDATE
+#include "v2_renderer.inc"
+#else
 #include "renderer.inc"
+#endif
 struct c_observed_backend : c_dx12_backend {
 	using c_dx12_backend::c_dx12_backend;
 	void resize(uint32_t w, uint32_t h) override {

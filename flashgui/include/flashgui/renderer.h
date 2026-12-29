@@ -26,6 +26,13 @@ namespace fgui {
 	class c_resources;
 	class c_window;
 
+	/*
+	* @brief Fixed pixel dimensions, 1..16384 each. Premultiplied RGBA8 UNORM, one sample and one mip.
+	*/
+	struct s_target_desc {
+		uint32_t m_width = 0, m_height = 0;
+	};
+
 	class c_renderer {
 	public:
 		/*
@@ -38,7 +45,7 @@ namespace fgui {
 		* @param backend - an initialized backend, transferred to the renderer.
 		* @param target - window to track, must outlive the renderer.
 		* @param source - input to publish each frame, must outlive the renderer.
-		* @param config - shared image and font capacity, throws if outside 1..254.
+		* @param config - shared image, font and target capacity, throws if outside 1..254.
 		*/
 		c_renderer(std::unique_ptr<c_backend> backend, c_window& target, c_input& source, s_context_config config = {});
 
@@ -81,7 +88,7 @@ namespace fgui {
 		float dpi_scale() const noexcept;
 
 		/*
-		* @return Logical size of the render target as of the last begin_frame, zero while it has none.
+		* @return Logical size of the current target, the one from begin_frame outside a target scope. Zero without a target.
 		*/
 		s_pointf target_size() const noexcept;
 
@@ -270,6 +277,40 @@ namespace fgui {
 		*/
 		void merge_layers();
 
+		/*
+		* @param desc - fixed pixel dimensions, independent of DPI.
+		* @brief Hosted only, outside a frame. Uses one resource slot until destroyed.
+		* @return An empty handle on failure.
+		*/
+		target_handle create_target(const s_target_desc& desc);
+
+		/*
+		* @brief Invalidate immediately. An open scope still needs end_target and recorded uses keep the texture.
+		* @return false for anything but a live target of this renderer.
+		*/
+		bool destroy_target(target_handle target);
+
+		/*
+		* @brief Once at the start of a hosted frame, before any draws, clips, transforms or layers. Not inside a native pass.
+		* Clear to transparent even without draws. Keep the frame's DPI scale. Pair success with end_target before ending
+		* the frame, otherwise end_frame abandons it and throws. end_frame_hosted returns failure instead. The D3D12 ticket
+		* still needs a report.
+		*/
+		bool begin_target(target_handle target);
+
+		/*
+		* @brief Merge the target's layers and restore the host target with full clip and identity transform.
+		* @return false without an open target. On allocation failure the scope stays open for retry or abandonment.
+		*/
+		bool end_target();
+
+		/*
+		* @param bounds - directed logical edges as for an image.
+		* @param tint - straight RGBA.
+		* @return true if recorded. Only the target ended in this frame can be sampled, and only while still live.
+		*/
+		bool draw_target(target_handle target, s_rectf bounds, s_color tint = {});
+
 		// Load a straight alpha RGBA image (4 bytes per pixel) and return a handle for drawing, 0 on failure
 		image_handle load_image(const uint8_t* rgba_pixels, uint32_t width, uint32_t height);
 
@@ -310,6 +351,7 @@ namespace fgui {
 		*/
 		bool is_valid(image_handle img) const noexcept;
 		bool is_valid(font_handle font) const noexcept;
+		bool is_valid(target_handle target) const noexcept;
 
 		/*
 		* @brief Render thread only. Counts logical resources and queued releases, not GPU residency.
@@ -395,6 +437,7 @@ namespace fgui {
 
 		enum class drain : uint8_t { none, forgotten, ended, abandoned };
 		void finish_frame(drain action);
+		void swap_target() noexcept;
 
 		// destroys the texture now, or after this frame's submit while a frame is open
 		void release_texture(texture_handle texture);
@@ -445,6 +488,12 @@ namespace fgui {
 		std::vector<s_layer_run> m_layer_runs; // since the first layer or the last merge
 		std::vector<s_draw_cmd> m_merged_cmds; // changes places with the draw list's
 		std::vector<uint32_t> m_joined_paths; // redundant paint instances after sorting
+
+		s_draw_list m_producer; // holds the empty root list while recording the target
+		s_rect m_other_rect;
+		texture_handle m_target_texture = 0; // retained until submit or discard
+		bool m_target_open = false;
+		bool m_scope_started = false; // even after a pop or an empty layer merge
 
 		uint32_t m_frame_count = 0; // Total frame count this second
 		int m_fps = 0; // FPS value

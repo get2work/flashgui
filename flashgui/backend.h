@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <stdexcept>
 #include <utility>
 
 #include "frame_stats.h"
@@ -119,6 +120,13 @@ namespace fgui {
 		*/
 		virtual void submit(const s_draw_list& list) = 0;
 
+		// hosted only. clear the target even for an empty producer, then replay root with the target available for sampling
+		virtual texture_handle create_target(uint32_t, uint32_t) { return 0; }
+		virtual bool accepts_target() const noexcept { return false; }
+		virtual void submit_target(texture_handle, const s_draw_list&, const s_draw_list&) {
+			throw std::logic_error("Backend does not support managed targets");
+		}
+
 		// finishes the frame, presents it when the backend owns the swapchain
 		virtual void end_frame() = 0;
 
@@ -138,7 +146,7 @@ namespace fgui {
 		*/
 		virtual texture_handle create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) = 0;
 
-		// waits until the gpu no longer reads the texture, then frees it and its handle
+		// retires the texture or target after its last use; hosted backends never wait
 		virtual void destroy_texture(texture_handle texture) = 0;
 
 		// how many textures destroy_texture has freed so far, a change means a create_texture that failed may succeed now
@@ -250,7 +258,7 @@ namespace fgui {
 
 		void begin_stats() noexcept;
 		void begin_record_stats() noexcept;
-		void end_record_stats(const s_draw_list& list) noexcept;
+		void end_record_stats(const s_draw_list& list, const s_draw_list& producer) noexcept;
 		void end_submit_stats() noexcept;
 		void end_stats(bool abandoned) noexcept;
 

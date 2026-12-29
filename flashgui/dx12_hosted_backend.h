@@ -38,10 +38,10 @@ namespace fgui {
 		void collect() noexcept;
 
 		/*
-		* @param draws - what the open frame has drawn so far.
-		* @brief Copies what this frame needs and has not copied yet.
+		* @param producer - null unless this frame has begun a managed target.
+		* @brief Copies what this frame needs so far. A required managed input failure holds until end or abandonment.
 		*/
-		s_hosted_result record_uploads(ID3D12GraphicsCommandList* list, const s_draw_list& draws) noexcept;
+		s_hosted_result record_uploads(ID3D12GraphicsCommandList* list, const s_draw_list& root, const s_draw_list* producer) noexcept;
 
 		s_hosted_result report_submitted(c_hosted_ticket ticket, ID3D12Fence* fence, UINT64 value) noexcept;
 		s_hosted_result report_completed(c_hosted_ticket ticket) noexcept override;
@@ -56,6 +56,9 @@ namespace fgui {
 		// without arm the frame is skipped
 		void begin_frame() override;
 		void submit(const s_draw_list& list) override;
+		texture_handle create_target(uint32_t width, uint32_t height) override;
+		bool accepts_target() const noexcept override { return m_recording && !m_native_pass && !m_produced && !is_device_lost(); }
+		void submit_target(texture_handle target, const s_draw_list& producer, const s_draw_list& root) override;
 		void end_frame() override;
 		void abandon_frame() override;
 		texture_handle create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) override;
@@ -68,6 +71,13 @@ namespace fgui {
 		enum class support : uint8_t { unknown, yes, no };
 		static constexpr uint32_t region_size = c_hosted_uploads::capacity;
 		static constexpr UINT transparent_texture = 1;
+
+		struct s_pass {
+			ID3D12PipelineState* m_pipeline = nullptr;
+			D3D12_CPU_DESCRIPTOR_HANDLE m_target{};
+			UINT m_width = 0;
+			UINT m_height = 0;
+		};
 
 		// textures that the open frame copies next, their destinations exist
 		struct s_copies {
@@ -97,14 +107,16 @@ namespace fgui {
 		hosted_status check_report(c_hosted_ticket ticket) noexcept;
 		s_hosted_result apply(const c_hosted_frames::s_change& change) noexcept;
 		void resolve(uint32_t slot) noexcept;
+		uint32_t free_texture() noexcept;
 		texture_handle add_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels);
 		void release_texture(uint32_t texture, uint32_t slot, const c_hosted_uploads::s_released& released) noexcept;
 		void log_unreported() noexcept;
 
-		void reserve_instances(s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept;
-		void prepare_copies(const s_draw_list& draws, s_copies& copies) noexcept;
+		HRESULT reserve_instances(size_t bytes, s_frame_stats* stats) noexcept;
+		HRESULT prepare_copies(const s_draw_list& draws, s_copies& copies, const s_draw_list* producer = nullptr) noexcept;
+		void cancel_copies(const s_copies& copies) noexcept;
 		void record_copies(ID3D12GraphicsCommandList* list, const s_copies& copies) noexcept;
-		void record_draws(const s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept;
+		void record_draws(const s_pass& pass, const s_dx12_draw_upload& upload, s_frame_stats* stats) noexcept;
 
 		const s_context_config m_config;
 		s_custody_entry* m_custody = nullptr; // from the end of initialize until shutdown
@@ -115,6 +127,8 @@ namespace fgui {
 		DXGI_FORMAT m_format = DXGI_FORMAT_UNKNOWN; // of the config
 		UINT m_sample_count = 1;
 		UINT m_descriptor_size = 0;
+		UINT m_rtv_size = 0;
+		UINT64 m_rtv_bytes = 0;
 		uint32_t m_freed_textures = 0;
 		bool m_unreported_logged = false;
 
@@ -122,10 +136,8 @@ namespace fgui {
 		uint32_t m_slot = 0;
 		c_hosted_ticket m_ticket;
 		ID3D12GraphicsCommandList* m_list = nullptr;
-		ID3D12PipelineState* m_pipeline = nullptr;
-		D3D12_CPU_DESCRIPTOR_HANDLE m_target{};
-		UINT m_target_width = 0; // frozen from begin to end, unlike the reported size
-		UINT m_target_height = 0;
+		s_pass m_root; // frozen from begin to end, unlike the reported size
 		bool m_native_pass = false;
+		texture_handle m_produced = 0;
 	};
 }
