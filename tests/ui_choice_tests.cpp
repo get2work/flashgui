@@ -34,7 +34,7 @@ namespace {
 		s_rectf m_bounds = s_rectf::from_edges(100, 100, 500, 400);
 		std::function<void()> m_draw; // in the window
 
-		explicit s_stage(float scale = 1.f) : m_fixture(scale) {}
+		explicit s_stage(float scale = 1.f, const s_ui_config& config = {}) : m_fixture(scale, config) {}
 		c_ui_context& ui() { return m_fixture.m_ui; }
 		s_ui_state& state() { return s_ui_access::state(m_fixture.m_ui); }
 		uint32_t open() { return state().m_popups.m_count; }
@@ -68,6 +68,12 @@ namespace {
 		}
 		bool shown(ui_part part, size_t count = 1) { return m_fixture.count(part) == count; }
 	};
+
+	s_ui_config with_typeahead() {
+		s_ui_config config;
+		config.m_typeahead = true;
+		return config;
+	}
 
 	s_ui_popup_desc modal() {
 		s_ui_popup_desc desc;
@@ -2038,6 +2044,193 @@ FGUI_TEST(ui_table_nested) {
 	FGUI_CHECK(stage.press(VK_HOME) && rows.m_selected == rows.key(0));
 	stage.frame();
 	FGUI_CHECK(rows.m_first == 0 && !stage.ui().stats().m_problem_count);
+}
+
+FGUI_TEST(ui_typeahead_list) {
+	s_stage stage(1.f, with_typeahead());
+	auto& fixture = stage.m_fixture;
+	std::vector<std::string> items(40, "Other");
+	items[1] = "Bay";
+	items[2] = "Reed";
+	items[38] = "Brick";
+	items[39] = "Brook";
+	int index = -1;
+	s_ui_result result;
+	stage.m_draw = [&] { result = stage.ui().list_box("l", index, items, 3); };
+	const auto type = [&](const wchar_t* letters) {
+		fixture.m_input.add_text(letters);
+		stage.frame();
+		FGUI_CHECK(stage.ui().event_used(0) && !stage.ui().output().m_wants_text);
+	};
+	stage.settle();
+	stage.press(VK_TAB);
+	type(L"B");
+	FGUI_CHECK(index == 1 && result.m_changed && result.m_committed && !result.m_activated);
+	type(L"rO");
+	FGUI_CHECK(index == 39 && result.m_committed && all_used(stage, 2) && fixture.part(ui_part::item, 2).m_selected);
+	type(L"x");
+	FGUI_CHECK(index == 39 && !result.m_changed);
+	stage.press(VK_HOME);
+	type(L"bB");
+	FGUI_CHECK(index == 38);
+	type(L"b");
+	FGUI_CHECK(index == 39);
+	type(L"b");
+	FGUI_CHECK(index == 1);
+	fixture.wheel(fixture.middle(ui_part::item), -5.f);
+	stage.frame();
+	type(L"a"); // reveal even without changing the index
+	FGUI_CHECK(index == 1 && !result.m_changed && fixture.part(ui_part::item).m_selected);
+
+	stage.press(VK_HOME);
+	type(L"b");
+	// age the last push without sleeping or relying on a particular frame rate
+	stage.state().m_typeahead.m_time -= std::chrono::milliseconds(750);
+	type(L"r");
+	FGUI_CHECK(index == 2);
+	stage.press(VK_HOME);
+	type(L"b");
+	items[1] = "Birch";
+	type(L"r");
+	FGUI_CHECK(index == 2 && !stage.ui().stats().m_problem_count);
+}
+
+FGUI_TEST(ui_typeahead_combo) {
+	s_stage stage(1.f, with_typeahead());
+	auto& fixture = stage.m_fixture;
+	std::vector<std::string> items(36, "Other");
+	items[1] = "Bay";
+	items[2] = "Reed";
+	items[35] = "Brook";
+	int index = 0;
+	s_ui_result result;
+	stage.m_draw = [&] { result = stage.ui().combo("c", "Name", index, items); };
+	stage.settle();
+	stage.click(fixture.middle(ui_part::field));
+	fixture.m_input.add_text(L"br");
+	stage.frame();
+	const auto hot = fixture.part(ui_part::item, 7);
+	FGUI_CHECK(hot.m_hover > 0.f && !hot.m_selected && stage.shown(ui_part::focus));
+	FGUI_CHECK(index == 0 && !result.m_changed && !result.m_committed && stage.open());
+	FGUI_CHECK(stage.press(VK_ESCAPE) && result.m_cancelled && index == 0 && stage.state().m_focus == id_of({ "w", "c" }));
+	stage.press(VK_DOWN);
+	fixture.m_input.add_text(L"r");
+	fixture.key(VK_RETURN);
+	stage.frame();
+	FGUI_CHECK(!stage.open() && index == 2 && result.m_committed);
+	stage.press(VK_DOWN);
+	fixture.m_input.add_text(L"br");
+	fixture.key(VK_RETURN);
+	stage.frame();
+	FGUI_CHECK(!stage.open() && index == 35 && result.m_committed && !stage.ui().stats().m_problem_count);
+}
+
+FGUI_TEST(ui_typeahead_focus) {
+	s_stage stage(1.f, with_typeahead());
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.ui();
+	int a = 0, b = 0;
+	std::string text;
+	bool replace = false;
+	const std::string items[] = { "Bay", "Reed", "Brook" };
+	stage.m_draw = [&] {
+		if (replace)
+			ui.text_field("a", {}, text);
+		else
+			ui.list_box("a", a, items, 2);
+		ui.list_box("b", b, items, 2);
+		ui.text_field("field", {}, text);
+	};
+	stage.settle();
+	stage.press(VK_TAB);
+	const auto start = [&] {
+		stage.press(VK_HOME);
+		fixture.m_input.add_text(L"b");
+		stage.frame();
+		FGUI_CHECK(a == 2);
+	};
+	start();
+	fixture.m_input.add_text(L"r");
+	fixture.key(VK_TAB);
+	fixture.m_input.add_text(L"r");
+	fixture.key(VK_TAB);
+	fixture.m_input.add_text(L"br");
+	stage.frame();
+	FGUI_CHECK(a == 2 && b == 1 && ui.output().m_wants_text);
+	stage.press(VK_TAB);
+	FGUI_CHECK(text == "br" && !ui.output().m_wants_text);
+	start();
+	fixture.key(VK_TAB);
+	fixture.key(VK_TAB, modifier_shift);
+	fixture.m_input.add_text(L"r");
+	stage.frame();
+	FGUI_CHECK(a == 1);
+	start();
+	fixture.m_input.clear_for(input_cancel::focus_loss);
+	fixture.m_input.add_text(L"r");
+	stage.frame();
+	FGUI_CHECK(a == 1);
+	start();
+	stage.press(VK_ESCAPE);
+	fixture.m_input.add_text(L"r");
+	stage.frame();
+	FGUI_CHECK(a == 1);
+	start();
+	replace = true;
+	stage.frame();
+	fixture.m_input.add_text(L"r"); // aimed at the former field, not its replacement
+	replace = false;
+	stage.frame();
+	FGUI_CHECK(a == 2 && !ui.output().m_wants_text);
+	fixture.m_input.add_text(L"r");
+	stage.frame();
+	FGUI_CHECK(a == 1 && !ui.stats().m_problem_count);
+}
+
+FGUI_TEST(ui_typeahead_replaced) {
+	s_stage stage(1.f, with_typeahead());
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.ui();
+	bool field = true;
+	std::string text;
+	int index = -1;
+	stage.m_draw = [&] {
+		if (field)
+			ui.text_field("same", {}, text);
+		else
+			ui.combo("same", {}, index, { "Bay", "Reed", "Brook" });
+	};
+	stage.settle();
+	stage.press(VK_TAB);
+	FGUI_CHECK(ui.output().m_wants_text);
+	fixture.m_input.add_text(L"b");
+	fixture.key(VK_DOWN); // both were sent to the field
+	field = false;
+	stage.frame();
+	FGUI_CHECK(!stage.open() && !ui.output().m_wants_text && index == -1);
+	stage.press(VK_DOWN);
+	fixture.m_input.add_text(L"br");
+	fixture.key(VK_RETURN);
+	stage.frame();
+	FGUI_CHECK(!stage.open() && index == 2 && !ui.stats().m_problem_count);
+}
+
+FGUI_TEST(ui_typeahead_utf8) {
+	s_stage stage(1.f, with_typeahead());
+	auto& fixture = stage.m_fixture;
+	const std::string full = "b" + std::string(31, 'a');
+	const std::string items[] = { "\xc3", "\xc3\xa9tude", "\xc3\x89\xf0\x9f\x8c\x8d", "x", full, full + "x" };
+	int index = -1;
+	stage.m_draw = [&] { stage.ui().list_box("l", index, items, 2); };
+	stage.settle();
+	stage.press(VK_TAB);
+	fixture.m_input.add_text(L"\u00c9\U0001f30d");
+	stage.frame();
+	FGUI_CHECK(index == 2);
+	stage.press(VK_HOME);
+	fixture.m_input.add_text((L"b" + std::wstring(31, L'a') + L"x").c_str());
+	stage.frame();
+	FGUI_CHECK(index == 4 && !stage.ui().stats().m_problem_count);
 }
 
 FGUI_TEST(ui_combo) {

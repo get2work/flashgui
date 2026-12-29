@@ -26,7 +26,7 @@ namespace {
 		{ "Color and keys", "Click a color to change it. Click a shortcut, then press the new one.", draw_colors },
 		{ "Layout", "Make the window narrow to see groups and labels move below each other.", draw_layout },
 		{ "Notices", "Notifications end by themselves. Tooltips also appear for the keyboard focus.", draw_notices },
-		{ "Settings", "These apply to the whole gallery at once.", draw_settings },
+		{ "Settings", "Try a style across the gallery. Each preset keeps your color edits until you reset or quit.", draw_settings },
 	};
 	constexpr int layout_page = 7;
 	static_assert(pages[layout_page].m_draw == draw_layout);

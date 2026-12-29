@@ -16,15 +16,26 @@ namespace {
 
 	bool has(uint8_t bits, uint32_t index) { return ((bits >> index) & 1) != 0; }
 
-	// whole target pixels for all but the last, that takes the rest. so a cell moves by whole pixels while its container is
-	// resized, and what is in it does not round one by one
-	void share_out(const s_ui_state& state, float total, const float* weights, uint32_t count, float* widths) {
+	// snap cumulative shares, leaving the last one the rest. a limit can force a fractional share
+	void share_out(const s_ui_state& state, float total, const float* weights, uint32_t count, float* widths, const s_ui_track* tracks = nullptr) {
 		uint32_t last = count;
 		double sum = 0., before = 0.;
 		for (uint32_t i = 0; i < count; ++i)
 			if (weights[i] > 0.f) {
 				sum += weights[i];
 				last = i;
+			}
+
+		// keep enough for the minima that follow, and no more than they can take
+		double least[ui_cell_limit + 1]{}, most[ui_cell_limit + 1]{};
+		if (tracks)
+			for (uint32_t i = count; i-- > 0;) {
+				least[i] = least[i + 1];
+				most[i] = most[i + 1];
+				if (weights[i] > 0.f) {
+					least[i] += tracks[i].m_min - widths[i];
+					most[i] += tracks[i].m_kind == s_ui_track::kind::content ? weights[i] : tracks[i].m_max;
+				}
 			}
 
 		float given = 0.f;
@@ -34,34 +45,58 @@ namespace {
 			before += weights[i];
 			// a share below half a pixel can round up past the end, and nothing would be left for the last one
 			const float end = i == last ? total : (std::min)(state.snap(static_cast<float>(total * (before / sum))), total);
-			widths[i] += end - given;
-			given = end;
+			if (tracks) {
+				const auto& track = tracks[i];
+				const float limit = track.m_kind == s_ui_track::kind::content ? weights[i] : track.m_max;
+				const double edge = std::clamp<double>(end, total - most[i + 1], total - least[i + 1]);
+				const float share = std::clamp(static_cast<float>(edge - given), track.m_min - widths[i], limit);
+				widths[i] += share;
+				given += share;
+			} else {
+				widths[i] += end - given;
+				given = end;
+			}
 		}
 	}
 
-	// weights of 0 for those that would get less than their minimum
-	void share_flex(const s_ui_state& state, float rest, const s_ui_track* tracks, uint32_t count, float* widths) {
+	// false if the remaining width is nobody's, e.g. every flex track reached its maximum
+	bool share_flex(const s_ui_state& state, double rest, const s_ui_track* tracks, uint32_t count, float* widths) {
 		float weights[ui_cell_limit]{};
-		double sum = 0.;
 		for (uint32_t i = 0; i < count; ++i)
 			if (tracks[i].m_kind == s_ui_track::kind::flex) {
 				weights[i] = tracks[i].m_size;
-				sum += weights[i];
-				if (weights[i] <= 0.f)
+				if (!weights[i])
 					rest -= widths[i] = tracks[i].m_min;
 			}
 
-		for (bool again = true; again;) {
-			again = false;
+		for (;;) {
+			const double sum = std::accumulate(weights, weights + count, 0.);
+			if (!sum)
+				return false;
+
+			const double unit = rest / sum;
+			double adjustment = 0.;
 			for (uint32_t i = 0; i < count; ++i)
-				if (weights[i] > 0.f && rest * (weights[i] / sum) < tracks[i].m_min) {
-					rest -= widths[i] = tracks[i].m_min;
-					sum -= weights[i];
+				if (weights[i]) {
+					const double share = unit * weights[i];
+					adjustment += std::clamp<double>(share, tracks[i].m_min, tracks[i].m_max) - share;
+				}
+
+			// if clamping takes too much, shares can only fall: fix minima, not maxima. vice versa if it leaves room
+			bool again = false;
+			for (uint32_t i = 0; i < count; ++i) {
+				const double share = unit * weights[i];
+				if (weights[i] && (adjustment > 0. ? share < tracks[i].m_min : share > tracks[i].m_max)) {
+					rest -= widths[i] = adjustment > 0. ? tracks[i].m_min : tracks[i].m_max;
 					weights[i] = 0.f;
 					again = true;
 				}
+			}
+			if (!again) {
+				share_out(state, static_cast<float>(rest), weights, count, widths, tracks);
+				return true;
+			}
 		}
-		share_out(state, rest, weights, count, widths);
 	}
 
 	void leave_cell(s_ui_layout& layout) {
@@ -83,7 +118,7 @@ namespace {
 	}
 
 	// all tracks of a row, for a check row with its label and box. false: they do not fit
-	bool place_cells(s_ui_state& state, uint64_t id, const c_ui_key& key, const s_ui_entry* known, const s_ui_track* tracks, uint32_t count, s_ui_layout_cells& cells) {
+	bool place_cells(s_ui_state& state, uint64_t id, const c_ui_key& key, const s_ui_entry* known, s_ui_track* tracks, uint32_t count, s_ui_layout_cells& cells) {
 		const auto& layout = state.m_layout;
 		const float gap = state.m_style.m_metrics.m_control_gap;
 		const float available = layout.m_right - layout.m_left - gap * static_cast<float>(count - 1);
@@ -92,11 +127,14 @@ namespace {
 		bool flexible = false;
 		uint32_t content = 0;
 		for (uint32_t i = 0; i < count; ++i) {
-			const auto& track = tracks[i];
+			auto& track = tracks[i];
+			track.m_size = usable(track.m_size);
+			track.m_min = track.m_kind == s_ui_track::kind::fixed ? track.m_size : usable(track.m_min);
+			track.m_max = track.m_max >= 0.f && std::isfinite(track.m_max) ? (std::max)(track.m_min, track.m_max) : FLT_MAX;
 			cells.m_natural[i] = track.m_min;
+			cells.m_max[i] = track.m_max;
 			least += track.m_min;
 			if (track.m_kind == s_ui_track::kind::flex) {
-				flexible |= track.m_size > 0.f;
 				flex_least += track.m_min;
 				continue;
 			}
@@ -105,7 +143,7 @@ namespace {
 				cells.m_fixed |= 1 << i;
 			} else if (content < ui_content_limit) {
 				cells.m_content |= 1 << i;
-				excess[i] = known ? (std::max)(known->m_values[content] - track.m_min, 0.f) : 0.f;
+				excess[i] = known ? std::clamp(known->m_values[content], track.m_min, track.m_max) - track.m_min : 0.f;
 				pool += excess[i];
 				++content;
 			}
@@ -116,14 +154,14 @@ namespace {
 		const bool shrinks = pool > spare - flex_least + width_slack;
 		if (shrinks) {
 			// content gives way first, flex has nothing beyond its minimum any more
-			share_out(state, (std::max)(spare - flex_least, 0.f), excess, count, widths);
+			share_out(state, (std::max)(spare - flex_least, 0.f), excess, count, widths, tracks);
 			for (uint32_t i = 0; i < count; ++i)
 				if (tracks[i].m_kind == s_ui_track::kind::flex)
 					widths[i] = tracks[i].m_min;
 		} else {
 			for (uint32_t i = 0; i < count; ++i)
 				widths[i] += excess[i];
-			share_flex(state, spare - pool, tracks, count, widths);
+			flexible = share_flex(state, spare - pool, tracks, count, widths);
 		}
 
 		float left = layout.m_left;
@@ -140,12 +178,6 @@ namespace {
 		if (!fits && state.m_target.m_x > 0.f)
 			state.report(ui_problem::row_too_wide, id, key, least + gap * static_cast<float>(count - 1), (std::max)(layout.m_right - layout.m_left, 0.f));
 		return fits;
-	}
-
-	s_ui_track checked(s_ui_track track) {
-		track.m_size = usable(track.m_size);
-		track.m_min = track.m_kind == s_ui_track::kind::fixed ? track.m_size : usable(track.m_min);
-		return track;
 	}
 
 	// cells that keep their size end where the row ends, and not in the next column
@@ -291,8 +323,12 @@ void s_ui_state::end_cells(const s_ui_open_scope& scope, const s_ui_layout& inne
 	if (!complete)
 		return;
 
-	const auto end = cells.m_natural + cells.m_count;
-	ask_width(std::accumulate(cells.m_natural, end, cells.m_beside + m_style.m_metrics.m_control_gap * static_cast<float>(cells.m_count - 1)));
+	if (cells.m_asks) {
+		float asked = cells.m_beside + m_style.m_metrics.m_control_gap * static_cast<float>(cells.m_count - 1);
+		for (uint32_t i = 0; i < cells.m_count; ++i)
+			asked += (std::min)(cells.m_natural[i], cells.m_max[i]);
+		ask_width(asked);
+	}
 	s_ui_entry* const entry = find(scope.m_id);
 	for (uint32_t i = 0, content = 0; entry && i < cells.m_count; ++i)
 		if (has(cells.m_content, i)) {
@@ -319,7 +355,7 @@ c_ui_scope c_ui_context::row(c_ui_key key, std::initializer_list<s_ui_track> tra
 
 	s_ui_track all[ui_cell_limit];
 	const uint32_t count = tracks.size() ? static_cast<uint32_t>((std::min)(tracks.size(), size_t(ui_cell_limit))) : 1;
-	std::transform(tracks.begin(), tracks.begin() + (std::min)(tracks.size(), size_t(count)), all, checked);
+	std::copy_n(tracks.begin(), (std::min)(tracks.size(), size_t(count)), all);
 
 	s_ui_layout_cells cells;
 	cells.m_kind = ui_cells::row;
@@ -365,7 +401,7 @@ c_ui_scope c_ui_context::check_row(c_ui_key key, std::string_view label, bool& v
 	const uint32_t children = static_cast<uint32_t>((std::max)(given, size_t(1)));
 	all[0] = s_ui_track::flex(1.f, least_label);
 	all[1] = s_ui_track::content();
-	std::transform(tracks.begin(), tracks.begin() + given, all + 1, checked);
+	std::copy_n(tracks.begin(), given, all + 1);
 	all[children + 1] = s_ui_track::fixed(metrics.m_check);
 	s_ui_layout_cells cells;
 	const bool fits = place_cells(state, id, key, state.find(id), all, children + 2, cells);
@@ -399,6 +435,7 @@ c_ui_scope c_ui_context::check_row(c_ui_key key, std::string_view label, bool& v
 	drop_first(cells.m_left);
 	drop_first(cells.m_right);
 	drop_first(cells.m_natural);
+	drop_first(cells.m_max);
 	cells.m_content >>= 1;
 	cells.m_fixed >>= 1;
 	cells.m_kind = ui_cells::row;
@@ -476,6 +513,27 @@ void c_ui_context::space(float height) {
 	layout.m_space_end = layout.m_cursor;
 	if (first)
 		layout.m_cells.m_spaced = layout.m_cursor;
+}
+
+s_ui_item c_ui_context::item_at(c_ui_key key, ui_role role, const s_rectf& bounds) {
+	auto& state = *m_state;
+	s_ui_item nothing;
+	nothing.m_visible = nothing.m_enabled = false;
+	if (!state.ready(key))
+		return nothing;
+
+	auto& layout = state.m_layout;
+	const auto& cells = layout.m_cells;
+	const bool first = cells.m_kind == ui_cells::row && cells.m_index == cells.m_count;
+	const float left = first ? cells.m_left[0] : layout.m_left;
+	const float top = first ? cells.m_top : layout.m_start;
+	const auto placed = s_rectf::from_edges(left + bounds.m_left, top + bounds.m_top, left + bounds.m_right, top + bounds.m_bottom);
+	if (placed.empty() || placed.width() > FLT_MAX || placed.height() > FLT_MAX) {
+		layout.m_named = 0;
+		layout.m_named_bounds = {};
+		return nothing;
+	}
+	return state.add_item(key, role, placed, placed);
 }
 
 s_ui_item c_ui_context::item(c_ui_key key, ui_role role, s_pointf size) {

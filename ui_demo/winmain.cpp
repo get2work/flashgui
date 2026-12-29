@@ -42,10 +42,36 @@ static bool keep_running(const std::string& title, bool& stopped) {
 
 static float milliseconds(uint64_t nanoseconds) { return static_cast<float>(nanoseconds) / 1000000.f; }
 
+// the generated source uses only ascii
+static bool copy_style(std::string_view source) {
+	const HWND owner = fgui::window->handle;
+	if (!owner || source.empty())
+		return false;
+
+	const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (source.size() + 1) * sizeof(wchar_t));
+	if (!memory)
+		return false;
+	if (auto* text = static_cast<wchar_t*>(GlobalLock(memory))) {
+		for (const char ch : source)
+			*text++ = ch;
+		*text = 0;
+		GlobalUnlock(memory);
+		if (OpenClipboard(owner)) {
+			const bool copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
+			CloseClipboard();
+			if (copied)
+				return true; // the clipboard owns the memory
+		}
+	}
+	GlobalFree(memory);
+	return false;
+}
+
 // false: the graphics device is lost
 static bool run(const char* backend, const std::string& title) {
 	fgui::c_ui_context ui;
 	s_gallery gallery;
+	gallery.m_copy_style = copy_style;
 	auto& info = gallery.m_frame;
 	info.m_backend = backend;
 

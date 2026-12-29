@@ -26,6 +26,7 @@ namespace fgui {
 		float m_corner = 0.f;   // of a window that can be resized: how much shorter the scrollbar of its body is
 		float m_left[ui_cell_limit]{}, m_right[ui_cell_limit]{};
 		float m_natural[ui_cell_limit]{}; // what the children asked for in this frame, at least the minimum
+		float m_max[ui_cell_limit]{}; // limit on what the row asks of an enclosing cell
 		float m_beside = 0.f;
 		float m_edge = 0.f;     // s_ui_layout::m_edge of the last cell
 		float m_top = 0.f, m_bottom = 0.f; // of the current line

@@ -1,7 +1,7 @@
 # Getting started
 
 Initialization, the frame, drawing and the demos. Building and installing: [build](build.md). Exact signatures and
-contracts: [public API](public_api.md). Controls: [UI guide](ui.md). Drawing inside your own renderer:
+contracts: [public API](public_api.md). Controls: [UI guide](ui.md) and [make your own style](ui.md#themes-scale-and-density). Drawing inside your own renderer:
 [hosted rendering](hosted_rendering.md). Input: [input](input.md).
 
 ## Initialization and the frame
@@ -123,7 +123,7 @@ Debugging tips
 ## Demos
 
 - Standalone demo: run `exe_demo` for D3D12, or `exe_demo --dx11` for D3D11. F2 switches its input between the window's messages and a polled `GetAsyncKeyState` source pushed through `set_keys_from_bits`.
-- UI demo: run `ui_demo` for D3D12, or `ui_demo --dx11` for D3D11. It shows every control of the [optional UI](ui.md), draws only when something changes and at most 120 frames per second. Both can be changed on its settings page.
+- UI demo: run `ui_demo` for D3D12, or `ui_demo --dx11` for D3D11. It shows every control of the [optional UI](ui.md), draws only when something changes and at most 120 frames per second. Change both in Settings, or use [Copy C++ style](ui.md#copy-a-style-from-the-demo) there to take a custom look into your application.
 - Injector demo: `dll_demo` is a DLL for manual injection into a D3D11 or D3D12 process, `injector_demo` injects it (use with caution).
 
 `hosted_demo` is described under [your own window](#initialization-and-the-frame).

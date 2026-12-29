@@ -247,6 +247,32 @@ FGUI_TEST(ui_tracks) {
 			run({ track::content(40.f), track::content(120.f) }, [&] { natural(0, endless), natural(1, endless); });
 			edges(2);
 
+			// caps release width for other tracks, even one that would have hit its minimum
+			const auto three = [&] { cell(0), cell(1), cell(2); };
+			run({ track::flex(8.f, 0.f, 80.f), track::flex(1.f, 120.f), track::flex() }, three);
+			FGUI_CHECK(near_to(width(0), 80.) && near_to(width(1), width(2), pixel));
+			edges(3);
+			// the reverse: a minimum leaves too little to reach what looked like a cap
+			run({ track::flex(8.f, 0.f, 300.f), track::flex(1.f, 300.f), track::flex() }, three);
+			FGUI_CHECK(near_to(width(1), 300.) && near_to(width(0), left_over * 8.f / 9.f, pixel));
+			edges(3);
+			run({ track::flex(1.f, 0.f, 100.f), track::flex(1.f, 0.f, 190.f), track::flex() }, three);
+			FGUI_CHECK(near_to(width(0), 100.) && near_to(width(1), 190.));
+			edges(3);
+			run({ track::content(30.f, 47.f), track::flex(), track::fixed(20.f) }, [&] { natural(0, endless), cell(1), cell(2); });
+			FGUI_CHECK(near_to(width(0), 47.) && near_to(width(2), 20.));
+			edges(3);
+			// minima win, unused space stays at the end, even if the last cell is fixed
+			run({ track::content(60.f, 30.f), track::flex(1.f, 50.f, 0.f), track::fixed(10.f) }, [&] { natural(0, endless), cell(1), cell(2); });
+			FGUI_CHECK(near_to(width(0), 60.) && near_to(width(1), 50.) && near_to(width(2), 10.) && cells[0].m_left == all.m_left);
+			run({ track::flex(0.f, 40.f, 100.f), track::flex(1.f, 0.f, 0.f), track::flex(1.f, 10.f, 70.5f) }, three);
+			FGUI_CHECK(near_to(width(0), 40.) && near_to(width(1), 0.) && near_to(width(2), 70.5));
+			run({ track::flex(1e30f, 0.f, 75.f), track::flex(1.f, 0.f, std::numeric_limits<float>::quiet_NaN()), track::flex() }, three);
+			FGUI_CHECK(near_to(width(0), 75.) && near_to(width(1), width(2), pixel));
+			edges(3);
+			run({ track::content(300.f, 10.f), track::flex(1.f, 300.f, 60.f) }, [&] { cell(0), cell(1); });
+			FGUI_CHECK(near_to(width(0), 300.) && near_to(width(1), 300.) && ui.problem(0).m_problem == ui_problem::row_too_wide);
+
 			// more children than tracks
 			run({ track::fixed(100.f), track::flex(), track::flex() }, [&] {
 				for (int i = 0; i < 7; ++i)
@@ -355,6 +381,29 @@ FGUI_TEST(ui_shared_edges) {
 			for (int i = 0; step && i < 7; ++i)
 				FGUI_CHECK(edges[i] - last[i] == 0 || edges[i] - last[i] == 1);
 			std::copy(std::begin(edges), std::end(edges), last);
+		}
+
+		// tiny slack on both sides of a share: rounding one up must not steal from the next
+		for (const auto bounded : { track::flex(1.f, 31.1f, 31.21f), track::content(31.1f, 31.21f) }) {
+			s_rectf cells[4];
+			stage.m_fixture.settle([&] {
+				stage.window([&] {
+					all = ui.item("ruler", ui_role::none).m_bounds;
+					auto gap = ui.override_metric(&s_ui_metrics::m_control_gap, 0.f);
+					if (auto row = ui.row("bounded", { bounded, bounded, bounded, track::fixed(static_cast<float>(all.width()) - 93.6f) }))
+						for (int i = 0; i < 4; ++i) {
+							s_ui_paint face;
+							face.m_part = ui_part::field;
+							face.m_bounds = cells[i] = ui.item(i, ui_role::none, { 1000.f, 0.f }).m_bounds;
+							ui.paint(face);
+						}
+				});
+			});
+			for (int i = 0; i < 3; ++i) {
+				FGUI_CHECK(cells[i].width() >= 31.099 && cells[i].width() <= 31.211);
+				FGUI_CHECK(cells[i].m_right == cells[i + 1].m_left && stage.whole(stage.pixels(cells[i])));
+			}
+			FGUI_CHECK(cells[3].m_right == all.m_right && near_to(cells[3].width(), all.width() - 93.6));
 		}
 	}
 }
@@ -510,6 +559,26 @@ FGUI_TEST(ui_content_width) {
 	FGUI_CHECK(near_to(d.width(), 200.) && near_to(c.width(), 40.) && near_to(a.width(), 50.) && near_to(c.m_left - a.m_right, 8. + 70. + 8.));
 	// the label of a check row is never less than 24
 	FGUI_CHECK(near_to(stage.m_fixture.part(ui_part::group).m_bounds.width(), 24. + 8. + 200. + 8. + 16. + 24.));
+
+	// the parent gets the capped request, not the full natural width. uncapping uses the measurement already made
+	float limit = 50.f;
+	const auto nested = [&] {
+		stage.window([&] {
+			if (auto row = ui.row("outer", { track::flex(), track::content() })) {
+				ui.label("Label");
+				if (auto inner = ui.row("inner", { track::flex(1.f, 0.f, 40.f), track::content(0.f, limit) })) {
+					ui.item("a", ui_role::none, { 200.f, 0.f });
+					ui.item("c", ui_role::none, { 100.f, 0.f });
+				}
+			}
+		});
+	};
+	for (const float maximum : { 50.f, -1.f }) {
+		limit = maximum;
+		stage.m_fixture.settle(nested);
+		const auto first = stage.bounds_of(id_of({ "w", "outer", "inner", "a" })), last = stage.bounds_of(id_of({ "w", "outer", "inner", "c" }));
+		FGUI_CHECK(near_to(first.width(), 40.) && near_to(last.width(), maximum > 0.f ? 50. : 100.) && near_to(last.m_right, c.m_right));
+	}
 }
 
 // a program that sleeps is told when a size is only known now, or it would show the old one until the next input
@@ -844,6 +913,18 @@ FGUI_TEST(ui_check_rows) {
 	off = true;
 	fixture.settle(draw);
 	FGUI_CHECK(!click(40.f) && !click(fixture.middle(box).m_x) && !value && edits == 1);
+
+	fixture.settle([&] {
+		stage.window([&] {
+			if (auto row = ui.check_row("capped", "Tint", value, { track::content(30.f, 48.f), track::flex(3.f, 0.f, 60.f) })) {
+				ui.item("a", ui_role::none, { 120.f, 0.f });
+				ui.item("b", ui_role::none);
+			}
+		});
+	});
+	const auto a = stage.bounds_of(id_of({ "w", "capped", "a" })), b = stage.bounds_of(id_of({ "w", "capped", "b" }));
+	FGUI_CHECK(near_to(a.width(), 48.) && near_to(b.width(), 60.) && near_to(b.m_right + 8., box.m_left));
+	FGUI_CHECK(near_to(fixture.part(ui_part::check).m_bounds.m_right, box.m_right));
 }
 
 // columns ---------------------------------------------------------------------------------------------------------
@@ -1747,6 +1828,41 @@ FGUI_TEST(ui_nested_reveal) {
 					std::printf("%g: stop %d is not whole\n", scale, i);
 				FGUI_CHECK(shown && stage.whole_ring());
 			}
+
+		// manual placement neither advances the cursor nor replaces the nested scroll origins and clips
+		s_ui_item own;
+		int clicks = 0;
+		const auto manual = [&] {
+			stage.window([&] {
+				if (auto outer = ui.scroll_area("outside", 120.f)) {
+					ui.space(72.f);
+					if (auto inner = ui.scroll_area("inside", 90.f)) {
+						const auto origin = ui.item("origin", ui_role::none, { 0.f, 360.f }).m_bounds;
+						own = ui.item_at("manual", ui_role::button, s_rectf::from_edges(4.f, 112.f, 90.f, 142.f));
+						FGUI_CHECK(near_to(own.m_bounds.m_top, origin.m_top + 112.) && near_to(own.m_bounds.m_left, origin.m_left + 4.));
+						clicks += ui.button_behavior(own).m_activated;
+						if (own.m_visible) {
+							s_ui_paint face;
+							face.m_part = ui_part::field;
+							face.m_bounds = own.m_bounds;
+							ui.paint(face);
+						}
+					}
+				}
+			});
+		};
+		fixture.settle(manual);
+		FGUI_CHECK(!own.m_visible && stage.record(own.m_id).m_hit.empty());
+		fixture.click(fixture.middle(own.m_bounds));
+		fixture.frame(manual);
+		FGUI_CHECK(clicks == 0 && ui.event_used(1)); // outside both areas, but still in the window
+		fixture.key(VK_TAB);
+		fixture.frame(manual);
+		FGUI_CHECK(own.m_show_focus && own.m_visible && ui.event_used(0));
+		FGUI_CHECK(same(stage.record(own.m_id).m_hit, own.m_bounds) && stage.whole(stage.pixels(own.m_bounds)));
+		fixture.click(fixture.middle(own.m_bounds));
+		fixture.frame(manual);
+		FGUI_CHECK(clicks == 1);
 	}
 }
 

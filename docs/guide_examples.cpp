@@ -494,40 +494,39 @@ void draw_notices(fgui::c_ui_context& ui, s_settings& settings, bool online) {
 }
 
 //@painter
-static void paint_round_buttons(fgui::c_ui_context& ui, const fgui::s_ui_paint& paint, void*) {
-	if (paint.m_part != fgui::ui_part::button) {
-		ui.paint_default(paint);
-		return;
-	}
-
-	fgui::s_rounded_quad_desc face;
-	face.m_bounds = paint.m_bounds;
-	face.m_radii = static_cast<float>(paint.m_bounds.height()) * 0.5f;
-	face.m_color = ui.color(paint.m_press > 0.f ? fgui::ui_color::surface_control_down :
-		paint.m_selected ? fgui::ui_color::accent :
-		paint.m_hover > 0.f ? fgui::ui_color::surface_control_hot_top : fgui::ui_color::surface_control_top);
-	ui.renderer().draw_rounded_quad_desc(face);
+static void paint_capsule(fgui::c_ui_context& ui, const fgui::s_ui_paint& paint, void*) {
+	auto radius = ui.override_metric(&fgui::s_ui_metrics::m_radius_control,
+		static_cast<float>(paint.m_bounds.height()) * 0.5f);
+	ui.paint_default(paint);
 }
 
-void apply_theme(fgui::c_ui_context& ui) {
-	auto palette = fgui::make_palette(fgui::ui_preset::mint);
-	palette.m_accent = fgui::s_color::from_rgba8(200, 90, 60);
-
+fgui::s_ui_style make_copper_style() {
+	auto palette = fgui::make_palette(fgui::ui_preset::slate);
+	palette.m_accent = fgui::s_color::from_rgba8(221, 137, 86);
 	fgui::s_ui_style style;
 	style.m_theme = fgui::make_theme(palette);
 	style.m_metrics = fgui::make_metrics(fgui::ui_density::compact);
-	style.m_motion.m_enabled = false;
-	style.m_family = L"Verdana";
-	style.m_painter = paint_round_buttons;
-	ui.set_style(style); // applies at the next ui.begin_frame
+	style.set_painter(fgui::ui_part::button, paint_capsule);
+	return style;
+}
+
+void apply_theme(fgui::c_ui_context& ui) {
+	ui.set_style(make_copper_style()); // once, before ui.begin_frame
 }
 //@end
 
 void draw_overrides(fgui::c_ui_context& ui) {
 	//@overrides
-	auto color = ui.override_color(fgui::ui_color::accent, fgui::s_color::from_rgba8(200, 60, 60));
-	auto height = ui.override_metric(&fgui::s_ui_metrics::m_control, 32.f);
-	ui.button("danger", "Reset everything"); // both end with this block
+	{
+		auto preview = ui.current_style();
+		preview.m_theme = fgui::make_theme(fgui::make_palette(fgui::ui_preset::light));
+		auto theme = ui.override_style(preview);
+		ui.button("preview", "Preview");
+
+		auto builtin = ui.override_painter(nullptr);
+		ui.button("compare", "Compare");
+	}
+	ui.button("back", "Back");
 	//@end
 }
 

@@ -9,6 +9,7 @@ namespace fgui {
 		bool m_wraps = false;
 		const c_ui_items* m_letters = nullptr; // a typed letter goes to the next entry that starts with it
 		bool m_menus = false; // a right click chooses as well
+		bool* m_typeahead_match = nullptr; // typeahead: reveal even if the match is the current entry
 	};
 
 	inline const s_ui_record* last_record(const s_ui_state& state, uint64_t id) noexcept {
@@ -22,7 +23,7 @@ namespace fgui {
 
 	// where a key leads from this entry. -1 or beyond the end: from none
 	int stepped_entry(const s_ui_choice& choice, int from, uint8_t key) noexcept;
-	int lettered_entry(const s_ui_choice& choice, int from, char32_t letter);
+	int lettered_entry(s_ui_state& state, uint64_t id, const s_ui_choice& choice, int from, const s_input_event& input);
 
 	/*
 	* @param at - the entry before and after.
@@ -33,11 +34,22 @@ namespace fgui {
 	*/
 	template <typename fn, typename text_fn>
 	bool read_choice(s_ui_state& state, uint64_t id, const s_ui_choice& choice, int& at, fn&& entry_at, text_fn&& text_of) {
-		s_ui_entry* const entry = state.m_has_owned && !state.m_disabled ? state.find(id) : nullptr;
+		auto& prefix = state.m_typeahead;
+		const bool pending = choice.m_typeahead_match && prefix.m_id == id && !state.m_events.empty();
+		s_ui_entry* const entry = (state.m_has_owned || pending) && !state.m_disabled ? state.find(id) : nullptr;
 		// these controls read their input before touch can discard a former table's events
-		const auto* const drawn = entry && entry->m_kind != ui_entry::table ? last_record(state, id) : nullptr;
+		const auto* const drawn = entry && entry->m_kind == ui_entry::item ? last_record(state, id) : nullptr;
 		if (!drawn)
 			return false;
+		if (choice.m_letters && drawn->m_role != ui_role::list) {
+			state.discard_input(id); // a field's text must not pick a row before add_item
+			return false;
+		}
+
+		// scoped metrics can change between frames without a change of the base style
+		const auto metrics = state.choice_metrics(drawn->m_role);
+		const bool resized = state.m_rescaled || !metrics || metrics->m_x != entry->m_values[1] || metrics->m_y != entry->m_values[2] ||
+			(drawn->m_role == ui_role::tab_list && static_cast<float>(drawn->m_bounds.width()) != state.m_layout.m_right - state.m_layout.m_left);
 
 		// now, because what waits comes when the entries can have other places. not what is older and was not asked for in its own frame.
 		// a press in the frame of a new scale was aimed at the picture before it
@@ -46,13 +58,20 @@ namespace fgui {
 			for (auto& event : *events) {
 				if (event.m_owner != id || event.m_input.m_order < state.m_input->events().m_first_order)
 					continue;
-				event.m_row = state.m_rescaled ? -1 : entry_at(s_pointf(event.m_position.m_x - drawn->m_bounds.m_left, event.m_position.m_y - drawn->m_bounds.m_top));
+				event.m_row = resized ? -1 : entry_at(s_pointf(event.m_position.m_x - drawn->m_bounds.m_left, event.m_position.m_y - drawn->m_bounds.m_top));
 				if (event.m_row >= 0)
 					event.m_row_name = name_of(event.m_row);
 			}
 
 		float& pressed = entry->m_values[0]; // plus one
 		for (const auto& event : state.m_events) {
+			// Tab can leave and come back in this frame. neither it nor Escape need have an owner
+			if (choice.m_typeahead_match && prefix.m_id == id) {
+				const auto& input = event.m_input;
+				if (input.m_type == input_event_type::cancel || input.m_type == input_event_type::mouse_down ||
+					(input.m_type == input_event_type::key_down && (event.m_owner == id || input.m_key == VK_TAB || input.m_key == VK_ESCAPE)))
+					prefix = {};
+			}
 			if (event.m_owner != id)
 				continue;
 			const auto under = [&] {
@@ -99,7 +118,7 @@ namespace fgui {
 				}
 				break;
 			case input_event_type::text:
-				at = lettered_entry(choice, at, event.m_input.m_codepoint);
+				at = lettered_entry(state, id, choice, at, event.m_input);
 				break;
 			default:
 				break;

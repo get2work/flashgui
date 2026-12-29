@@ -12,7 +12,7 @@ variables, and a program that does not include it links none of it.
 - [A settings window](#a-settings-window) · [Inside your own renderer](#inside-your-own-renderer) · [Frame rules](#frame-rules)
 - [Keys and ids](#keys-and-ids) · [Results and saving](#results-and-saving) · [Controls](#controls) · [Layout](#layout)
 - [Popups, menus and dialogs](#popups-menus-and-dialogs) · [Notices and tooltips](#notices-and-tooltips) · [Keyboard](#keyboard)
-- [Themes and scale](#themes-scale-and-density) · [Your own controls](#your-own-controls) · [Batches and icons](#batches-and-icons) · [Performance](#performance)
+- [Custom styles and scale](#themes-scale-and-density) · [Your own controls](#your-own-controls) · [Batches and icons](#batches-and-icons) · [Performance](#performance)
 - [Known limits](#known-limits) · [Coming from ImGui](#coming-from-imgui) · [Common mistakes](#common-mistakes)
 
 ## A settings window
@@ -419,6 +419,25 @@ if (choices.m_open) {
 `tree_row` opens and closes `*m_open` itself; you decide what to call below it, and `m_depth` indents. `nav_list` icons are
 images from `renderer.load_image`, drawn in the theme's color.
 
+### Typeahead
+
+By default a letter cycles through matching initials. For prefix lookup set `config.m_typeahead = true` on an
+`fgui::s_ui_config` before constructing `fgui::c_ui_context ui(config);`. Forward text events as usual. This does
+not request exclusive text input or filter the rows.
+
+Tab into a list box or open a combo with Down. With Bay, Brick and Brook and no selection, typing `bro` reveals
+Bay, then Brick, then Brook. A list changes the index immediately. A combo only highlights: Enter or Space accepts,
+Escape dismisses and returns focus to the opener. Typing alone does not open a combo.
+
+- The first character starts after the current row and wraps. Repeat that initial to cycle; longer prefixes try
+  the current match first. Space is not part of a prefix. A miss or input beyond 32 Unicode scalars leaves the
+  match and timeout alone. The prefix expires 750 ms after the last successful input, by `c_input` event time.
+- Matching decodes UTF-8 and folds A–Z and U+00C0 to U+00DE except U+00D7. Other scalars must match exactly;
+  there is no normalization. Matching does not extend [glyph coverage](#known-limits).
+- One prefix per context. Navigation, a press, focus loss, cancellation or skipping the control clears it, as does
+  changing the count, index or matched label. If a different list keeps all three, change its scoped key.
+  A lookup can visit every row.
+
 ### Keyed tables
 
 Use `table` for a long list with a fixed row height. One model, a million pages, no array of a million labels:
@@ -620,7 +639,9 @@ if (auto group = ui.group("layers", "Layers", second)) {
 <!--/code-->
 
 - **`row`**: up to 8 tracks, one control per cell. `fixed(units)`, `content(min)` (at most four, sized from what the control
-  asked for in the last frame) and `flex(weight, min)`. A row that is too wide is cut and reported.
+  asked for in the last frame) and `flex(weight, min)`. To cap widths use `content(min, max)` or `flex(weight, min, max)`.
+  For example, `s_ui_track::flex(1.f, 80.f, 160.f)` shares spare width but stops at 160 logical units.
+  See [width distribution and overflow](public_api.md#rows-columns-and-areas).
 - **`columns(n)`**: up to 4, fewer in a narrow window. `group`s choose theirs with `m_column`.
 - **`group`**: a titled box that the user can close. A closed one is false; `m_collapsible = false` keeps it open.
 - **`scroll_area(key, height)`**: height 0 takes the rest of the window. Its scroll bar lies in the free space
@@ -716,7 +737,7 @@ ui.button("upload", "Upload");
 | Arrows | one step of a slider; move inside a list, tabs, menu or radio group, which are one Tab stop |
 | Page Up, Page Down | ten slider steps; otherwise scroll |
 | Home, End | the limits of a slider, the ends of a list; otherwise scroll |
-| a letter | in a list box: the next entry that starts with it |
+| a letter | next matching initial in a list box or open combo; optional [typeahead](#typeahead) |
 | Menu key | `m_context` |
 | Escape | drop the edit, else end the drag or press, else close a popup |
 
@@ -725,54 +746,91 @@ host's until the last mouse press was on the UI.
 
 ## Themes, scale and density
 
-A style is a theme (color roles), metrics (sizes), motion and an optional painter. There are nine presets (`azure`, the
-default, `slate`, `vermilion`, `basalt`, `cinder`, `tundra`, `nebula`, `mint`, `light`) and two densities. A new style changes neither focus nor values.
+**Azure is the default.** To try a different look in [the settings window](#a-settings-window), include the functions below
+and call `apply_theme(ui);` once after creating the UI context. No control calls or keys change. To return to the defaults,
+call `ui.set_style(fgui::s_ui_style{});` between frames. Neither change resets focus or values.
 
-The **painter** draws the parts of controls; text is always drawn by the control. Handle the parts you want and pass the rest
-to `paint_default`. It must not change values, focus or input. [ui_style.h](../flashgui/include/flashgui/ui_style.h)
-describes each part, [design system](design_system.md) the default look.
+### Copy a style from the demo
+
+In [ui_demo → Settings](../ui_demo/page_settings.cpp), pick a preset under **Palette**. Edit its colors, then try a
+different font, density, spacing, corners, border or motion. Try **Flat** or **Outline** under **Buttons**. Changes appear on the next frame.
+Each preset keeps its color edits for the session. **Reset the settings** resets the whole page, including all palettes.
+
+If primary text falls below 3:1 contrast on any of the checked surfaces, the demo previews the original palette
+and refuses to copy. Adjust Text or the surfaces; your edits are still there. This check does not cover every state.
+
+Choose **Copy C++ style** to replace the Windows clipboard with C++ source. Check the notification and retry if
+copying failed. Paste the includes and `my_style()` at file scope in your application, then call `ui.set_style(my_style());`
+once before `ui.begin_frame`. The source includes the optional button painter, not the gallery's status bar inset,
+scale, frame limit or sleep policy. The demo does not save a file or change FlashGUI's defaults.
+
+### Make your own style
+
+Keep the factory in your application. Start from a palette (`azure`, `slate`, `vermilion`, `basalt`, `cinder`, `tundra`,
+`nebula`, `mint` or `light`) or supply your own `s_ui_palette`. Change the palette **before** `make_theme` derives the
+color roles. For a single role, assign `style.m_theme[fgui::ui_color::text_header]` afterwards. To turn off transitions,
+set `style.m_motion.m_enabled = false;` before returning the style.
+
+Copper uses compact spacing and rounds only button faces. The painter changes the radius just while drawing the face,
+so the built-in painter still handles hover, press and disabled colors. Omit `set_painter` to keep the standard shapes.
 
 <!--code:painter-->
 ```cpp
-static void paint_round_buttons(fgui::c_ui_context& ui, const fgui::s_ui_paint& paint, void*) {
-	if (paint.m_part != fgui::ui_part::button) {
-		ui.paint_default(paint);
-		return;
-	}
-
-	fgui::s_rounded_quad_desc face;
-	face.m_bounds = paint.m_bounds;
-	face.m_radii = static_cast<float>(paint.m_bounds.height()) * 0.5f;
-	face.m_color = ui.color(paint.m_press > 0.f ? fgui::ui_color::surface_control_down :
-		paint.m_selected ? fgui::ui_color::accent :
-		paint.m_hover > 0.f ? fgui::ui_color::surface_control_hot_top : fgui::ui_color::surface_control_top);
-	ui.renderer().draw_rounded_quad_desc(face);
+static void paint_capsule(fgui::c_ui_context& ui, const fgui::s_ui_paint& paint, void*) {
+	auto radius = ui.override_metric(&fgui::s_ui_metrics::m_radius_control,
+		static_cast<float>(paint.m_bounds.height()) * 0.5f);
+	ui.paint_default(paint);
 }
 
-void apply_theme(fgui::c_ui_context& ui) {
-	auto palette = fgui::make_palette(fgui::ui_preset::mint);
-	palette.m_accent = fgui::s_color::from_rgba8(200, 90, 60);
-
+fgui::s_ui_style make_copper_style() {
+	auto palette = fgui::make_palette(fgui::ui_preset::slate);
+	palette.m_accent = fgui::s_color::from_rgba8(221, 137, 86);
 	fgui::s_ui_style style;
 	style.m_theme = fgui::make_theme(palette);
 	style.m_metrics = fgui::make_metrics(fgui::ui_density::compact);
-	style.m_motion.m_enabled = false;
-	style.m_family = L"Verdana";
-	style.m_painter = paint_round_buttons;
-	ui.set_style(style); // applies at the next ui.begin_frame
+	style.set_painter(fgui::ui_part::button, paint_capsule);
+	return style;
+}
+
+void apply_theme(fgui::c_ui_context& ui) {
+	ui.set_style(make_copper_style()); // once, before ui.begin_frame
 }
 ```
 <!--/code-->
 
-For a few controls only, override inside the frame:
+FlashGUI first looks for a painter for the part, then `style.m_painter`, then the built-in painter.
+`style.set_painter(part, nullptr)` clears just that binding. Inside a painter, delegate with `ui.paint_default(paint)`;
+`ui.paint(paint)` would dispatch again. The control draws its text. Leave values, input and focus to the control.
+Painter user pointers are borrowed: keep their targets alive while any style can call them.
+[ui_style.h](../flashgui/include/flashgui/ui_style.h) describes the parts and [design system](design_system.md) the default look.
+
+### Style a few controls
+
+Inside a window, copy `ui.current_style()` to keep enclosing overrides. `ui.style()` gives the base instead.
+With Copper installed, Preview and Compare both use Light, but only Preview keeps the capsule shape. Back uses Copper again.
 
 <!--code:overrides-->
 ```cpp
-auto color = ui.override_color(fgui::ui_color::accent, fgui::s_color::from_rgba8(200, 60, 60));
-auto height = ui.override_metric(&fgui::s_ui_metrics::m_control, 32.f);
-ui.button("danger", "Reset everything"); // both end with this block
+{
+	auto preview = ui.current_style();
+	preview.m_theme = fgui::make_theme(fgui::make_palette(fgui::ui_preset::light));
+	auto theme = ui.override_style(preview);
+	ui.button("preview", "Preview");
+
+	auto builtin = ui.override_painter(nullptr);
+	ui.button("compare", "Compare");
+}
+ui.button("back", "Back");
 ```
 <!--/code-->
+
+Keep each returned scope alive through the controls it affects. Scopes restore the previous settings in reverse order.
+`override_style` replaces everything except the font family; use `set_style` only between frames to change the base,
+including the family. Tooltips and notices drawn at `end_frame` use the base. `override_painter` temporarily replaces **all** painter
+bindings; `nullptr` forces built-in drawing with the active colors and metrics. For one property use `override_color`
+or `override_metric` instead. Metrics are logical units (1/96 inch); choose `normal` or `compact` with `make_metrics`.
+
+### Scale
 
 The UI has no scale of its own, it follows the renderer:
 
@@ -821,6 +879,14 @@ if (item.m_show_focus) {
 <!--/code-->
 
 `item.m_hover` and `m_press` fade between 0 and 1; `m_hovered` and `m_active` switch at once.
+
+For manual placement replace `item` with `ui.item_at(key, role, fgui::s_rectf::from_edges(left, top, right, bottom))`.
+Measure from the content origin in logical units, **not** from the flow cursor. In a row use the current cell's origin
+(the first cell before any flow child). Reserve room separately with `space` or `item`: manual placement takes no cell
+and adds no measured extent. Scroll, clipping, disabled state, ID scopes and popup routing still apply.
+
+Call the behavior even when scrolled out. Draw at `item.m_bounds` only if `item.m_visible`. The host can skip events
+for which `ui.event_used(i)` is true. See the draggable, keyboard-adjustable meter in [Values](../ui_demo/page_values.cpp).
 
 ## Batches and icons
 

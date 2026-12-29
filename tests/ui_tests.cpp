@@ -1360,7 +1360,7 @@ FGUI_TEST(ui_custom) {
 		float m_value;
 		bool operator==(const s_row& o) const { return m_changed == o.m_changed && m_committed == o.m_committed && m_cancelled == o.m_cancelled && m_value == o.m_value; }
 	};
-	const auto run = [](bool custom) {
+	const auto run = [](bool custom, bool manual = false) {
 		c_ui_fixture fixture;
 		auto& ui = fixture.m_ui;
 		s_panel panel{ fixture };
@@ -1371,7 +1371,7 @@ FGUI_TEST(ui_custom) {
 			panel([&] {
 				s_ui_result result;
 				if (custom) {
-					const auto item = ui.item("gain", ui_role::slider, { 0.f, 18.f });
+					const auto item = manual ? ui.item_at("gain", ui_role::slider, s_rectf::from_edges(12.f, 20.f, 300.f, 38.f)) : ui.item("gain", ui_role::slider, { 0.f, 18.f });
 					track = item.m_bounds;
 					result = ui.slider_behavior(item, track, gain, {});
 					FGUI_CHECK(item.m_visible && &ui.renderer() == fixture.m_renderer.get());
@@ -1408,7 +1408,79 @@ FGUI_TEST(ui_custom) {
 	for (size_t i = 0; i < own.size(); ++i)
 		std::printf("%zu: %d %d %d %g, %d %d %d %g\n", i, standard[i].m_changed, standard[i].m_committed, standard[i].m_cancelled, standard[i].m_value, own[i].m_changed, own[i].m_committed, own[i].m_cancelled, own[i].m_value);
 	FGUI_CHECK(standard == own);
+	FGUI_CHECK(standard == run(true, true));
 	FGUI_CHECK(standard.back().m_value == 0.98f);
+
+	for (const float scale : { 1.f, 1.25f, 2.f }) {
+		c_ui_fixture fixture(scale);
+		auto& ui = fixture.m_ui;
+		s_panel panel{ fixture };
+		s_ui_item button;
+		s_rectf lane, after;
+		int clicks = 0;
+		bool disabled = false, shown = true, modal = false;
+		auto local = s_rectf::from_edges(8.f, 2.f, 108.f, 26.f);
+		const auto draw = [&] {
+			panel([&] {
+				if (auto row = ui.row("line", { s_ui_track::fixed(140.f), s_ui_track::flex() })) {
+					lane = ui.item("lane", ui_role::none).m_bounds;
+					if (shown) {
+						auto locked = ui.disabled(disabled);
+						button = ui.item_at("custom", ui_role::button, local);
+						clicks += ui.button_behavior(button).m_activated;
+					}
+					after = ui.item("after", ui_role::button).m_bounds;
+				}
+				if (modal) {
+					ui.open_popup("dialog");
+					modal = false;
+				}
+				s_ui_popup_desc dialog;
+				dialog.m_modal = true;
+				if (auto popup = ui.popup("dialog", dialog))
+					ui.button("inside", "Inside");
+			});
+		};
+		fixture.settle(draw);
+		FGUI_CHECK(button.m_visible && button.m_id == id_of({ "w", "line", "custom" }));
+		FGUI_CHECK(close_to(button.m_bounds.m_left, lane.m_left + 8.f) && close_to(button.m_bounds.m_top, lane.m_top + 2.f));
+		FGUI_CHECK(after.m_top == lane.m_top && close_to(after.m_left, lane.m_right + ui.metrics().m_control_gap));
+		fixture.key(VK_TAB);
+		fixture.frame(draw);
+		FGUI_CHECK(button.m_show_focus && ui.event_used(0) && ui.output().m_wants_keyboard);
+		fixture.key(VK_SPACE);
+		fixture.frame(draw);
+		FGUI_CHECK(clicks == 1 && ui.event_used(0) && ui.event_used(1));
+		const auto point = fixture.middle(button.m_bounds);
+		fixture.click(point);
+		fixture.frame(draw);
+		FGUI_CHECK(clicks == 2 && button.m_focused && !button.m_show_focus && ui.event_used(1) && ui.event_used(2));
+		for (int i = 0; i < 3; ++i) {
+			fixture.down(point);
+			fixture.frame(draw);
+			FGUI_CHECK(button.m_active);
+			disabled = i == 0;
+			shown = i != 1;
+			const auto good = local;
+			if (i == 2)
+				local.m_right = std::numeric_limits<float>::infinity();
+			fixture.frame(draw);
+			if (i == 2)
+				FGUI_CHECK(!button.m_id && !button.m_enabled && !button.m_visible);
+			disabled = false;
+			shown = true;
+			local = good;
+			fixture.frame(draw);
+			fixture.up(point);
+			fixture.frame(draw);
+			FGUI_CHECK(!button.m_active && clicks == 2);
+		}
+		modal = true;
+		fixture.settle(draw);
+		fixture.click(point);
+		fixture.frame(draw);
+		FGUI_CHECK(clicks == 2 && !button.m_hovered && ui.event_used(1));
+	}
 }
 
 // H3, M1: the slot that text fields and shortcut capture will use. the fields here have no look, they only read their events

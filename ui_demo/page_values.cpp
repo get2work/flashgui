@@ -48,7 +48,13 @@ static s_ui_result level_meter(c_ui_context& ui, c_ui_key key, float& value) {
 	constexpr int lamps = 20;
 	constexpr float gap = 3.f;
 
-	const auto item = ui.item(key, ui_role::slider);
+	// reserve a cell in the flow, then position the meter from its top left
+	auto row = ui.row("meter", { s_ui_track::flex() });
+	if (!row)
+		return {};
+	const auto lane = ui.item("lane", ui_role::none).m_bounds;
+	const auto local = s_rectf::from_edges(0.f, 0.f, static_cast<float>(lane.width()), static_cast<float>(lane.height()));
+	const auto item = ui.item_at(key, ui_role::slider, local);
 	auto bounds = item.m_bounds; // as high as a row, the lamps are lower
 	const float spare = (static_cast<float>(bounds.height()) - ui.metrics().m_blade_height) * 0.5f;
 	bounds.m_top += spare;

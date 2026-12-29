@@ -1,9 +1,12 @@
 #include "hosted_dx12_cases.h"
+#include "ui_fixture.h"
 #include "../flashgui/backend.h"
 #include "../flashgui/resources.h"
 #include "../flashgui/ui_paint.h"
 #include <crtdbg.h>
+#include <cfenv>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -12,6 +15,8 @@ namespace {
 	using namespace fgui;
 	using namespace fgui::tests;
 
+	constexpr float invalid_pitches[] = { 0.f, -1.f, 1.e-30f, (std::numeric_limits<float>::max)(),
+		std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() };
 	constexpr size_t role_count = static_cast<size_t>(ui_color::count);
 	constexpr ui_preset presets[] = { ui_preset::slate, ui_preset::vermilion, ui_preset::basalt, ui_preset::cinder, ui_preset::tundra, ui_preset::nebula, ui_preset::mint, ui_preset::azure, ui_preset::light };
 
@@ -1689,6 +1694,308 @@ FGUI_TEST(ui_style_metrics) {
 		FGUI_CHECK(metrics.m_control + 2 * metrics.m_focus <= metrics.m_row);
 		FGUI_CHECK(metrics.m_blade_height + 2 * metrics.m_focus <= metrics.m_row && metrics.m_check < metrics.m_row);
 	}
+}
+
+FGUI_TEST(ui_style_scopes) {
+	c_ui_fixture fixture, other;
+	auto& ui = fixture.m_ui;
+	fixture.begin();
+	other.begin();
+	const auto& active = ui.current_style();
+	const auto old = active;
+	auto color = ui.override_color(ui_color::accent, { 1.f, 0.f, 0.f });
+	auto row = ui.override_metric(&s_ui_metrics::m_row, 40.f);
+	FGUI_CHECK(to_hex(active.m_theme[ui_color::accent]) == 0xff0000 && active.m_metrics.m_row == 40.f);
+	auto style = old;
+	style.m_theme = make_theme(make_palette(ui_preset::light));
+	style.m_theme[ui_color::text_header].m_a = -1.f;
+	style.m_metrics = make_metrics(ui_density::compact);
+	style.m_metrics.m_scrollbar = 70.f;
+	style.m_motion.m_enabled = false;
+	style.m_family = L"Verdana";
+	const auto base = ui.measure("Text");
+	auto scope = ui.override_style(style);
+	auto moved = std::move(scope);
+	scope.close();
+	style.m_metrics.m_row = 99.f;
+	FGUI_CHECK(!scope && moved && ui.metrics().m_row == 30.f && active.m_metrics.m_scrollbar == 32.f);
+	FGUI_CHECK(!active.m_motion.m_enabled && active.m_family == old.m_family && ui.measure("Text").m_y < base.m_y);
+	FGUI_CHECK(to_hex(ui.color(ui_color::accent)) == 0x124e97 && to_hex(ui.color(ui_color::text_header)) == 0x172537);
+	FGUI_CHECK(ui.style().m_metrics.m_row == 28.f && other.m_ui.current_style().m_metrics.m_row == 28.f);
+	{
+		auto another = ui.override_style(ui.current_style());
+		auto metric = ui.override_metric(&s_ui_metrics::m_row, 16.f);
+		FGUI_CHECK(active.m_metrics.m_row == 16.f);
+	}
+	FGUI_CHECK(active.m_metrics.m_row == 30.f);
+	ui.set_style(style);
+	moved.close();
+	FGUI_CHECK(active.m_metrics.m_row == 40.f && active.m_motion.m_enabled && to_hex(ui.color(ui_color::accent)) == 0xff0000);
+	color.close(); // closes the row as well
+	FGUI_CHECK(active.m_metrics.m_row == 28.f && ui.style().m_metrics.m_row == 99.f);
+	const auto measured = ui.stats().m_measured;
+	FGUI_CHECK(ui.measure("Text").m_y == base.m_y && ui.stats().m_measured == measured);
+	fixture.end();
+	other.end();
+	fixture.frame([&] {
+		FGUI_CHECK(active.m_metrics.m_row == 99.f && std::wstring_view(active.m_family) == L"Verdana");
+		ui.measure("Text");
+		FGUI_CHECK(ui.stats().m_measured > 0);
+	});
+
+	const s_ui_metrics usual;
+	for (const float pitch : invalid_pitches) {
+		auto bad = old;
+		bad.m_metrics.m_item = bad.m_metrics.m_nav_item = bad.m_metrics.m_popup_items = pitch;
+		ui.set_style(bad);
+		FGUI_CHECK(ui.style().m_metrics.m_item == usual.m_item && ui.style().m_metrics.m_nav_item == usual.m_nav_item);
+		fixture.frame([&] {
+			auto custom = ui.override_metric(&s_ui_metrics::m_item, 27.25f);
+			{
+				auto scoped = ui.override_style(bad);
+				FGUI_CHECK(ui.metrics().m_item == usual.m_item && ui.metrics().m_nav_item == usual.m_nav_item);
+				FGUI_CHECK(std::isfinite(ui.metrics().m_popup_items) && ui.metrics().m_popup_items >= 1.f);
+			}
+			FGUI_CHECK(ui.metrics().m_item == 27.25f);
+			auto single = ui.override_metric(&s_ui_metrics::m_item, pitch);
+			if (std::isfinite(pitch))
+				FGUI_CHECK(single && ui.metrics().m_item == usual.m_item);
+			else
+				FGUI_CHECK(!single && ui.metrics().m_item == 27.25f && ui.problem(0).m_problem == ui_problem::frame_misuse);
+		});
+		FGUI_CHECK(ui.metrics().m_item == usual.m_item);
+	}
+}
+
+FGUI_TEST(ui_style_unwind) {
+	c_ui_fixture fixture;
+	auto& ui = fixture.m_ui;
+	s_ui_style style;
+	style.m_metrics.m_row = 50.f;
+	const auto refused = [](const c_ui_scope& scope) { return !scope; };
+	FGUI_CHECK(refused(ui.override_style(style)) && refused(ui.override_painter(nullptr)));
+	FGUI_CHECK(ui.stats().m_problem_count == 2 && ui.problem(0).m_problem == ui_problem::frame_misuse);
+	fixture.begin();
+	auto stale = ui.override_style(style);
+	fixture.m_renderer->abandon_frame();
+	fixture.begin();
+	FGUI_CHECK(ui.metrics().m_row == 28.f);
+	auto open = ui.override_style(style);
+	stale.close();
+	FGUI_CHECK(ui.metrics().m_row == 50.f);
+	fixture.end();
+	FGUI_CHECK(ui.metrics().m_row == 28.f && ui.problem(0).m_problem == ui_problem::frame_misuse);
+	fixture.frame([&] {
+		try {
+			auto scoped = ui.override_style(style);
+			auto painter = ui.override_painter([](c_ui_context&, const s_ui_paint&, void*) { throw ui_part::button; });
+			ui.paint(make(ui_part::button, box(0, 0, 20, 20)));
+			FGUI_CHECK(false);
+		} catch (ui_part part) {
+			FGUI_CHECK(part == ui_part::button);
+		}
+		FGUI_CHECK(ui.metrics().m_row == 28.f && ui.current_style().m_painter_user == &fixture);
+		std::vector<c_ui_scope> stack;
+		for (int i = 0; i < 64; ++i)
+			stack.push_back(ui.override_style(style));
+		open.close();
+		FGUI_CHECK(stack.back() && refused(ui.override_style({})) && refused(ui.override_painter(nullptr)));
+		FGUI_CHECK(ui.metrics().m_row == 50.f && ui.problem(0).m_problem == ui_problem::entries_full);
+		stack.front().close();
+		auto next = ui.override_style(style);
+		stack.clear();
+		FGUI_CHECK(ui.metrics().m_row == 50.f);
+	});
+	FGUI_CHECK(ui.stats().m_problem_count == 2 && ui.metrics().m_row == 28.f);
+}
+
+FGUI_TEST(ui_style_painters) {
+	int buttons = 0, marks = 0, all = 0;
+	c_ui_fixture fixture;
+	auto& ui = fixture.m_ui;
+	const auto count = [](c_ui_context& context, const s_ui_paint& paint, void* user) {
+		++*static_cast<int*>(user);
+		context.paint_default(paint);
+	};
+	auto style = ui.style();
+	style.set_painter(ui_part::button, count, &buttons);
+	style.set_painter(ui_part::sort_mark, count, &marks);
+	style.set_painter(static_cast<ui_part>(255), count, &all);
+	ui.set_style(style);
+	style.set_painter(ui_part::button, nullptr);
+	const auto face = make(ui_part::button, box(10, 10, 50, 40));
+	fixture.frame([&] {
+		ui.paint(face);
+		ui.paint(make(ui_part::sort_mark, face.m_bounds));
+		ui.paint(make(ui_part::field, face.m_bounds));
+		FGUI_CHECK(buttons == 1 && marks == 1 && fixture.count(ui_part::field) == 1 && !fixture.count(ui_part::button));
+		{
+			auto painter = ui.override_painter(count, &all);
+			ui.paint(face);
+			{
+				auto builtin = ui.override_painter(nullptr);
+				ui.paint(face);
+				FGUI_CHECK(!ui.current_style().m_painter && !ui.current_style().m_painter_user);
+			}
+			ui.paint(face);
+			FGUI_CHECK(all == 2 && buttons == 1);
+		}
+		ui.paint(face);
+		auto cleared = ui.override_style(style);
+		ui.paint(face);
+		FGUI_CHECK(buttons == 2 && fixture.count(ui_part::button) == 1);
+	});
+	const auto painted = fixture.m_backend->m_list.instances;
+	fixture.frame([&] {
+		ui.paint_default(face);
+		ui.paint_default(make(ui_part::sort_mark, face.m_bounds));
+		ui.paint_default(make(ui_part::field, face.m_bounds));
+		for (int i = 0; i < 5; ++i)
+			ui.paint_default(face);
+	});
+	const auto& expected = fixture.m_backend->m_list.instances;
+	FGUI_CHECK(!painted.empty() && expected.size() == painted.size() && buttons == 2 && marks == 1);
+	FGUI_CHECK(!std::memcmp(expected.data(), painted.data(), painted.size() * sizeof(s_shape_instance)));
+}
+
+FGUI_TEST(ui_style_controls) {
+	c_ui_fixture fixture(1.5f);
+	auto& ui = fixture.m_ui;
+	auto style = ui.style();
+	style.m_metrics.m_control = 36.f;
+	style.m_metrics.m_row_gap = 10.f;
+	style.m_motion.m_enabled = false;
+	style.m_theme[ui_color::accent] = { 0.f, 1.f, 0.f };
+	s_ui_paint button;
+	style.set_painter(ui_part::button, [](c_ui_context& context, const s_ui_paint& paint, void* user) {
+		*static_cast<s_ui_paint*>(user) = paint;
+		context.renderer().draw_quad_desc({ paint.m_bounds, context.color(ui_color::accent), 0.f, pixel_snap::nearest });
+	}, &button);
+	s_ui_result result, check;
+	bool value = false;
+	const auto draw = [&] {
+		auto panel = ui.window("w", "Window");
+		{
+			auto scoped = ui.override_style(style);
+			result = ui.button("button", "Save");
+		}
+		check = ui.checkbox("check", "Enabled", value);
+	};
+	fixture.settle(draw);
+	FGUI_CHECK(button.m_bounds.height() == 36 && fixture.middle(ui_part::check).m_y - button.m_bounds.m_bottom == 26.f);
+	const auto& shape = fixture.m_backend->m_list.instances.at(fixture.drawn_before(button.m_bounds));
+	FGUI_CHECK(shape.clr.x == 0.f && shape.clr.y == 1.f && shape.clr.z == 0.f);
+	fixture.click(c_ui_fixture::middle(button.m_bounds));
+	fixture.frame(draw);
+	FGUI_CHECK(result.m_focused && result.m_activated && button.m_hover == 1.f && !value);
+	fixture.click(fixture.middle(ui_part::check));
+	fixture.frame(draw);
+	FGUI_CHECK(check.m_focused && check.m_committed && value);
+	auto next = ui.style();
+	next.m_theme = make_theme(make_palette(ui_preset::light));
+	next.set_painter(ui_part::check, [](c_ui_context&, const s_ui_paint&, void*) {});
+	ui.set_style(next);
+	fixture.frame(draw);
+	FGUI_CHECK(check.m_focused && !check.m_changed && value && !fixture.count(ui_part::check));
+	fixture.key(VK_SPACE);
+	fixture.frame(draw);
+	FGUI_CHECK(check.m_focused && check.m_committed && !value && ui.event_used(0));
+	fixture.settle(draw);
+	allocations = 0;
+#ifdef _DEBUG
+	const auto previous = _CrtSetAllocHook(count_allocation);
+#endif
+	fixture.frame(draw);
+#ifdef _DEBUG
+	_CrtSetAllocHook(previous);
+#endif
+	FGUI_CHECK(!allocations && !ui.stats().m_measured && !ui.stats().m_problem_count);
+}
+
+FGUI_TEST(ui_style_choice_pitch) {
+	c_ui_fixture fixture;
+	auto& ui = fixture.m_ui;
+	for (const auto role : { ui_role::list, ui_role::radio_group, ui_role::nav_list, ui_role::tab_list }) {
+		int selected = -1;
+		auto style = ui.style();
+		const auto draw = [&] {
+			auto panel = ui.window("w", "Window");
+			auto scoped = ui.override_style(style);
+			const s_ui_nav_item items[] = { { "A" }, { "B" }, { "C" } };
+			if (role == ui_role::list)
+				ui.list_box(role, selected, { "A", "B", "C" }, 3);
+			else if (role == ui_role::radio_group)
+				ui.radio(role, selected, { "A", "B", "C" });
+			else if (role == ui_role::nav_list)
+				ui.nav_list(role, selected, items, std::size(items));
+			else
+				ui.tabs(role, selected, { "A", "B", "C" });
+		};
+		fixture.settle(draw);
+		const auto part = role == ui_role::radio_group ? ui_part::radio : ui_part::item;
+		fixture.click(fixture.middle(part, 2));
+		style.m_metrics.m_item *= 2.f;
+		style.m_metrics.m_row *= 2.f;
+		style.m_metrics.m_nav_item *= 2.f;
+		style.m_metrics.m_control_padding *= 4.f;
+		fixture.frame(draw);
+		FGUI_CHECK(selected == -1); // a click aimed at the old layout must not choose another row
+		fixture.click(fixture.middle(part, 2));
+		style.m_theme = make_theme(make_palette(ui_preset::light));
+		fixture.frame(draw);
+		FGUI_CHECK(selected == 2);
+		fixture.key(VK_HOME);
+		style.m_metrics = {};
+		fixture.frame(draw);
+		FGUI_CHECK(selected == 0 && !ui.stats().m_problem_count);
+		if (role == ui_role::radio_group) {
+			style.m_metrics.m_row_gap = 70000.f;
+			fixture.settle(draw);
+			FGUI_CHECK(fixture.middle(part, 2).m_y - fixture.middle(part).m_y == 64.f);
+			fixture.click(fixture.middle(part, 2));
+			fixture.frame(draw);
+			FGUI_CHECK(selected == 2); // the hit area includes the last row at the fallback pitch
+		}
+	}
+
+	auto style = ui.style();
+	int selected = 0, rows = 3;
+	bool combo = false;
+	const auto draw = [&] {
+		auto panel = ui.window("choices", "Choices");
+		auto scoped = ui.override_style(style);
+		constexpr int errors = FE_INVALID | FE_DIVBYZERO | FE_OVERFLOW;
+		std::feclearexcept(errors);
+		if (combo)
+			ui.combo("combo", {}, selected, { "A", "B", "C" });
+		else
+			ui.list_box("list", selected, { "A", "B", "C" }, rows);
+		const int raised = std::fetestexcept(errors);
+		if (raised)
+			std::printf("%s: pitch %g, rows %d, floating-point exceptions %d\n", combo ? "combo" : "list", ui.metrics().m_item, rows, raised);
+		FGUI_CHECK(!raised);
+	};
+	style.m_metrics.m_item = 0.f;
+	fixture.settle(draw);
+	FGUI_CHECK(fixture.part(ui_part::item).m_bounds.height() == 28.f);
+	rows = (std::numeric_limits<int>::max)();
+	fixture.frame(draw);
+	combo = true;
+	style.m_metrics.m_item = 28.f;
+	fixture.settle(draw);
+	fixture.click(fixture.middle(ui_part::field));
+	fixture.frame(draw);
+	FGUI_CHECK(fixture.count(ui_part::popup) == 1);
+	for (const float pitch : invalid_pitches) {
+		style.m_metrics.m_item = pitch;
+		style.m_metrics.m_popup_items = pitch;
+		fixture.frame(draw);
+		FGUI_CHECK(fixture.count(ui_part::popup) == 1 && fixture.part(ui_part::item).m_bounds.height() == 28.f);
+	}
+	fixture.key(VK_END);
+	fixture.key(VK_RETURN);
+	fixture.frame(draw);
+	FGUI_CHECK(selected == 2 && !ui.stats().m_problem_count);
 }
 
 FGUI_TEST(ui_transitions) {

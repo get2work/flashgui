@@ -14,12 +14,25 @@ namespace {
 	constexpr size_t text_slots = 4096; // half of them are used
 	constexpr float widest_bar = 32.f;
 
+	// half a pixel at the largest scale up to the largest window side
+	float checked_pitch(float pitch, float otherwise) noexcept {
+		return std::isfinite(pitch) && pitch >= 1.f / 16.f && pitch <= 65536.f ? pitch : otherwise;
+	}
+
 	// what is no number is as if nobody had set it
 	void check_metrics(s_ui_metrics& metrics) {
 		const s_ui_metrics usual;
 		const auto check = [](float& value, float otherwise, float most) { value = std::isfinite(value) ? std::clamp(value, 0.f, most) : otherwise; };
+		metrics.m_item = checked_pitch(metrics.m_item, usual.m_item);
+		metrics.m_nav_item = checked_pitch(metrics.m_nav_item, usual.m_nav_item);
+		metrics.m_popup_items = std::isfinite(metrics.m_popup_items) ? std::clamp(metrics.m_popup_items, 1.f, float(1 << 24)) : usual.m_popup_items;
 		check(metrics.m_scrollbar, usual.m_scrollbar, widest_bar);
 		check(metrics.m_notice_bottom, usual.m_notice_bottom, FLT_MAX);
+	}
+
+	void resolve_style(s_ui_style& style) {
+		complete_theme(style.m_theme);
+		check_metrics(style.m_metrics);
 	}
 
 	s_rectf overlap(const s_rectf& a, const s_rectf& b) {
@@ -356,6 +369,8 @@ s_ui_open_scope* s_ui_state::open(ui_scope kind) {
 	if (m_depth == ui_scope_limit)
 		return nullptr;
 
+	if (kind == ui_scope::style)
+		m_saved_styles.push_back(m_style); // can throw, before opening the scope
 	auto& scope = m_scopes[m_depth++];
 	scope = {};
 	scope.m_kind = kind;
@@ -390,6 +405,10 @@ void s_ui_state::close_top() noexcept {
 		break;
 	case ui_scope::metric:
 		m_style.m_metrics.*scope.m_metric = scope.m_metric_value;
+		break;
+	case ui_scope::style:
+		m_style = m_saved_styles.back();
+		m_saved_styles.pop_back();
 		break;
 	default:
 		break;
@@ -440,6 +459,21 @@ bool s_ui_state::visible(const s_rectf& bounds) const noexcept {
 	return !overlap(bounds, m_layout.m_clip).empty();
 }
 
+// what a choice uses to turn a position in its bounds into an index
+std::optional<s_pointf> s_ui_state::choice_metrics(ui_role role) const noexcept {
+	const auto& metrics = m_style.m_metrics;
+	switch (role) {
+	case ui_role::list: return s_pointf{ 0.f, metrics.m_item };
+	case ui_role::nav_list: return s_pointf{ 0.f, metrics.m_nav_item };
+	case ui_role::radio_group: {
+		const s_ui_metrics usual;
+		return s_pointf{ 0.f, checked_pitch(row_height() + metrics.m_row_gap, usual.m_row + usual.m_row_gap) };
+	}
+	case ui_role::tab_list: return s_pointf{ metrics.m_control_padding, metrics.m_text };
+	default: return std::nullopt;
+	}
+}
+
 s_ui_item s_ui_state::add_item(const c_ui_key& key, ui_role role, const s_rectf& bounds, const s_rectf& hit, bool password) {
 	const uint64_t id = key.hash(m_scope_id);
 	const auto item = add_item(touch(id, ui_entry::item, key) ? id : 0, role, bounds, hit, password);
@@ -463,6 +497,12 @@ s_ui_item s_ui_state::add_item(uint64_t id, ui_role role, const s_rectf& bounds,
 	record.m_bounds = bounds;
 	record.m_hit = hit;
 	record.m_role = role;
+	if (const auto metrics = choice_metrics(role)) {
+		if (auto* entry = find(id); entry && entry->m_kind == ui_entry::item) {
+			entry->m_values[1] = metrics->m_x;
+			entry->m_values[2] = metrics->m_y;
+		}
+	}
 	record.m_keys = keys_of(role);
 	record.m_flags = record_press;
 	if (password)
@@ -596,6 +636,11 @@ void s_ui_state::redraw_after(float seconds) noexcept {
 }
 
 void s_ui_state::paint(const s_ui_paint& paint) {
+	if (paint.m_part < ui_part::count) {
+		const auto& part = m_style.m_part_painters[static_cast<size_t>(paint.m_part)];
+		if (part.m_painter)
+			return part.m_painter(m_ui, paint, part.m_user);
+	}
 	if (m_style.m_painter)
 		m_style.m_painter(m_ui, paint, m_style.m_painter_user);
 	else
@@ -640,14 +685,39 @@ void c_ui_context::set_style(const s_ui_style& style) {
 	std::copy(std::begin(copy), std::end(copy), state.m_base_family);
 	state.m_base_style = style;
 	state.m_base_style.m_family = state.m_base_family;
-	complete_theme(state.m_base_style.m_theme);
-	check_metrics(state.m_base_style.m_metrics);
+	resolve_style(state.m_base_style);
 	state.m_has_new_style = true;
 }
 
 const s_ui_style& c_ui_context::style() const noexcept { return m_state->m_base_style; }
+const s_ui_style& c_ui_context::current_style() const noexcept { return m_state->m_style; }
 const s_ui_metrics& c_ui_context::metrics() const noexcept { return m_state->m_style.m_metrics; }
 const s_color& c_ui_context::color(ui_color role) const noexcept { return m_state->m_style.m_theme[role]; }
+
+c_ui_scope c_ui_context::override_style(const s_ui_style& style) {
+	auto& state = *m_state;
+	if (!state.m_in_frame)
+		return state.refuse(ui_problem::frame_misuse, "override_style");
+	if (!state.open(ui_scope::style))
+		return state.refuse(ui_problem::entries_full, "override_style");
+	state.m_style = style;
+	state.m_style.m_family = state.m_saved_styles.back().m_family; // not part of the text cache key
+	resolve_style(state.m_style);
+	return state.hand_out();
+}
+
+c_ui_scope c_ui_context::override_painter(ui_painter painter, void* user) {
+	auto& state = *m_state;
+	if (!state.m_in_frame)
+		return state.refuse(ui_problem::frame_misuse, "override_painter");
+	if (!state.open(ui_scope::style))
+		return state.refuse(ui_problem::entries_full, "override_painter");
+	auto& style = state.m_style;
+	style.m_painter = painter;
+	style.m_painter_user = painter ? user : nullptr;
+	std::fill(std::begin(style.m_part_painters), std::end(style.m_part_painters), s_ui_painter_binding{});
+	return state.hand_out();
+}
 
 c_ui_scope c_ui_context::override_color(ui_color role, const s_color& color) {
 	auto& state = *m_state;

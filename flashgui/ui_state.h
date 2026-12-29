@@ -11,6 +11,7 @@
 
 #include <bitset>
 #include <cfloat>
+#include <chrono>
 #include <exception>
 #include <vector>
 
@@ -55,7 +56,8 @@ namespace fgui {
 		ui_entry m_kind = ui_entry::item;
 		uint8_t m_flags = 0;
 		uint16_t m_spare = 0; // scroll: 1/64 units at the end of the content where nothing is, see overflows
-		float m_values[4]{}; // group: body height. row: widths of content tracks. scroll: offset, content height, view height, asked width
+		// group: body height. row: widths of content tracks. scroll: offset, content height, view height, asked width
+		float m_values[4]{}; // choice item: pressed index plus one, then the two choice metrics
 	};
 	static_assert(sizeof(s_ui_entry) == 32);
 
@@ -121,6 +123,15 @@ namespace fgui {
 		s_pointf m_aim{};      // and the place on it
 		int m_row = -1;        // of a list and its like, with the hash of its text. -1: none. see read_choice
 		uint64_t m_row_name = 0; // for a table: the actual row key of a click
+	};
+
+	struct s_ui_typeahead {
+		uint64_t m_id = 0, m_row_name = 0;
+		uint32_t m_frame = 0;
+		int m_at = -1, m_count = 0;
+		std::chrono::steady_clock::time_point m_time{};
+		char32_t m_letters[32]{};
+		size_t m_size = 0;
 	};
 
 	// one change of a value, from the press or the first key to its end. see s_ui_state::take
@@ -197,7 +208,7 @@ namespace fgui {
 		s_rectf m_named_bounds{};
 	};
 
-	enum class ui_scope : uint8_t { id, disabled, color, metric, group, row, columns, scroll }; // window and popup: scroll, with a layer
+	enum class ui_scope : uint8_t { id, disabled, color, metric, style, group, row, columns, scroll }; // window and popup: scroll, with a layer
 
 	// how things were before the scope, and what its end has to write down
 	struct s_ui_open_scope {
@@ -282,6 +293,7 @@ namespace fgui {
 		s_ui_item add_item(const c_ui_key& key, ui_role role, const s_rectf& bounds, const s_rectf& hit, bool password = false);
 		void add_record(const s_ui_record& record); // fills in parent, surface, order and hit
 		bool visible(const s_rectf& bounds) const noexcept;
+		std::optional<s_pointf> choice_metrics(ui_role role) const noexcept;
 
 		// a click, space or enter, counted
 		uint32_t activations(const s_ui_item& item) const noexcept;
@@ -386,6 +398,7 @@ namespace fgui {
 
 		s_ui_style m_style{};       // with the overrides that are open
 		s_ui_style m_base_style{};  // as set, m_style gets it at the next begin_frame
+		std::vector<s_ui_style> m_saved_styles; // only open style and painter overrides
 		bool m_has_new_style = false;
 		bool m_rescaled = false;    // another scale, font or metrics than in the last frame. what is held is grabbed anew where it is now
 		wchar_t m_family[ui_family_limit]{}, m_base_family[ui_family_limit]{};
@@ -442,6 +455,7 @@ namespace fgui {
 		bool m_focus_ring = false;
 		bool m_active = true;        // Tab without a focus is ours. a press outside of the ui gives it to the host
 		bool m_touched = false;      // the last press was on the ui. until then page keys without a focus are the host's
+		s_ui_typeahead m_typeahead{};
 		s_ui_exclusive m_exclusive{};
 		uint64_t m_key_owners[256]{}; // from the down to the up
 		std::bitset<256> m_silent_keys; // whose control lost them. the repeats do nothing, a list with the focus does not walk

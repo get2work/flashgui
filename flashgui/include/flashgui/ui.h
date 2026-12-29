@@ -116,6 +116,7 @@ namespace fgui {
 
 	/*
 	* @brief How much of a row one cell gets. All tracks are known before the first child, so one pass is enough.
+	* @param max - upper limit in logical units for content and flex. Negative or nonfinite: no limit. The minimum wins.
 	*/
 	struct s_ui_track {
 		enum class kind : uint8_t { fixed, content, flex };
@@ -123,11 +124,14 @@ namespace fgui {
 		kind m_kind = kind::flex;
 		float m_size = 1.f; // fixed: units. flex: weight
 		float m_min = 0.f;
+		float m_max = -1.f;
 
 		static constexpr s_ui_track fixed(float size) noexcept { return { kind::fixed, size, size }; }
 		// what the child asked for in the last frame, at least min in the first. at most four per row
 		static constexpr s_ui_track content(float min = 24.f) noexcept { return { kind::content, 0.f, min }; }
+		static constexpr s_ui_track content(float min, float max) noexcept { return { kind::content, 0.f, min, max }; }
 		static constexpr s_ui_track flex(float weight = 1.f, float min = 0.f) noexcept { return { kind::flex, weight, min }; }
+		static constexpr s_ui_track flex(float weight, float min, float max) noexcept { return { kind::flex, weight, min, max }; }
 	};
 
 	/*
@@ -385,6 +389,13 @@ namespace fgui {
 		bool (*m_get_clipboard)(std::string& text, void* user) = nullptr;
 		bool (*m_set_clipboard)(std::string_view text, void* user) = nullptr;
 		void* m_clipboard_user = nullptr;
+
+		/*
+		* @brief Match a prefix in a focused list_box or open combo. False: cycle by one initial. True: up to 32 UTF-8
+		* scalars, less than 750 ms between matched text events. A repeated initial cycles. Space is not a letter.
+		* Ignores case for ASCII and Latin-1 capitals only. No normalization. A combo only highlights until confirmation.
+		*/
+		bool m_typeahead = false;
 	};
 
 	/*
@@ -432,13 +443,29 @@ namespace fgui {
 		/*
 		* @brief Applies at the next begin_frame. Changes neither focus nor values. The family name is copied. Colors that a theme
 		* leaves out, and a scroll bar or room for notifications that cannot be, are replaced; style() has what counts.
+		* List, navigation and radio pitches outside 1/16..65536 logical units use their defaults, also in overrides.
+		* Popup row counts are limited to 1..2^24. Nonfinite values in a style use the defaults for these metrics.
+		* Keep painters and their user data alive until the replacement takes effect.
 		*/
 		void set_style(const s_ui_style& style);
 		const s_ui_style& style() const noexcept; // the last set_style, without overrides
-		const s_color& color(ui_color role) const noexcept; // these two with the overrides that are open, for painters
+		const s_ui_style& current_style() const noexcept; // active at the last begin_frame, with all open overrides
+		const s_color& color(ui_color role) const noexcept;
 		const s_ui_metrics& metrics() const noexcept;
 
+		/*
+		* @brief Copies theme, metrics, motion and painters for this scope. The family stays that of the frame: use set_style to
+		* change it. Painters and their user data are borrowed until close. Tooltips and notices draw at end_frame without overrides.
+		*/
+		c_ui_scope override_style(const s_ui_style& style);
+
+		/*
+		* @param painter - replaces all painters, including per-part bindings. Null uses the built-in look for every part.
+		* @param user - borrowed until the scope closes.
+		*/
+		c_ui_scope override_painter(ui_painter painter, void* user = nullptr);
 		c_ui_scope override_color(ui_color role, const s_color& color);
+		// refuses nonfinite values without opening a scope
 		c_ui_scope override_metric(float s_ui_metrics::* metric, float value);
 
 		/*
@@ -566,6 +593,14 @@ namespace fgui {
 		* @brief Takes the next cell, registers it for the pointer, Tab and the keys of its role.
 		*/
 		s_ui_item item(c_ui_key key, ui_role role, s_pointf size = {});
+
+		/*
+		* @param bounds - logical edges from the content origin, including in a scrolled area. In a row, relative to
+		* the current cell (the first before any child). Empty or nonfinite: no item.
+		* @brief Routes like item without taking a cell or adding to measured content. Reserve any space separately.
+		* @return Use m_bounds for drawing: it includes the origin and scroll offset.
+		*/
+		s_ui_item item_at(c_ui_key key, ui_role role, const s_rectf& bounds);
 
 		s_ui_result button_behavior(const s_ui_item& item);
 

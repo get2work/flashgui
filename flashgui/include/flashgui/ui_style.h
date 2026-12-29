@@ -4,7 +4,7 @@
 
 #include "drawing.h"
 
-// appearance of the optional ui: colour roles, sizes, motion and one replaceable painter. no behaviour in here
+// appearance of the optional ui: colour roles, sizes, motion and replaceable painters. no behaviour in here
 namespace fgui {
 	class c_ui_context;
 
@@ -170,7 +170,8 @@ namespace fgui {
 		picker_bar,    // hue, or alpha
 		picker_marker, // where the color lies on them
 		separator,     // a line between entries, or beside the text of a section
-		sort_mark      // in a table header, m_value 0 ascending, 1 descending
+		sort_mark,     // in a table header, m_value 0 ascending, 1 descending
+		count
 	};
 
 	// s_ui_paint::m_value of a ui_part::item, which has several looks and no part of its own for them
@@ -213,18 +214,34 @@ namespace fgui {
 	};
 
 	/*
-	* @param user - s_ui_style::m_painter_user.
+	* @param user - borrowed from the binding for this part, or m_painter_user for the style-wide painter.
 	* @brief Draws one part through ui.renderer(). Must not change values, focus or input. Call ui.paint_default(paint) for
 	* the parts it leaves alone.
 	*/
 	using ui_painter = void (*)(c_ui_context& ui, const s_ui_paint& paint, void* user);
+
+	struct s_ui_painter_binding {
+		ui_painter m_painter = nullptr;
+		void* m_user = nullptr;
+	};
 
 	struct s_ui_style {
 		s_ui_theme m_theme = make_theme(make_palette(default_ui_preset));
 		s_ui_metrics m_metrics{};
 		s_ui_motion m_motion{};
 		const wchar_t* m_family = L"Segoe UI"; // copied by set_style, at most 63 characters
-		ui_painter m_painter = nullptr;        // null draws the default look
+		ui_painter m_painter = nullptr;        // for parts without a binding. null draws the default look
 		void* m_painter_user = nullptr;
+		s_ui_painter_binding m_part_painters[static_cast<size_t>(ui_part::count)]{};
+
+		/*
+		* @param painter - null clears the binding, so this part uses m_painter again.
+		* @param user - borrowed while the style or any copy is in use.
+		* @brief Replaces the drawing of one part. Ignores unknown parts.
+		*/
+		void set_painter(ui_part part, ui_painter painter, void* user = nullptr) noexcept {
+			if (part < ui_part::count)
+				m_part_painters[static_cast<size_t>(part)] = { painter, painter ? user : nullptr };
+		}
 	};
 }

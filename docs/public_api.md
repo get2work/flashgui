@@ -1117,13 +1117,26 @@ Everything that `ui.h` declares is built.
 | Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `table`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper`, `range_slider` (`float`, `int`), `text_field`, `color_field`, `keybind`, `space` | |
 | Display | `plot(key, samples, count, desc = {})` returns `s_ui_plot_result` | [Read-only line or bars](ui.md#plots), CPU recording only so far |
 | Notices | `tooltip`, `notify`, `shortcut_text` | |
-| Look | `set_style`, `override_color`, `override_metric`, nine presets in two densities (`ui_style.h`) | |
-| Your own controls | `item`, `button_behavior`, `slider_behavior`, `draw_text`, `measure`, `paint`, `paint_default` | |
+| Look | `set_style`, `style`, `current_style`, `override_style`, `override_color`, `override_metric`, `override_painter`, `s_ui_style::set_painter` | [Custom styles](ui.md#themes-scale-and-density), nine presets in two densities |
+| Your own controls | `item`, `item_at`, `button_behavior`, `slider_behavior`, `draw_text`, `measure`, `paint`, `paint_default` | |
+
+**Rebuild the library and all UI consumers together.** `s_ui_style` adds per-part painter bindings, `s_ui_config` adds
+`m_typeahead` (off by default) and `s_ui_track` adds a fourth member, `m_max`. Three-field initializers still work;
+update structured bindings. When taking the address of `content` or `flex`, specify the function pointer type to select an overload.
+
+### Styles and painters
+
+- Call `set_style` between frames. `style()` returns the base; `current_style()` includes open overrides. Copy the latter before editing it. `override_style(const s_ui_style&)` keeps the base font family. Tooltips and notices use the frame's base at `end_frame`.
+- `s_ui_style::set_painter(ui_part, ui_painter, void* user = nullptr)` takes precedence over `m_painter` and `m_painter_user`. Passing a null painter clears only that part, restoring the style-wide fallback or, if absent, built-in drawing.
+- `override_painter(ui_painter, void* user = nullptr)` replaces both levels until its scope ends. A null painter here selects built-in drawing for every part. Callback data is borrowed, not owned by the context. `paint_default` bypasses dispatch but uses the active style.
+- Existing style-wide painters need no changes. `set_style` copies the family name but takes effect only at the next `begin_frame`. Keep old callbacks and data alive through the switch and while any copy can call them. Scoped bindings must remain valid until the scope closes.
 
 ### Rows, columns and areas
 
 - `row("name", { s_ui_track::content(), s_ui_track::flex() })` puts one child into each cell, further children start the next line. **At most 8 tracks**, more
-  are ignored. A row that is too wide is cut at the edge of its container and reported.
+  are ignored. `s_ui_track::content(min, max)` and `flex(weight, min, max)` limit logical widths. Omitted, negative or nonfinite maxima mean no cap. Zero is a cap; the minimum wins a conflict.
+- Content starts from the last measurement, capped, and shrinks toward its minimum to leave room for flex minima. Positive weights divide the rest, redistributing around both limits. Zero weight gets the minimum. Unused space stays on the right.
+- Cumulative shares snap to target pixels where limits allow; the last participating share gets the remainder. If minima and gaps do not fit, the row keeps them, clips at the container edge and reports `row_too_wide`.
 - `columns(2)` takes groups by `s_ui_group_desc::m_column`. In a narrow window the columns go below each other.
 - **A scroll bar takes no width from the content.** It lies in the middle of the free space beside it: the padding of the window, group or popup, the gap to the next cell, or
   the inset of a list. So the content of an area ends where its neighbors above and below end, with and without a bar. All of that space takes the mouse: drag the bar, or
@@ -1316,9 +1329,13 @@ looks different without input, negative for never) and `m_lost_id`. With `c_win3
 `m_press` go from 0 to 1 and back with the times of `s_ui_motion`, ready for `s_ui_paint` or your own colors. `m_hovered` and `m_active` switch at once. At most
 16 controls fade at the same time, others jump. Fades ask for frames also if you do not show them.
 
+`item_at(c_ui_key, ui_role, const s_rectf&)` returns an `s_ui_item` with the same routing as `item` but no effect on the flow cursor or measured extent. Bounds are logical offsets from the content or current row cell origin; empty or nonfinite bounds register nothing. See [manual placement](ui.md#your-own-controls).
+
 `stats().m_problem_count` and `problem(index)` report mistakes, such as the same name twice in one scope. Debug builds also write them to the debug output.
 
 ### Keyboard
+
+`s_ui_config::m_typeahead` enables [prefix lookup](ui.md#typeahead) in focused list boxes and open combos (32 scalars, 750 ms). Lists select immediately; combos require confirmation. The default remains single-initial cycling.
 
 Tab and Shift + Tab move the focus, Ctrl + Tab changes the window, Space and Enter activate. Arrows move a slider by one step, Page Up and Page Down by
 ten, Home and End to its limits. Lists, tabs, menus and radio groups are one stop too, arrows move inside.

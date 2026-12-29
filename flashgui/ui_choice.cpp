@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ui_choice.h"
+#include "text_units.h"
 #include <cmath>
 
 using namespace fgui;
@@ -16,13 +17,12 @@ namespace {
 		return (c >= U'A' && c <= U'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7) ? c + 32 : c;
 	}
 
-	char32_t first_letter(std::string_view text) noexcept {
-		if (text.empty())
-			return 0;
-		const auto lead = static_cast<uint8_t>(text[0]);
-		if (lead < 0x80)
-			return folded(lead);
-		return (lead == 0xc2 || lead == 0xc3) && text.size() > 1 ? folded(static_cast<char32_t>((lead & 0x1f) << 6 | (static_cast<uint8_t>(text[1]) & 0x3f))) : 0;
+	bool starts_with(std::string_view text, std::u32string_view letters) noexcept {
+		size_t i = 0;
+		for (const auto letter : letters)
+			if (i == text.size() || folded(detail::decode_utf8(text, i)) != letter)
+				return false;
+		return true;
 	}
 
 	float widest(s_ui_state& state, const c_ui_items& items, const s_ui_font& font) {
@@ -47,6 +47,18 @@ namespace {
 		int m_count = 0;
 		float m_pitch = 0.f, m_height = 0.f; // of a row, and of what is seen
 		ui_item_look m_look = ui_item_look::list;
+		bool m_matched = false;
+
+		// clamp before the cast: MSVC can convert even a discarded result, and INT_MAX rows round up in float
+		int rows_in(float height) const noexcept {
+			const double rows = (std::max)(0.f, height / m_pitch);
+			return static_cast<int>((std::min)(rows, static_cast<double>(m_count)));
+		}
+
+		int row_at(float y) const noexcept {
+			const int row = rows_in(y);
+			return y >= 0.f && row < m_count ? row : -1;
+		}
 	};
 
 	float offset_for(const s_list& list, int at, float offset) {
@@ -54,15 +66,31 @@ namespace {
 		return (std::max)((std::min)(offset, top), top + list.m_pitch - list.m_height);
 	}
 
-	bool read_list(s_ui_state& state, const s_list& list, int& at) {
+	bool read_list(s_ui_state& state, s_list& list, int& at) {
 		const auto* const area = last_record(state, list.m_area);
-		const s_ui_choice choice{ list.m_count, (std::max)(static_cast<int>(list.m_height / list.m_pitch) - 1, 1), false, &list.m_items, true };
+		s_ui_choice choice{ list.m_count, (std::max)(list.rows_in(list.m_height) - 1, 1), false, &list.m_items, true };
+		auto& prefix = state.m_typeahead;
+		if (state.m_config.m_typeahead) {
+			choice.m_typeahead_match = &list.m_matched;
+			if (prefix.m_id == list.m_id && (state.m_interrupted || state.m_disabled || prefix.m_frame != state.m_last_frame ||
+				prefix.m_at != at || prefix.m_count != list.m_count))
+				prefix = {};
+		}
+		if (state.m_exclusive.m_id == list.m_id)
+			state.discard_input(list.m_id);
 		const int before = at;
 		const bool picked = read_choice(state, list.m_id, choice, at, [&](s_pointf place) {
-			const float row = std::floor((place.m_y + (area ? area->m_scrolled : 0.f)) / list.m_pitch);
-			return row >= 0.f && row < static_cast<float>(list.m_count) ? static_cast<int>(row) : -1;
+			return list.row_at(place.m_y + (area ? area->m_scrolled : 0.f));
 		}, [&](int row) { return list.m_items[static_cast<size_t>(row)]; });
-		if (at != before)
+		if (prefix.m_id == list.m_id) {
+			if (picked || state.m_focus != list.m_id)
+				prefix = {};
+			else
+				prefix.m_frame = state.m_frame;
+		}
+		if (list.m_matched && state.m_focus == list.m_id)
+			state.m_focus_ring = true;
+		if (at != before || list.m_matched)
 			if (s_ui_entry* const entry = state.find(list.m_area))
 				entry->m_values[0] = offset_for(list, at, entry->m_values[0]);
 		return picked;
@@ -79,18 +107,20 @@ namespace {
 		const float top = layout.m_start;
 		const s_ui_entry* const area = state.find(list.m_area);
 		const float right = view.m_right - (area && state.overflows(*area, static_cast<float>(view.height())) ? state.missing_lane(text_inset, view.width() - text_inset) : 0.f);
-		int under = -1;
-		if (item.m_hovered) {
-			const float row = std::floor((state.m_pointer.m_y - top) / list.m_pitch);
-			under = row >= 0.f && row < static_cast<float>(list.m_count) ? static_cast<int>(row) : -1;
+		const int under = item.m_hovered ? list.row_at(state.m_pointer.m_y - top) : -1;
+		if (!hot && list.m_matched && item.m_show_focus) {
+			auto target = state.m_records.back();
+			target.m_bounds.m_top = top + static_cast<float>(index) * list.m_pitch;
+			target.m_bounds.m_bottom = target.m_bounds.m_top + list.m_pitch;
+			state.reveal(state.m_records, target);
 		}
-		if (hot && under >= 0 && (state.m_pointer.m_x != state.m_last_pointer.m_x || state.m_pointer.m_y != state.m_last_pointer.m_y))
+		if (hot && !list.m_matched && under >= 0 && (state.m_pointer.m_x != state.m_last_pointer.m_x || state.m_pointer.m_y != state.m_last_pointer.m_y))
 			*hot = under;
 
 		const s_ui_font font{ state.m_style.m_metrics.m_text };
 		const auto clip = layout.m_clip;
 		if (item.m_visible && !clip.empty()) {
-			const int first = (std::max)(static_cast<int>((clip.m_top - top) / list.m_pitch), 0);
+			const int first = list.rows_in(clip.m_top - top);
 			for (int i = first; i < list.m_count; ++i) {
 				const float y = top + static_cast<float>(i) * list.m_pitch;
 				if (y >= clip.m_bottom)
@@ -142,15 +172,43 @@ int fgui::stepped_entry(const s_ui_choice& choice, int from, uint8_t key) noexce
 	}
 }
 
-int fgui::lettered_entry(const s_ui_choice& choice, int from, char32_t letter) {
-	letter = folded(letter);
-	if (!choice.m_letters || letter <= U' ')
+int fgui::lettered_entry(s_ui_state& state, uint64_t id, const s_ui_choice& choice, int from, const s_input_event& input) {
+	const char32_t letter = folded(input.m_codepoint);
+	if (!choice.m_letters || letter <= U' ' || (!choice.m_typeahead_match && letter > 0xff))
 		return from;
-	const int start = chosen(from, choice.m_count) ? from + 1 : 0;
+
+	const auto& items = *choice.m_letters;
+	auto& prefix = state.m_typeahead;
+	std::u32string_view letters(&letter, 1);
+	if (choice.m_typeahead_match) {
+		if (prefix.m_id && (prefix.m_id != id || input.m_time - prefix.m_time >= std::chrono::milliseconds(750) ||
+			!chosen(from, choice.m_count) || c_ui_key(items[static_cast<size_t>(from)]).hash(0) != prefix.m_row_name))
+			prefix = {};
+		if (prefix.m_size == std::size(prefix.m_letters))
+			return from;
+		// repeat a single initial to cycle. a longer prefix may have doubles
+		const size_t length = prefix.m_size == 1 && prefix.m_letters[0] == letter ? 1 : prefix.m_size + 1;
+		prefix.m_letters[length - 1] = letter;
+		letters = { prefix.m_letters, length };
+	}
+
+	// an extension tries the current entry first
+	const int start = chosen(from, choice.m_count) ? from + (letters.size() == 1) : 0;
 	for (int i = 0; i < choice.m_count; ++i) {
 		const int candidate = static_cast<int>((static_cast<int64_t>(start) + i) % choice.m_count);
-		if (first_letter((*choice.m_letters)[static_cast<size_t>(candidate)]) == letter)
-			return candidate;
+		const auto text = items[static_cast<size_t>(candidate)];
+		if (!starts_with(text, letters))
+			continue;
+		if (choice.m_typeahead_match) {
+			*choice.m_typeahead_match = true;
+			prefix.m_id = id;
+			prefix.m_row_name = c_ui_key(text).hash(0);
+			prefix.m_at = candidate;
+			prefix.m_count = choice.m_count;
+			prefix.m_time = input.m_time;
+			prefix.m_size = letters.size();
+		}
+		return candidate;
 	}
 	return from;
 }
@@ -218,8 +276,8 @@ s_ui_result c_ui_context::radio(c_ui_key key, int& index, const c_ui_items& item
 	const auto& metrics = state.m_style.m_metrics;
 	const s_ui_font font{ metrics.m_text };
 	const int count = entry_count(items.size());
-	const float line = state.row_height(), pitch = line + metrics.m_row_gap;
-	const auto bounds = state.place((std::max)(static_cast<float>(count) * pitch - metrics.m_row_gap, line));
+	const float line = state.row_height(), pitch = state.choice_metrics(ui_role::radio_group)->m_y;
+	const auto bounds = state.place(count ? static_cast<float>(count - 1) * pitch + line : line);
 	if (state.asks_width())
 		state.ask_width(widest(state, items, font) + metrics.m_control_gap + metrics.m_check);
 
@@ -377,6 +435,13 @@ s_ui_result c_ui_context::combo(c_ui_key key, std::string_view label, int& index
 	if (state.m_has_owned && item.m_id && item.m_enabled)
 		for (const auto& event : state.m_events)
 			opens += event.m_owner == item.m_id && event.m_input.m_type == input_event_type::key_down && event.m_input.m_key == VK_DOWN && !event.m_input.m_repeat;
+	if (opens || (item.m_id && state.m_exclusive.m_id == item.m_id)) {
+		// a former field can still own the keys, including Down
+		if (const auto* drawn = last_record(state, item.m_id); !drawn || drawn->m_role != ui_role::combo) {
+			state.discard_input(item.m_id);
+			opens = 0;
+		}
+	}
 	result.m_activated = opens != 0;
 
 	const uint64_t popup_id = piece_id(item.m_id, ui_piece::popup);
@@ -398,7 +463,7 @@ s_ui_result c_ui_context::combo(c_ui_key key, std::string_view label, int& index
 		s_ui_popup_frame frame;
 		frame.m_width = state.snap(field.m_right) - state.snap(field.m_left); // both edges below those of the field
 		frame.m_height = static_cast<float>((std::max)(count, 1)) * list.m_pitch;
-		frame.m_shown = (std::max)(std::floor(metrics.m_popup_items), 1.f) * list.m_pitch;
+		frame.m_shown = std::floor(metrics.m_popup_items) * list.m_pitch;
 		frame.m_padding = list_padding;
 		frame.m_beside = text_inset;
 		list.m_height = popup->m_drawn ? static_cast<float>(popup->m_view.height()) : (std::min)(frame.m_height, frame.m_shown);

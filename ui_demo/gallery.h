@@ -141,11 +141,17 @@ struct s_settings_page {
 	int m_scale = 0; // 0: that of the monitor
 	bool m_compact = false;
 	int m_theme = 0;
-	fgui::s_color m_accent = fgui::make_palette(fgui::default_ui_preset).m_accent;
-	int m_radius = 4;
+	std::array<fgui::s_ui_palette, 9> m_palettes;
+	bool m_low_contrast = false;
+	int m_family = 0, m_look = 0;
+	int m_text_offset = 0, m_extra_gap = 0;
+	int m_radius = 4, m_border = 1;
 	bool m_motion = true;
+	int m_duration = 100;
 	bool m_sleep = true; // draw only when something changes
 	int m_limit = 3;     // of the frame rate, see frame_limit
+
+	s_settings_page();
 };
 
 /*
@@ -180,6 +186,7 @@ struct s_gallery {
 	s_layout_page m_layout;
 	s_notices_page m_notices;
 	s_settings_page m_settings;
+	bool (*m_copy_style)(std::string_view source) = nullptr;
 	s_status m_status;
 	s_frame_info m_frame;
 	uint32_t m_problems = 0; // that the ui found in the last frame
