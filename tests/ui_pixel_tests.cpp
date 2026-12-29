@@ -237,6 +237,138 @@ namespace {
 				FGUI_CHECK(after.m_pixels[size_t(y) * after.m_width + x] == after.m_pixels[size_t(top) * after.m_width + left]);
 	}
 
+	// two pictures per preset: keep focus and selection across the change of theme
+	void tools_panel(c_scene& scene) {
+		auto& ui = scene.m_ui;
+		auto style = ui.style();
+		style.m_motion.m_enabled = false;
+		style.set_painter(ui_part::item, [](c_ui_context& owner, const s_ui_paint& paint, void* user) {
+			static_cast<c_scene*>(user)->m_parts.push_back(paint);
+			owner.paint_default(paint);
+			if (paint.m_value == static_cast<float>(ui_item_look::list)) {
+				// the divider on the last visible row continues beyond the viewport
+				auto line = paint.m_bounds;
+				line.m_left += 298.f;
+				line.m_right = line.m_left + 4.f;
+				owner.renderer().draw_quad_desc({ line, owner.color(ui_color::border_strong) });
+			}
+		}, &scene);
+
+		static constexpr uint64_t keys[]{ 0x100000001ull, 0x200000001ull, 17, 9 };
+		const s_ui_table_column columns[]{ { "Source", 300.f, ui_align::start, true }, { "State" } };
+		int cells = 0;
+		s_ui_table_source source{ 4, &cells };
+		source.m_key = [](void*, int row) {
+			FGUI_CHECK(row >= 0 && row < 4);
+			return keys[row];
+		};
+		source.m_find = [](void*, uint64_t key) {
+			for (int i = 0; i < 4; ++i)
+				if (keys[i] == key)
+					return i;
+			return -1;
+		};
+		source.m_cell = [](void* user, int row, int column) -> std::string_view {
+			constexpr std::string_view names[]{ "Audio", "Camera", "Input", "Timer" };
+			FGUI_CHECK(row >= 0 && row < 3 && (column == 0 || column == 1));
+			auto& seen = *static_cast<int*>(user);
+			const int bit = 1 << (row * 2 + column);
+			FGUI_CHECK(!(seen & bit));
+			seen |= bit;
+			return column ? "Ready" : names[row];
+		};
+		source.m_row_offset = [](void*, int edge) {
+			constexpr double heights[]{ 0., 22., 66., 102., 132. };
+			FGUI_CHECK(edge >= 0 && edge <= 4);
+			return heights[edge];
+		};
+		uint64_t selected = keys[0];
+		bool enabled = true;
+		auto tint = s_color::from_rgba8(68, 164, 112, 255);
+		s_ui_shortcut shortcut{ VK_F6 };
+		s_ui_table_result result;
+		s_ui_plot_result levels, trend;
+		const auto draw = [&] {
+			scene.m_parts.clear();
+			ui.begin_frame(scene.renderer(), 1.f);
+			s_ui_window_desc desc;
+			desc.m_fill_target = true;
+			cells = 0;
+			if (auto opened = ui.window("tools", "Tools", desc)) {
+				if (auto row = ui.check_row("overlay", "Overlay", enabled, { s_ui_track::fixed(140.f), s_ui_track::fixed(88.f) })) {
+					ui.color_field("tint", {}, tint, false);
+					ui.keybind("key", {}, shortcut);
+				}
+				result = ui.table("sources", selected, source, { columns, 2, 3, { 0, false } });
+				constexpr float changes[]{ 4.f, -2.f, 0.f, 1.f };
+				constexpr float samples[]{ 1.f, 4.f, 4.f, 4.f, 0.f };
+				levels = ui.plot("levels", changes, std::size(changes), { ui_plot_kind::bars, 64.f });
+				trend = ui.plot("signal", samples, std::size(samples), { ui_plot_kind::line, 64.f });
+			}
+			ui.end_frame();
+		};
+
+		const auto px = [&](float v) { return scene.pixel(v); };
+		for (const auto preset : { default_ui_preset, ui_preset::light }) {
+			style.m_theme = make_theme(make_palette(preset));
+			ui.set_style(style);
+			scene.push(input_event_type::mouse_move, outside);
+			ui.notify(ui_level::success, "Sources ready", 10.f);
+			ui.notify(ui_level::warning, "Low signal", 10.f);
+			const bool light = preset == ui_preset::light;
+			for (const bool clicked : { false, true }) {
+				const bool second = light != clicked;
+				s_frame frame{ light ? "tools_light" : "tools_default", UINT(stage_width * scene.m_scale), UINT(stage_height * scene.m_scale) };
+				frame.m_pixels = scene.m_show(draw);
+				FGUI_CHECK(frame.m_pixels.size() == size_t(frame.m_width) * frame.m_height && !ui.stats().m_problem_count);
+				FGUI_CHECK(cells == 0x3f && result.m_request.m_column == -1 && selected == keys[second ? 1 : 0]);
+				FGUI_CHECK(result.m_changed == clicked && result.m_committed == clicked && result.m_activated == clicked);
+				FGUI_CHECK(result.m_focused == (clicked || light) && enabled && shortcut.m_key == VK_F6);
+				FGUI_CHECK(levels.m_has_data && levels.m_range.m_min == -2.f && levels.m_range.m_max == 4.f && !levels.m_hovered);
+				FGUI_CHECK(trend.m_has_data && trend.m_range.m_min == 0.f && trend.m_range.m_max == 4.f);
+				FGUI_CHECK(trend.m_hovered == clicked && (!clicked || (trend.m_index == 2 && trend.m_value == 4.f)));
+
+				const auto& theme = style.m_theme;
+				const auto swatch = scene.part(ui_part::swatch), key = scene.part(ui_part::field, 1), box = scene.part(ui_part::check);
+				FGUI_CHECK(swatch.m_right < key.m_left && key.m_right < box.m_left && px(middle(key).m_y) == px(middle(box).m_y));
+				scene.check(frame, "tint", swatch, px(12), px(8), tint);
+				scene.check(frame, "key", key, px(5), px(12), theme[ui_color::surface_inset]);
+				scene.check(frame, "checked", box, px(8), 0, theme[ui_color::accent]);
+
+				const auto body = scene.part(ui_part::item, 2);
+				FGUI_CHECK(px(body.m_bottom) - px(body.m_top) == px(22) && px(scene.part(ui_part::item, 4).m_top) - px(body.m_top) == px(66));
+				scene.check(frame, "first", body, px(150), px(10), theme[second ? ui_color::surface_inset : ui_color::selection]);
+				scene.check(frame, "second", body, px(150), px(60), theme[second ? ui_color::selection : ui_color::surface_inset]);
+				scene.check(frame, "divider", body, px(300), px(84) - 1, theme[ui_color::border_strong]);
+				scene.check(frame, "table clip", body, px(300), px(84), theme[ui_color::surface_inset]);
+
+				const auto bars = scene.part(ui_part::list, 1), trace = scene.part(ui_part::list, 2);
+				scene.check(frame, "positive", bars, px(60), px(20), theme[ui_color::accent]);
+				scene.check(frame, "negative", bars, px(160), px(48), theme[ui_color::accent]);
+				scene.check(frame, "zero", bars, px(270), px(20), theme[ui_color::surface_inset]);
+				scene.check(frame, "peak", trace, px(150), px(8), theme[ui_color::accent]);
+				scene.check(frame, "line clip", trace, px(150), px(8) - 1, theme[ui_color::surface_inset]);
+
+				const auto notice = [](const s_ui_paint& part) { return part.m_part == ui_part::notification; };
+				FGUI_CHECK(std::count_if(scene.m_parts.begin(), scene.m_parts.end(), notice) == (clicked ? 1 : 2));
+				const auto newest = scene.part(ui_part::notification);
+				scene.check(frame, "newest", newest, px(3), px(20), theme[clicked ? ui_color::status_success : ui_color::status_warning]);
+				FGUI_CHECK(ui.dismiss_notice());
+				if (!clicked) {
+					const auto older = scene.part(ui_part::notification, 1);
+					FGUI_CHECK(older.m_bottom < newest.m_top);
+					scene.check(frame, "older", older, px(3), px(20), theme[ui_color::status_success]);
+					// at 60 a fixed pitch of 28 would hit the third row
+					const s_pointf at{ body.m_left + 150.f, body.m_top + (light ? 10.f : 60.f) };
+					scene.push(input_event_type::mouse_down, at);
+					scene.push(input_event_type::mouse_up, at);
+					scene.push(input_event_type::mouse_move, middle(trace));
+				}
+			}
+			FGUI_CHECK(!ui.dismiss_notice());
+		}
+	}
+
 	std::vector<s_frame> run_scenes(c_context& context, const char* api, const std::function<show_frame(UINT, UINT)>& make_stage) {
 		std::vector<s_frame> all;
 		for (const float scale : { 1.f, 1.5f })
@@ -335,4 +467,44 @@ FGUI_DX12_TEST(ui_pixels_dx12) {
 	}
 	std::printf("%zu frames, worst difference between the backends %d of 255\n", frames.size(), worst);
 	FGUI_CHECK(worst <= 1);
+}
+
+FGUI_TEST(ui_pixels_tools_dx11) {
+	forbid_skips();
+	if (!owned_worker("ui_pixels_tools_dx11"))
+		return;
+	c_dx11_host host;
+	c_context context;
+	FGUI_RESULT(initialize_hosted(context, host.config()), ok);
+	for (const float scale : { 1.f, 1.5f }) {
+		const auto target = host.make_target(UINT(stage_width * scale), UINT(stage_height * scale));
+		c_scene scene(context, scale, [&](const std::function<void()>& draw) {
+			host.clear(target, background);
+			FGUI_RESULT(begin_frame_hosted(context, target.frame()), ok);
+			draw();
+			const auto result = end_frame_hosted(context);
+			FGUI_CHECK(result && !result.m_missing_draws && !result.m_dropped_instances);
+			return host.read(target);
+		});
+		tools_panel(scene);
+	}
+	FGUI_RESULT(shutdown_hosted(context), ok);
+	host.finish();
+	std::puts("tools dx11 ok");
+}
+
+FGUI_DX12_TEST(ui_pixels_tools_dx12) {
+	c_dx12_host host;
+	c_dx12_ui hosted(host);
+	hosted.start();
+	hosted.loose();
+	for (const float scale : { 1.f, 1.5f }) {
+		const auto target = host.make_target(UINT(stage_width * scale), UINT(stage_height * scale));
+		c_scene scene(hosted.context(), scale, [&](const std::function<void()>& draw) { return show_dx12(host, hosted, target, draw); });
+		tools_panel(scene);
+	}
+	host.check();
+	FGUI_CHECK(hosted.shutdown());
+	fgui::tests::finish_checked(host);
+	std::puts("tools dx12 ok");
 }

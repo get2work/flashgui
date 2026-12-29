@@ -24,7 +24,7 @@ baseline = {
 	'include/flashgui/handles.h': 'aca12146a0e328722a2aa0cb02730923a82a73c5619d4ac358b37f7d1fc0b9dd',
 	'include/flashgui/window.h': '1915b1248621c1d7aead13158773e2333707046d721dda066a3a0bd06b243be1',
 	'window.cpp': '0c9f026822afb423e8cb1dc0f33426e9066c6cbc24b462e06bf84b1a2d72d482',
-	'renderer.cpp': '3293d641d16667c0fe88243a112b04142d664ac17a4d0ead7def0d48165783b5',
+	'renderer.cpp': 'eec6efcd4ab5035d8740cca33ce30e0790cfbddb9ad98d809005555c94544f26',
 	'tests/runner.cpp': 'b43fc86c4638b832a66643bac0c494c26dbf91a14f796c22cf6287e86641239e',
 }
 v2 = {

@@ -171,6 +171,8 @@ namespace fgui {
 		float m_line_height = 0.f;
 	};
 
+	enum class image_sampling : uint8_t { legacy_linear, linear, nearest };
+
 	struct s_image_desc {
 		image_handle m_image{};
 		s_rectf m_bounds{};
@@ -178,17 +180,18 @@ namespace fgui {
 		pixel_snap m_snap = pixel_snap::none;
 
 		// a part of the image in its own pixels, from its top left. empty: all of it. a reversed axis mirrors as in m_bounds, both
-		// together do not. scaled or on fractions of a pixel its edges mix with what lies next to it in the image: leave one
-		// transparent pixel between separate icons. parts that touch when drawn, like tiles, need whole pixels and no scaling instead.
+		// together do not. legacy_linear can mix neighbouring pixels when scaled or unsnapped. linear and nearest clamp
+		// to the centres of the texels touched by the part.
 		// the draw is ignored if the part reaches out of the image or has no area
 		std::optional<s_rectf> m_source{};
 		float m_rotation_radians = 0.f; // clockwise about the snapped destination centre
+		image_sampling m_sampling = image_sampling::legacy_linear;
 	};
 
 	/*
 	* @brief Margins from the source edges before mirroring, in image pixels. Nonnegative, leaving a positive centre.
 	* Each pixel of a margin takes one logical unit. Opposite margins shrink together to fit each axis before snapping.
-	* Source, tint and mirroring as for s_image_desc. Filtering can mix neighbours across cuts when scaled or unsnapped.
+	* Source, tint and mirroring as for s_image_desc. Sampling applies separately to each cell.
 	*/
 	struct s_nine_slice_desc {
 		image_handle m_image{};
@@ -197,5 +200,6 @@ namespace fgui {
 		s_color m_tint{};
 		pixel_snap m_snap = pixel_snap::none;
 		std::optional<s_rectf> m_source{};
+		image_sampling m_sampling = image_sampling::legacy_linear;
 	};
 }

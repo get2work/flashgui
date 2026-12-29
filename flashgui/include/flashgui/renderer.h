@@ -373,7 +373,9 @@ namespace fgui {
 			triangle			= 6,
 			image_quad			= 7,
 			rounded_quad		= 8,
-			indexed_path		= 9 // unit transform, no vertex margin and full coverage in the pixel shader's fallback
+			indexed_path		= 9, // unit transform, no vertex margin and full coverage in the pixel shader's fallback
+			linear_image_quad	= 10,
+			nearest_image_quad	= 11
 		};
 
 		c_renderer(std::unique_ptr<c_backend> backend, c_window* target, c_input& source, s_context_config config);

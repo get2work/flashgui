@@ -762,7 +762,7 @@ premultiplying; supply a valid buffer for `width * height * 4` bytes and check
 positive dimensions and arithmetic yourself. Backend limits are checked **after**
 the raw copy for nonempty input. Use the file or encoded-memory overload for
 PNG/JPEG data. `img_size` is a positive byte count fitting `int`. Decode failures
-are logged. Decoding happens in a private translation unit; no decoder type or stb header is public. Source storage is not retained after the call. Drawing samples the
+are logged. Decoding happens in a private translation unit; no decoder type or stb header is public. Source storage is not retained after the call. `draw_image` samples the
 whole image with linear filtering, tint and optional mirroring via negative size.
 An empty handle (`nullptr`) or a stale one draws nothing. Prefer loading once rather than inside a frame loop.
 
@@ -781,10 +781,10 @@ icon.m_source = fgui::s_rectf::from_extent({ index * 17.f, 0.f }, { 16.f, 16.f }
 renderer.draw_image_desc(icon);
 ```
 
-- **Separate icons: leave one transparent pixel between them** if they are drawn at another size or on fractions of a pixel. Filtering mixes neighbouring pixels of the image, so without it a trace of the next
-  icon shows at the edge. One is enough at every size. Drawn 1:1 and snapped, icons need none.
+- **Sampling.** `m_sampling` is appended to `s_image_desc` and `s_nine_slice_desc`. Existing aggregate initializers that omit it keep `image_sampling::legacy_linear`: filtering can mix neighbours, so leave one transparent pixel between separate icons when scaling or drawing at fractional positions. **Rebuild the library and callers together.**
+  Choose `image_sampling::linear` for filtered icons without gutters or `image_sampling::nearest` for point sampling. Both clamp to the centres of the first and last texels touched on each axis. Fractional cuts can share a texel; use integer source edges for isolation. `pixel_snap` changes placement, not filtering.
 - **Nine-slice.** Pass `s_nine_slice_desc` to `draw_nine_slice` or batch `add_nine_slice` / `set_nine_slice`. Nonnegative margins in source pixels must leave a positive centre. Each margin pixel takes one logical unit; opposite margins shrink proportionally to fit before snapping. Invalid input skips the whole draw.
-  Margins refer to the unmirrored source. Reverse source or destination on an axis to mirror, both to cancel. Linear filtering can sample across cuts when scaled or unsnapped. Keep touching parts contiguous; use unrotated snapped 1:1 pixels for exact sampling. WARP rotation checks used a solid tile, not a UV orientation or atlas bleed test.
+  Margins refer to the unmirrored source. Reverse source or destination on an axis to mirror, both to cancel. Sampling applies per cell: `linear` and `nearest` clamp each cell independently, while `legacy_linear` can filter across cuts.
 - For sharp icons use `pixel_snap::nearest` and a sheet made for that size: 16 units at a scale of 1.5 need 24 pixels.
 - A reversed axis mirrors, as in `m_bounds`. A part that reaches out of the image or has no area draws nothing.
 - Icons that follow each other share a draw call. Icon, text, icon, text still changes the texture each time, so draw all icons, then all texts.
@@ -806,6 +806,8 @@ vec2f measure_text(std::string_view text, const wchar_t* font_family, int px_siz
 ```
 
 - **Optional CPU layout** (`flashgui/text_layout.h`). `c_text_layout::create` borrows up to 65535 UTF-8 bytes for the call and returns an owned immutable DirectWrite layout or null. Use one thread at a time. Lines, clusters, fallback runs, wrapping, alignment, `hit_test` and `caret` use top-left DIPs and original byte offsets. `rasterize` returns straight white RGBA via `s_text_bitmap` for manual `load_image`; add the pixel offsets for overhang. Neither renderer text nor UI editing uses this layout.
+  - `selection_rects(begin, end, out)` takes ordered UTF-8 byte offsets at DirectWrite cluster edges. It replaces `out` with up to 65535 positive-area DIP boxes for `[begin, end)`, split at wraps and bidi runs. Empty ranges succeed; invalid input or failure returns false with empty output.
+  - `next_visual(hit)` moves left to right by line, then down, breaking ties by increasing byte offset; `previous_visual(hit)` reverses that order. Keep the returned affinity: the same byte can have two positions at a soft wrap or direction change. Coincident positions for that byte share a stop. Invalid hits, failure and either limit return `nullopt`. Clusters depend on shaping and font fallback, not Unicode grapheme boundaries.
 - Enumerate installed family names as wide strings. `get_font` accepts a wide
   view and positive pixel em size. Family-based draw/measure take a null-terminated
   wide name; null means no draw or zero size. Use UTF-8 for the **text**. The

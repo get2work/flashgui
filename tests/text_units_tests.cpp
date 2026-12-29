@@ -264,6 +264,177 @@ FGUI_TEST(text_layout_wrap) {
 	check_edges(*arabic, arabic->clusters().front());
 }
 
+namespace {
+	void check_selection(const c_text_layout& layout, size_t begin, size_t end) {
+		std::vector<s_rectf> rects;
+		FGUI_CHECK(layout.selection_rects(begin, end, rects));
+		for (const auto& rect : rects)
+			FGUI_CHECK(!rect.empty());
+		for (const auto& cluster : layout.clusters()) {
+			if (cluster.m_newline || !cluster.m_width)
+				continue;
+			const auto a = layout.caret(cluster.m_begin);
+			const auto b = layout.caret(cluster.m_end, text_affinity::trailing);
+			FGUI_CHECK(a && b && a->m_top == b->m_top);
+			const bool selected = cluster.m_begin >= begin && cluster.m_end <= end;
+			for (float t : { 0.05f, 0.5f, 0.95f }) {
+				const s_pointf point{ a->m_x + t * (b->m_x - a->m_x), a->m_top + a->m_height * 0.5f };
+				const auto count = std::count_if(rects.begin(), rects.end(), [&](const s_rectf& r) { return r.contains(point); });
+				FGUI_CHECK(count == (selected ? 1 : 0));
+			}
+		}
+	}
+
+	void check_visual(const c_text_layout& layout, std::initializer_list<s_text_hit> order) {
+		const auto first = order.begin();
+		FGUI_CHECK(!layout.previous_visual(*first));
+		FGUI_CHECK(!layout.next_visual(*(order.end() - 1)));
+		for (auto it = first + 1; it != order.end(); ++it) {
+			const auto& before = *(it - 1);
+			const auto next = layout.next_visual(before);
+			const auto previous = layout.previous_visual(*it);
+			FGUI_CHECK(next && next->m_byte == it->m_byte && next->m_affinity == it->m_affinity);
+			FGUI_CHECK(previous && previous->m_byte == before.m_byte && previous->m_affinity == before.m_affinity);
+			const auto a = layout.caret(previous->m_byte, previous->m_affinity);
+			const auto b = layout.caret(next->m_byte, next->m_affinity);
+			FGUI_CHECK(a && b && (a->m_top < b->m_top || (a->m_top == b->m_top && a->m_x <= b->m_x)));
+		}
+	}
+}
+
+FGUI_TEST(text_layout_selection) {
+	const auto bidi = c_text_layout::create("A\u05d0\u05d1B");
+	std::vector<s_rectf> rects;
+	FGUI_CHECK(bidi && bidi->selection_rects(0, 3, rects) && rects.size() == 2);
+	check_selection(*bidi, 0, 3);
+	check_selection(*bidi, 3, 6);
+	FGUI_CHECK(bidi->selection_rects(1, 1, rects) && rects.empty());
+	FGUI_CHECK(!bidi->selection_rects(5, 3, rects) && rects.empty());
+	FGUI_CHECK(!bidi->selection_rects(0, SIZE_MAX, rects) && rects.empty());
+
+	const std::string text = "e\u0301\U0001f600\xe1\x80 \r\nB  ";
+	const auto layout = c_text_layout::create(text);
+	FGUI_CHECK(layout);
+	for (size_t at : { 1, 2, 4, 5, 6, 8, 11, 16 }) {
+		FGUI_CHECK(layout->selection_rects(7, 9, rects) && !rects.empty());
+		FGUI_CHECK(!layout->selection_rects(0, at, rects) && rects.empty());
+		FGUI_CHECK(!layout->selection_rects(at, at, rects));
+		FGUI_CHECK(!layout->selection_rects(at, text.size(), rects));
+	}
+	check_selection(*layout, 0, 3);
+	check_selection(*layout, 3, 7);
+	check_selection(*layout, 7, 13);
+	check_selection(*layout, 13, text.size());
+	FGUI_CHECK(layout->selection_rects(10, 12, rects) && rects.empty());
+	FGUI_CHECK(text == "e\u0301\U0001f600\xe1\x80 \r\nB  ");
+	const auto empty = c_text_layout::create({});
+	FGUI_CHECK(empty && empty->selection_rects(0, 0, rects) && rects.empty());
+	FGUI_CHECK(!empty->selection_rects(0, 1, rects));
+
+	s_text_layout_options options;
+	options.m_alignment = text_alignment::center;
+	options.m_wrap_width = 80;
+	std::string words;
+	for (int i = 0; i < 40; ++i)
+		words += "word-";
+	const auto wrapped = c_text_layout::create(words, options);
+	FGUI_CHECK(wrapped && wrapped->lines().size() > 8);
+	check_selection(*wrapped, 2, words.size() - 1);
+	FGUI_CHECK(wrapped->selection_rects(0, words.size(), rects) && rects.size() == wrapped->lines().size());
+	for (const auto& rect : rects) {
+		FGUI_CHECK(std::abs(rect.m_left + rect.m_right - wrapped->width()) < 0.1f);
+		FGUI_CHECK(std::abs(rect.height() - wrapped->lines().front().m_height) < 0.01);
+	}
+}
+
+FGUI_TEST(text_layout_visual) {
+	constexpr auto l = text_affinity::leading;
+	constexpr auto t = text_affinity::trailing;
+	const auto bidi = c_text_layout::create("A\u05d0\u05d1B");
+	FGUI_CHECK(bidi);
+	check_visual(*bidi, { { 0, l }, { 1, t }, { 5, t }, { 3, l }, { 1, l }, { 5, l }, { 6, t } });
+	const auto edge = bidi->caret(3, t);
+	FGUI_CHECK(edge);
+	const auto clicked = bidi->hit_test(edge->m_x + 0.5f, edge->m_top + edge->m_height * 0.5f);
+	FGUI_CHECK(clicked && clicked->m_byte == 3 && clicked->m_affinity == t);
+	const auto from = *clicked;
+	const auto next = bidi->next_visual(from);
+	FGUI_CHECK(next && next->m_byte == 1 && next->m_affinity == l && from.m_byte == 3 && from.m_affinity == t);
+	const auto previous = bidi->previous_visual(from);
+	FGUI_CHECK(previous && previous->m_byte == 5 && previous->m_affinity == t);
+	for (const auto bad : { s_text_hit{ 1, static_cast<text_affinity>(9) }, s_text_hit{ UINT32_MAX, t } })
+		FGUI_CHECK(!bidi->next_visual(bad) && !bidi->previous_visual(bad));
+
+	const auto mixed = c_text_layout::create("e\u0301\U0001f600\xe1\x80 \r\nB\n");
+	FGUI_CHECK(mixed);
+	check_visual(*mixed, { { 0, l }, { 3, l }, { 7, l }, { 9, l }, { 10, l }, { 12, l }, { 13, l }, { 14, l } });
+	for (uint32_t at : { 1, 2, 4, 5, 6, 8, 11, 15 }) {
+		for (auto affinity : { l, t })
+			FGUI_CHECK(!mixed->next_visual({ at, affinity }) && !mixed->previous_visual({ at, affinity }));
+	}
+	const auto empty = c_text_layout::create({});
+	FGUI_CHECK(empty && !empty->next_visual({ 0, t }) && !empty->previous_visual({ 0, l }));
+	const auto terminal = c_text_layout::create("e\u0301");
+	FGUI_CHECK(terminal && !terminal->next_visual({ 1, t }) && !terminal->previous_visual({ 1, l }));
+	check_visual(*terminal, { { 0, l }, { 3, t } });
+	const auto breaks = c_text_layout::create("\r\n\r\n");
+	FGUI_CHECK(breaks && !breaks->next_visual({ 3, t }) && !breaks->previous_visual({ 3, l }));
+	check_visual(*breaks, { { 0, l }, { 2, l }, { 4, l } });
+
+	s_text_layout_options options;
+	options.m_wrap_width = 80;
+	const auto wrapped = c_text_layout::create("word-word-word-word", options);
+	FGUI_CHECK(wrapped && wrapped->lines().size() > 1);
+	for (size_t i = 1; i < wrapped->lines().size(); ++i) {
+		const auto byte = wrapped->lines()[i].m_begin;
+		const auto after = wrapped->next_visual({ byte, t });
+		const auto before = wrapped->previous_visual({ byte, l });
+		FGUI_CHECK(after && after->m_byte == byte && after->m_affinity == l);
+		FGUI_CHECK(before && before->m_byte == byte && before->m_affinity == t);
+	}
+
+	// lam-alef can shape as one or two clusters depending on the resolved face
+	s_text_layout_options arabic;
+	arabic.m_rtl = true;
+	arabic.m_locale = L"ar-SA";
+	for (const auto family : { L"Segoe UI", L"Arial", L"Verdana" }) {
+		arabic.m_family = family;
+		const auto pair = c_text_layout::create("\u0644\u0627", arabic);
+		FGUI_CHECK(pair && pair->lines().size() == 1 && !pair->runs().empty());
+		for (const auto& run : pair->runs()) {
+			FGUI_CHECK((run.m_bidi_level & 1) && !run.m_glyphs.empty());
+			FGUI_CHECK(std::find(run.m_glyphs.begin(), run.m_glyphs.end(), 0) == run.m_glyphs.end());
+		}
+		const auto& clusters = pair->clusters();
+		FGUI_CHECK(clusters.size() == 1 || clusters.size() == 2);
+		FGUI_CHECK(clusters.front().m_begin == 0 && clusters.back().m_end == 4);
+		for (const auto& cluster : clusters) {
+			FGUI_CHECK(cluster.m_rtl && cluster.m_width > 0);
+			check_edges(*pair, cluster);
+		}
+		check_selection(*pair, 0, 4);
+		if (clusters.size() == 2) {
+			FGUI_CHECK(clusters.front().m_end == 2 && clusters.back().m_begin == 2);
+			check_visual(*pair, { { 4, t }, { 2, l }, { 0, l } });
+			check_selection(*pair, 0, 2);
+			check_selection(*pair, 2, 4);
+		} else {
+			check_visual(*pair, { { 4, t }, { 0, l } });
+		}
+		std::vector<s_rectf> rects;
+		for (uint32_t at : { 1, 2, 3 }) {
+			if (at == 2 && clusters.size() == 2)
+				continue;
+			for (auto affinity : { l, t }) {
+				FGUI_CHECK(!pair->caret(at, affinity));
+				FGUI_CHECK(!pair->next_visual({ at, affinity }) && !pair->previous_visual({ at, affinity }));
+			}
+			FGUI_CHECK(!pair->selection_rects(0, at, rects) && rects.empty());
+			FGUI_CHECK(!pair->selection_rects(at, 4, rects) && rects.empty());
+		}
+	}
+}
+
 FGUI_TEST(text_layout_bitmap) {
 	s_text_layout_options options;
 	options.m_family = L"Verdana";

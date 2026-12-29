@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+#include "drawing.h"
+
 namespace fgui {
 	enum class text_alignment : uint8_t { leading, center, trailing };
 	enum class text_affinity : uint8_t { leading, trailing };
@@ -84,6 +86,21 @@ namespace fgui {
 		* @return nullopt for non-cluster boundaries or failure. A hard break ends on the next line.
 		*/
 		std::optional<s_text_caret> caret(size_t byte, text_affinity affinity = text_affinity::leading) const noexcept;
+
+		/*
+		* @param begin, end - ordered DirectWrite cluster edges in UTF-8 bytes.
+		* @param out - up to 65535 positive-area DIP boxes, split at wraps and bidi runs. Empty ranges succeed.
+		* @return false with empty output on invalid input or failure.
+		*/
+		bool selection_rects(size_t begin, size_t end, std::vector<s_rectf>& out) const noexcept;
+
+		/*
+		* @brief Move between cluster edges, top to bottom, left to right, then by increasing byte at ties.
+		* Keep both affinities at distinct positions, including soft wraps. Coincident affinities share a stop.
+		* @return nullopt at the visual limit, for an invalid hit or on failure.
+		*/
+		std::optional<s_text_hit> previous_visual(s_text_hit from) const noexcept;
+		std::optional<s_text_hit> next_visual(s_text_hit from) const noexcept;
 
 		/*
 		* @param scale - pixels per DIP (1/16..16). Reuse the layout at a different scale without reflow.

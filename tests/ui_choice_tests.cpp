@@ -1050,6 +1050,63 @@ FGUI_TEST(ui_popup_focus) {
 	press(VK_ESCAPE);
 }
 
+FGUI_TEST(ui_combined_shortcut) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	auto& ui = stage.ui();
+	const auto& focus = stage.state().m_focus;
+	const auto row_id = id_of({ "w", "guides" }), picker = id_of({ "w", "guides", "ink" }), binding = id_of({ "w", "guides", "key" });
+	bool enabled = false;
+	s_color color{ 1.f, 0.f, 0.f };
+	s_ui_shortcut shortcut{ 'K', 0 };
+	s_ui_trace checks, keys;
+	s_ui_result ink;
+	int calls = 0;
+	stage.m_draw = [&] {
+		s_ui_result check;
+		if (auto row = ui.check_row("guides", enabled ? "Hide guides" : "Show guides", enabled, { s_ui_track::fixed(128.f), s_ui_track::fixed(112.f) }, &check)) {
+			ink = ui.color_field("ink", {}, color);
+			keys.add(ui.keybind("key", {}, shortcut));
+		}
+		checks.add(check);
+		if (ui.shortcut_pressed(shortcut)) {
+			++calls;
+			ui.open_popup("confirm");
+			ui.notify(ui_level::success, "Shortcut received", 1.f);
+		}
+		if (auto popup = ui.popup("confirm", modal())) {
+			ui.button("yes", "Yes");
+			ui.button("no", "No");
+		}
+	};
+	stage.settle();
+	stage.click(fixture.middle(ui_part::check));
+	FGUI_CHECK(enabled && focus == row_id);
+	stage.click(fixture.middle(ui_part::swatch));
+	FGUI_CHECK(ink.m_activated && stage.open() == 1);
+	stage.frame();
+	FGUI_CHECK(stage.press(VK_HOME) && ink.m_committed && color.m_g == 1.f);
+	FGUI_CHECK(stage.press(VK_ESCAPE) && !stage.open() && focus == picker);
+	FGUI_CHECK(stage.press(VK_TAB) && focus == binding && stage.press(VK_RETURN));
+	fixture.key_down('K');
+	stage.frame();
+	FGUI_CHECK(!calls && ui.event_used(0) && fixture.part(ui_part::field, 1).m_editing);
+	FGUI_CHECK(stage.press(VK_ESCAPE) && focus == binding);
+	fixture.key_up('K');
+	stage.frame();
+	FGUI_CHECK(!calls && ui.event_used(0) && keys.is(0, 0, 1, 1) && shortcut.m_key == 'K' && !shortcut.m_modifiers);
+
+	FGUI_CHECK(stage.press('K') && calls == 1);
+	stage.frame();
+	const auto yes = id_of({ "w", "confirm", "yes" }), no = id_of({ "w", "confirm", "no" });
+	FGUI_CHECK(stage.open() == 1 && focus == yes && stage.shown(ui_part::notification));
+	fixture.m_elapsed = 1.f;
+	FGUI_CHECK(stage.press(VK_TAB) && focus == no && stage.shown(ui_part::notification, 0));
+	FGUI_CHECK(stage.press('K') && calls == 1 && stage.press(VK_TAB) && focus == yes);
+	FGUI_CHECK(stage.press(VK_ESCAPE) && !stage.open() && focus == binding);
+	FGUI_CHECK(enabled && checks.is(1, 1, 0, 1) && !ui.stats().m_problem_count);
+}
+
 // a menu that nobody saw for some frames, or in a frame that failed, is not there any more
 FGUI_TEST(ui_popup_resume) {
 	s_stage stage;
@@ -1952,6 +2009,46 @@ FGUI_TEST(ui_table_variable_nested) {
 	FGUI_CHECK(stage.press(VK_HOME) && rows.m_selected == rows.key(0));
 	stage.frame();
 	FGUI_CHECK(rows.m_first == 0 && !stage.ui().stats().m_problem_count);
+}
+
+FGUI_TEST(ui_combined_table) {
+	s_stage stage;
+	auto& fixture = stage.m_fixture;
+	s_rows rows;
+	rows.m_count = 40;
+	rows.m_offset = alternating;
+	stage.m_draw = [&] {
+		if (auto area = stage.ui().scroll_area("outer", 112.f)) {
+			rows.draw(stage.ui());
+			stage.ui().space(200.f);
+		}
+	};
+	stage.settle();
+	const auto selected = rows.key(2);
+	stage.click(fixture.middle(ui_part::item, 4));
+	FGUI_CHECK(rows.m_selected == selected && rows.m_result.m_committed);
+	fixture.wheel(fixture.middle(ui_part::item, 3), -2.f);
+	stage.frame();
+	FGUI_CHECK(rows.m_first == 9 && rows.m_result.m_focused);
+	const auto anchor = rows.key(rows.m_first);
+
+	// the selected key and the top key move independently of the parent clip
+	rows.m_reverse = true;
+	rows.m_offset = [](int edge) { return 1.5 * alternating(edge); };
+	rows.m_desc.m_visible_rows = 4;
+	stage.frame();
+	FGUI_CHECK(rows.m_first == rows.find(anchor) && rows.m_last < rows.find(selected));
+	FGUI_CHECK(rows.m_result.m_focused && rows.m_selected == selected && !rows.m_result.m_changed && !rows.m_result.m_committed);
+	const int next = rows.find(selected) + 1;
+	const auto body = id_of({ "w", "outer", "files" });
+	const float top = stage.bounds_of(body).m_top;
+	FGUI_CHECK(stage.press(VK_DOWN) && rows.m_result.m_committed && rows.m_selected == rows.key(next));
+	stage.frame();
+	FGUI_CHECK(stage.bounds_of(body).m_top < top && rows.m_last == next && rows.m_result.m_focused && !rows.m_result.m_committed);
+	const auto row = fixture.part(ui_part::item, fixture.count(ui_part::item) - 1);
+	FGUI_CHECK(row.m_selected);
+	stage.click(mid(row.m_bounds));
+	FGUI_CHECK(rows.m_result.m_activated && rows.m_selected == rows.key(next) && !stage.ui().stats().m_problem_count);
 }
 
 FGUI_TEST(ui_table_variable_dense) {

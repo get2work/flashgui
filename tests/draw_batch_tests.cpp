@@ -21,9 +21,14 @@ namespace {
 
 	constexpr int target_width = 800, target_height = 600;
 	constexpr uint32_t quad = 0, circle_outline = 3, line = 4, text_quad = 5, triangle = 6, image_quad = 7, rounded_quad = 8;
+	constexpr uint32_t linear_image_quad = 10, nearest_image_quad = 11;
 	constexpr float not_a_number = std::numeric_limits<float>::quiet_NaN();
 	constexpr s_color bad_color{ 2.f, 0.f, 0.f };
 	constexpr float scales[] = { 1.f, 1.25f, 1.5f, 2.f };
+
+	bool samples_texture(uint32_t type) {
+		return type == text_quad || type == image_quad || type == linear_image_quad || type == nearest_image_quad;
+	}
 
 	class c_recorder final : public c_backend {
 	public:
@@ -344,7 +349,7 @@ namespace {
 			if (!cull || (first < list.instances.size() && meets(hull, list.cmds.back().scissor)))
 				for (size_t i = first; i < list.instances.size(); ++i) {
 					const auto type = list.instances[i].shape_type;
-					out.push(list.instances[i], type == text_quad || type == image_quad ? list.cmds.back().texture : texture_handle(0), list.cmds.back().scissor);
+					out.push(list.instances[i], samples_texture(type) ? list.cmds.back().texture : texture_handle(0), list.cmds.back().scissor);
 				}
 			return list.instances.size() != first;
 		};
@@ -669,7 +674,7 @@ namespace {
 			// the rasterizer only gets the box
 			return inside > 0 ? nearest + 0.5 : 0;
 		}
-		if (shape.shape_type == text_quad || shape.shape_type == image_quad)
+		if (samples_texture(shape.shape_type))
 			return inside;
 		if (shape.shape_type == 2 || shape.shape_type == circle_outline) {
 			const double rx = w / 2, ry = h / 2, ex = local_x - rx, ey = local_y - ry;
@@ -1892,6 +1897,127 @@ FGUI_TEST(image_part_values) {
 	auto stale = s_image_desc{ gone, bounds };
 	stale.m_source = s_rectf::from_edges(0, 0, 4, 4);
 	FGUI_CHECK(fixture.shot([&](c_renderer& r) { r.draw_image_desc(stale); }).instances.empty());
+}
+
+FGUI_TEST(image_part_sampling) {
+	c_fixture fixture;
+	const auto image = fixture.m_images[0];
+	const auto bounds = s_rectf::from_edges(10, 20, 42, 36);
+	s_image_desc desc{ image, bounds };
+	s_nine_slice_desc panel{ image, bounds };
+	FGUI_CHECK(desc.m_sampling == image_sampling::legacy_linear && panel.m_sampling == image_sampling::legacy_linear);
+	const auto whole = fixture.shot([&](c_renderer& r) {
+		r.draw_image(image, { 10, 20 }, { 32, 16 });
+		r.draw_image_desc(desc);
+		r.draw_nine_slice(panel);
+		for (auto sampling : { image_sampling::linear, image_sampling::nearest }) {
+			desc.m_sampling = sampling;
+			r.draw_image_desc(desc);
+		}
+	});
+	FGUI_CHECK(whole.instances.size() == 5 && whole.cmds.size() == 1 && whole.cmds[0].texture && whole.cmds[0].instance_count == 5);
+	const float w = 1.f / 64, h = 1.f / 32;
+	s_shape_instance expected({ 10, 20 }, { 32, 16 }, { 1, 1, 1, 1 }, 0, 0, image_quad);
+	for (size_t i = 0; i < whole.instances.size(); ++i) {
+		if (i == 2)
+			expected.params = { .5f * w, .5f * h, .5f * w, .5f * h };
+		if (i >= 3)
+			expected.shape_type = i == 3 ? linear_image_quad : nearest_image_quad;
+		FGUI_CHECK(!std::memcmp(&whole.instances[i], &expected, sizeof(expected)));
+	}
+
+	desc.m_sampling = static_cast<image_sampling>(255);
+	const auto invalid = fixture.shot([&](c_renderer& r) {
+		r.draw_quad_desc(box(10, 20));
+		r.draw_image_desc(desc);
+	});
+	FGUI_CHECK(invalid.instances.size() == 1 && invalid.cmds.size() == 1 && !invalid.cmds[0].texture);
+
+	FGUI_CHECK(fixture.m_renderer.set_dpi_scale(1.5f));
+	desc.m_bounds = s_rectf::from_edges(46.5f, 8.25f, 10.25f, 28.5f);
+	desc.m_snap = pixel_snap::nearest;
+	desc.m_source = s_rectf::from_edges(3.25f, 9, 7.75f, 8.25f);
+	desc.m_rotation_radians = .375f;
+	for (auto sampling : { image_sampling::legacy_linear, image_sampling::linear, image_sampling::nearest }) {
+		desc.m_sampling = sampling;
+		const auto part = fixture.shot([&](c_renderer& r) { r.draw_image_desc(desc); });
+		const auto& shape = part.instances.at(0);
+		const auto type = sampling == image_sampling::legacy_linear ? image_quad : sampling == image_sampling::linear ? linear_image_quad : nearest_image_quad;
+		FGUI_CHECK(shape.shape_type == type && shape.rotation == .375f);
+		FGUI_CHECK(shape.pos.x == 70 && shape.pos.y == 12 && shape.size.x == -55 && shape.size.y == 31);
+		FGUI_CHECK(shape.uv.x == 3.25f * w && shape.uv.y == 9 * h && shape.uv.z == 7.75f * w && shape.uv.w == 8.25f * h);
+		FGUI_CHECK(shape.params.x == 3.5f * w && shape.params.y == 8.5f * h && shape.params.z == 56.5f * w && shape.params.w == 23.5f * h);
+	}
+}
+
+FGUI_TEST(draw_batch_sampling) {
+	c_fixture fixture;
+	const auto bounds = s_rectf::from_edges(50.25f, 10.5f, 20, 30);
+	const auto source = s_rectf::from_edges(30, 20, 2.5f, 4);
+	const auto clip = s_rectf::from_edges(25, 12, 45, 28);
+	s_image_desc image{ fixture.m_images[0], bounds, {}, pixel_snap::nearest, source, .25f, image_sampling::linear };
+	s_nine_slice_desc panel{ image.m_image, bounds, 3, 2, 5, 6, {}, pixel_snap::none, source, image_sampling::nearest };
+	c_draw_batch batch;
+	batch.push_clip(clip);
+	const auto icon = batch.add_image(image);
+	const auto slices = batch.add_nine_slice(panel);
+	batch.pop_clip();
+	const auto immediate = [&] {
+		return fixture.shot([&](c_renderer& r) {
+			r.push_clip_rect_f(clip);
+			r.draw_image_desc(image);
+			r.draw_nine_slice(panel);
+			r.pop_clip_rect();
+		});
+	};
+	const auto check = [&](uint32_t icon_type, uint32_t cell_type) {
+		const auto direct = immediate();
+		FGUI_CHECK(direct.instances.size() == 10 && direct.cmds.size() == 1 && direct.cmds[0].instance_count == 10 && direct.cmds[0].texture);
+		FGUI_CHECK(direct.cmds[0].scissor == s_rect({ 37, 18, 67, 42 }));
+		FGUI_CHECK(direct.instances[0].shape_type == icon_type && direct.instances[0].size.x < 0 && direct.instances[0].rotation == .25f);
+		const float low_x[]{ 25.5f, 5.5f, 2.5f }, high_x[]{ 29.5f, 24.5f, 5.5f };
+		const float low_y[]{ 14.5f, 6.5f, 4.5f }, high_y[]{ 19.5f, 13.5f, 5.5f };
+		for (int i = 0; i < 9; ++i) {
+			const auto& cell = direct.instances[1 + i];
+			FGUI_CHECK(cell.shape_type == cell_type && cell.size.x < 0 && cell.uv.x > cell.uv.z && cell.uv.y > cell.uv.w);
+			FGUI_CHECK(cell.params.x == low_x[i % 3] / 64 && cell.params.z == 1 - high_x[i % 3] / 64);
+			FGUI_CHECK(cell.params.y == low_y[i / 3] / 32 && cell.params.w == 1 - high_y[i / 3] / 32);
+		}
+		FGUI_CHECK(same(fixture.shot(batch), direct) && !batch.missing_items());
+		auto moved = shifted(direct, 6, -3, { 0, 0, target_width, target_height });
+		for (auto& shape : moved.instances)
+			shape.clr.w *= .5f;
+		FGUI_CHECK(same(fixture.shot(batch, { 4, -2 }, .5f), moved) && !batch.missing_items());
+	};
+	FGUI_CHECK(fixture.m_renderer.set_dpi_scale(1.5f));
+	check(linear_image_quad, nearest_image_quad);
+	image.m_sampling = image_sampling::nearest;
+	panel.m_sampling = image_sampling::linear;
+	panel.m_snap = pixel_snap::nearest;
+	FGUI_CHECK(batch.set_image(icon, image) && batch.set_nine_slice(slices, panel));
+	check(nearest_image_quad, linear_image_quad);
+
+	const auto reject = [&] {
+		FGUI_CHECK(batch.set_image(icon, image) && batch.set_nine_slice(slices, panel));
+		FGUI_CHECK(immediate().instances.empty());
+		const auto list = fixture.shot(batch, { 4, -2 });
+		FGUI_CHECK(list.instances.empty() && list.cmds.empty() && batch.missing_items() == 2);
+	};
+	image.m_sampling = panel.m_sampling = static_cast<image_sampling>(3);
+	reject();
+	image.m_sampling = panel.m_sampling = image_sampling::linear;
+	for (float bad : { not_a_number, std::numeric_limits<float>::infinity() }) {
+		image.m_source->m_bottom = panel.m_source->m_bottom = bad;
+		reject();
+		image.m_source = panel.m_source = source;
+		image.m_bounds.m_right = panel.m_bounds.m_right = bad;
+		reject();
+		image.m_bounds = panel.m_bounds = bounds;
+	}
+	FGUI_CHECK(batch.set_image(icon, image) && batch.set_nine_slice(slices, panel));
+	check(linear_image_quad, linear_image_quad);
+	fixture.m_renderer.unload_image(image.m_image);
+	FGUI_CHECK(fixture.load() && fixture.shot(batch).instances.empty() && batch.missing_items() == 2);
 }
 
 FGUI_TEST(draw_batch_nine) {

@@ -1518,6 +1518,62 @@ FGUI_TEST(ui_later_input) {
 	fixture.end();
 }
 
+FGUI_TEST(ui_combined_capture) {
+	struct s_view {
+		s_bench m_bench;
+		c_ui_fixture& m_fixture = m_bench.m_fixture;
+		s_ui_item m_button;
+		int m_clicks = 0;
+		float m_value = 0.f;
+		s_ui_trace m_slider;
+		std::vector<input_event_type> m_events;
+
+		s_view() {
+			m_bench.m_draw = [this] {
+				auto& ui = m_bench.m_ui;
+				if (auto area = ui.scroll_area("clip", 40.f)) {
+					m_button = ui.item_at("action", ui_role::button, s_rectf::from_edges(0, 4, 120, 76));
+					m_clicks += ui.button_behavior(m_button).m_activated;
+					s_input_event event;
+					size_t cursor = 0;
+					while (ui.next_pointer_event(m_button, cursor, event))
+						m_events.push_back(event.m_type);
+				}
+				ui.space(80.f);
+				m_slider.add(ui.slider("gain", {}, m_value, hundred));
+			};
+			m_bench.settle();
+		}
+	} a, b;
+	FGUI_CHECK(a.m_button.m_id && a.m_button.m_id == b.m_button.m_id);
+	const auto box = a.m_button.m_bounds;
+	const s_pointf inside(box.m_left + 10.f, box.m_top + 10.f);
+	a.m_fixture.click({ inside.m_x, box.m_bottom - 5.f });
+	a.m_bench.frame();
+	FGUI_CHECK(!a.m_button.m_hovered && !a.m_clicks && a.m_events.empty());
+
+	// only the first context has a commit ahead of its press
+	a.m_fixture.click(on_track(a.m_fixture, 0.5f));
+	a.m_fixture.down(inside);
+	a.m_bench.frame();
+	FGUI_CHECK(a.m_slider.m_committed == 1 && a.m_value == 50.f && a.m_events.empty() && !a.m_bench.m_state.m_delayed.empty());
+	b.m_fixture.down(inside);
+	b.m_bench.frame();
+	FGUI_CHECK(b.m_button.m_active && b.m_value == 0.f);
+	a.m_fixture.m_input.cancel(input_cancel::capture_loss);
+	a.m_bench.frame();
+	FGUI_CHECK(a.m_events.size() == 2 && a.m_events[0] == input_event_type::mouse_down && a.m_events[1] == input_event_type::cancel);
+	FGUI_CHECK(!a.m_clicks && a.m_bench.free() && a.m_bench.m_state.m_delayed.empty());
+	b.m_fixture.up(inside);
+	b.m_bench.frame();
+	FGUI_CHECK(b.m_clicks == 1 && b.m_button.m_focused && b.m_bench.free());
+	a.m_fixture.up(inside);
+	a.m_bench.frame();
+	b.m_bench.press(VK_SPACE);
+	FGUI_CHECK(!a.m_clicks && a.m_value == 50.f && a.m_slider.m_committed == 1 && !a.m_slider.m_cancelled);
+	FGUI_CHECK(b.m_clicks == 2 && b.m_button.m_show_focus && b.m_bench.m_ui.event_used(0) && b.m_bench.m_ui.event_used(1));
+}
+
 namespace {
 	enum class ui_key_end { release, escape, key_up };
 

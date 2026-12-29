@@ -10,7 +10,7 @@ struct PS_INPUT
     nointerpolation uint inst_type : TEXCOORD5; // shape type
     // packed colors would not survive interpolation
     nointerpolation float4 inst_uv : TEXCOORD6; // UV rect (u0,v0,u1,v1) for glyphs and images, triangle p1/p2, rounded quad bottom/border
-    nointerpolation float4 inst_params : TEXCOORD7; // line endpoints, triangle p3, radii clockwise from the top left
+    nointerpolation float4 inst_params : TEXCOORD7; // line endpoints, triangle p3, radii clockwise from the top left, image insets (left, top, right, bottom)
 };
 
 Texture2D shape_tex : register(t0);
@@ -149,6 +149,19 @@ float4 main(PS_INPUT input) : SV_TARGET
     else [branch] if (input.inst_type == 8)
     {
         return rounded_quad(input);
+    }
+    else [branch] if (input.inst_type == 10 || input.inst_type == 11)
+    {
+        float2 uv = lerp(input.inst_uv.xy, input.inst_uv.zw, input.quad_pos);
+        float2 low = input.inst_params.xy;
+        uv = clamp(uv, low, max(low, 1.0 - input.inst_params.zw));
+
+        float4 texel;
+        [branch] if (input.inst_type == 10)
+            texel = shape_tex.SampleLevel(linear_samp, uv, 0.0);
+        else
+            texel = shape_tex.SampleLevel(point_samp, uv, 0.0);
+        return texel * float4(input.inst_clr.rgb * input.inst_clr.a, input.inst_clr.a);
     }
 
     // the blend state is premultiplied (ONE, INV_SRC_ALPHA)

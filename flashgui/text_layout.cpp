@@ -48,7 +48,26 @@ struct c_text_layout::s_layout {
 	std::vector<ComPtr<IDWriteFontFace>> m_faces;
 	std::vector<std::vector<DWRITE_GLYPH_OFFSET>> m_offsets;
 
+	struct s_edge {
+		uint32_t m_utf16;
+		bool m_trailing;
+	};
+
+	struct s_stop {
+		float m_x;
+		s_text_hit m_hit;
+
+		bool operator<(const s_stop& other) const noexcept {
+			return m_x != other.m_x ? m_x < other.m_x : m_hit.m_byte < other.m_hit.m_byte;
+		}
+	};
+	std::vector<std::vector<s_stop>> m_visual;
+
 	class c_collector;
+	std::optional<s_edge> edge(size_t byte, text_affinity affinity = text_affinity::leading) const noexcept;
+	std::optional<s_text_caret> caret(s_edge at) const noexcept;
+	bool visual_line(size_t index);
+	std::optional<s_text_hit> move_visual(s_text_hit from, bool forward) noexcept;
 	bool shape(const s_text_layout_options& options);
 	bool metrics();
 	bool rasterize(s_text_bitmap& out, float scale) const;
@@ -229,32 +248,40 @@ const std::vector<s_text_line>& c_text_layout::lines() const noexcept { return m
 const std::vector<s_text_cluster>& c_text_layout::clusters() const noexcept { return m_layout->m_clusters; }
 const std::vector<s_text_run>& c_text_layout::runs() const noexcept { return m_layout->m_runs; }
 
-std::optional<s_text_caret> c_text_layout::caret(size_t byte, text_affinity affinity) const noexcept {
-	const auto pos = m_layout->m_units.from_byte(byte);
+std::optional<c_text_layout::s_layout::s_edge> c_text_layout::s_layout::edge(size_t byte, text_affinity affinity) const noexcept {
+	const auto pos = m_units.from_byte(byte);
 	if (!pos || (affinity != text_affinity::leading && affinity != text_affinity::trailing))
 		return std::nullopt;
-	const auto next = std::lower_bound(clusters().begin(), clusters().end(), byte,
+	const auto next = std::lower_bound(m_clusters.begin(), m_clusters.end(), byte,
 		[](const s_text_cluster& cluster, size_t offset) { return cluster.m_begin < offset; });
-	if (byte != (next == clusters().end() ? lines().back().m_end : next->m_begin))
+	if (byte != (next == m_clusters.end() ? m_lines.back().m_end : next->m_begin))
 		return std::nullopt;
+	const bool trailing = next != m_clusters.begin() && !(next - 1)->m_newline &&
+		(affinity == text_affinity::trailing || next == m_clusters.end());
+	return s_edge{ pos->m_utf16, trailing };
+}
 
-	const auto& last = lines().back();
-	if (last.m_begin == byte && last.m_end == byte) {
-		const auto align = m_layout->m_native->GetTextAlignment();
-		const bool rtl = m_layout->m_native->GetReadingDirection() == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
-		const float x = align == DWRITE_TEXT_ALIGNMENT_CENTER ? width() * 0.5f :
-			(rtl == (align == DWRITE_TEXT_ALIGNMENT_LEADING) ? width() : 0.f);
+std::optional<s_text_caret> c_text_layout::s_layout::caret(s_edge at) const noexcept {
+	const auto& last = m_lines.back();
+	if (last.m_begin == last.m_end && at.m_utf16 == m_units.utf16().size()) {
+		const auto align = m_native->GetTextAlignment();
+		const bool rtl = m_native->GetReadingDirection() == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+		const float x = align == DWRITE_TEXT_ALIGNMENT_CENTER ? m_width * 0.5f :
+			(rtl == (align == DWRITE_TEXT_ALIGNMENT_LEADING) ? m_width : 0.f);
 		return s_text_caret{ x, last.m_top, last.m_height };
 	}
 
-	const bool trailing = next != clusters().begin() && !(next - 1)->m_newline &&
-		(affinity == text_affinity::trailing || next == clusters().end());
 	DWRITE_HIT_TEST_METRICS hit{};
 	float x, y;
-	if (FAILED(m_layout->m_native->HitTestTextPosition(pos->m_utf16 - (trailing ? 1 : 0), trailing, &x, &y, &hit)) ||
+	if (FAILED(m_native->HitTestTextPosition(at.m_utf16 - (at.m_trailing ? 1 : 0), at.m_trailing, &x, &y, &hit)) ||
 		!std::isfinite(x) || !std::isfinite(y) || !(hit.height > 0 && hit.height <= max_extent))
 		return std::nullopt;
 	return s_text_caret{ x, y, hit.height };
+}
+
+std::optional<s_text_caret> c_text_layout::caret(size_t byte, text_affinity affinity) const noexcept {
+	const auto at = m_layout->edge(byte, affinity);
+	return at ? m_layout->caret(*at) : std::nullopt;
 }
 
 std::optional<s_text_hit> c_text_layout::hit_test(float x, float y) const noexcept {
@@ -293,6 +320,133 @@ std::optional<s_text_hit> c_text_layout::hit_test(float x, float y) const noexce
 	if (trailing)
 		return s_text_hit{ cluster->m_end, text_affinity::trailing };
 	return s_text_hit{ cluster->m_begin, text_affinity::leading };
+}
+
+bool c_text_layout::selection_rects(size_t begin, size_t end, std::vector<s_rectf>& out) const noexcept {
+	out.clear();
+	const auto first = m_layout->edge(begin);
+	const auto last = m_layout->edge(end);
+	if (!first || !last || begin > end)
+		return false;
+	if (begin == end)
+		return true;
+
+	try {
+		std::array<DWRITE_HIT_TEST_METRICS, 8> local{};
+		auto* hits = local.data();
+		UINT32 capacity = static_cast<UINT32>(local.size()), count = 0;
+		const auto query = [&] {
+			return m_layout->m_native->HitTestTextRange(first->m_utf16, last->m_utf16 - first->m_utf16,
+				0, 0, hits, capacity, &count);
+		};
+		auto hr = query();
+		std::vector<DWRITE_HIT_TEST_METRICS> storage;
+		if (hr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && count > capacity && count <= 65535) {
+			capacity = count;
+			storage.resize(capacity);
+			hits = storage.data();
+			hr = query();
+		}
+		if (FAILED(hr) || count > capacity)
+			return false;
+		out.reserve(count);
+		for (UINT32 i = 0; i < count; ++i) {
+			const auto& hit = hits[i];
+			if (!std::isfinite(hit.left) || !std::isfinite(hit.top) || !(hit.width >= 0 && hit.width <= max_extent) ||
+				!(hit.height > 0 && hit.height <= max_extent)) {
+				out.clear();
+				return false;
+			}
+			const auto rect = s_rectf::from_edges(hit.left, hit.top, hit.left + hit.width, hit.top + hit.height);
+			if (rect.m_right > rect.m_left && rect.m_bottom > rect.m_top)
+				out.push_back(rect);
+		}
+		return true;
+	} catch (const std::bad_alloc&) {
+		out.clear();
+		return false;
+	}
+}
+
+bool c_text_layout::s_layout::visual_line(size_t index) {
+	if (m_visual.empty())
+		m_visual.resize(m_lines.size());
+	if (!m_visual[index].empty())
+		return true;
+
+	const auto& line = m_lines[index];
+	auto cluster = std::lower_bound(m_clusters.begin(), m_clusters.end(), line.m_begin,
+		[](const s_text_cluster& item, uint32_t offset) { return item.m_begin < offset; });
+	std::vector<s_stop> stops;
+	stops.reserve(line.m_end - line.m_begin + 1);
+	const auto add = [&](uint32_t byte, text_affinity affinity) {
+		const auto pos = m_units.from_byte(byte);
+		if (!pos)
+			return false;
+		const auto place = caret({ pos->m_utf16, affinity == text_affinity::trailing });
+		if (!place)
+			return false;
+		// prefer leading where two edges at the same byte coincide
+		if (!stops.empty() && stops.back().m_hit.m_byte == byte && stops.back().m_x == place->m_x)
+			stops.pop_back();
+		stops.push_back({ place->m_x, { byte, affinity } });
+		return true;
+	};
+	if (line.m_begin == line.m_end && !add(line.m_begin, text_affinity::leading))
+		return false;
+	for (; cluster != m_clusters.end() && cluster->m_begin < line.m_end; ++cluster) {
+		if (!add(cluster->m_begin, text_affinity::leading) ||
+			(!cluster->m_newline && !add(cluster->m_end, text_affinity::trailing)))
+			return false;
+	}
+	if (stops.empty())
+		return false;
+	std::sort(stops.begin(), stops.end());
+	m_visual[index] = std::move(stops);
+	return true;
+}
+
+std::optional<s_text_hit> c_text_layout::s_layout::move_visual(s_text_hit from, bool forward) noexcept {
+	const auto at = edge(from.m_byte, from.m_affinity);
+	if (!at)
+		return std::nullopt;
+	const auto place = caret(*at);
+	if (!place)
+		return std::nullopt;
+	const auto byte = from.m_byte - (at->m_trailing ? 1 : 0);
+	const auto line = std::upper_bound(m_lines.begin(), m_lines.end(), byte,
+		[](uint32_t offset, const s_text_line& item) { return offset < item.m_begin; });
+	const size_t index = line - m_lines.begin() - 1;
+	try {
+		if (!visual_line(index))
+			return std::nullopt;
+		const auto& stops = m_visual[index];
+		const auto it = std::lower_bound(stops.begin(), stops.end(), s_stop{ place->m_x, from });
+		if (it == stops.end() || it->m_hit.m_byte != from.m_byte || it->m_x != place->m_x)
+			return std::nullopt;
+		if (forward) {
+			if (it + 1 != stops.end())
+				return (it + 1)->m_hit;
+			if (index + 1 < m_lines.size() && visual_line(index + 1))
+				return m_visual[index + 1].front().m_hit;
+		} else {
+			if (it != stops.begin())
+				return (it - 1)->m_hit;
+			if (index && visual_line(index - 1))
+				return m_visual[index - 1].back().m_hit;
+		}
+	} catch (const std::bad_alloc&) {
+		return std::nullopt;
+	}
+	return std::nullopt;
+}
+
+std::optional<s_text_hit> c_text_layout::previous_visual(s_text_hit from) const noexcept {
+	return m_layout->move_visual(from, false);
+}
+
+std::optional<s_text_hit> c_text_layout::next_visual(s_text_hit from) const noexcept {
+	return m_layout->move_visual(from, true);
 }
 
 bool c_text_layout::s_layout::rasterize(s_text_bitmap& out, float scale) const {

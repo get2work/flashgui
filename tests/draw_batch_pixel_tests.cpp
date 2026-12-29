@@ -1,6 +1,9 @@
 #include "hosted_dx12_cases.h"
 #include <flashgui_dx11.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <iterator>
 
 // batches and parts of an image as pixels, on hosted warp contexts of both apis. the recorded cases are in draw_batch_tests.cpp
 namespace {
@@ -204,6 +207,136 @@ namespace {
 		renderer.unload_image(image);
 	}
 
+	constexpr uint8_t icon_r[]{ 240, 240, 60, 60, 180, 180, 180, 120, 120, 120 };
+	constexpr uint8_t icon_b[]{ 60, 60, 220, 220 };
+
+	image_handle load_sampling_sheet(c_renderer& renderer) {
+		constexpr int width = 35, height = 29;
+		pixels sheet(width * height, green);
+		for (int y = 0; y < 4; ++y)
+			for (int x = 0; x < 10; ++x)
+				sheet[size_t(y + 1) * width + x + 3] = { icon_r[x], 0, icon_b[y], 204 };
+		sheet[3 * width + 30] = { 255, 0, 153, 160 };
+		constexpr uint8_t panel_r[]{ 60, 240, 140, 200 }, panel_b[]{ 200, 60, 240 };
+		for (int y = 0; y < 20; ++y)
+			for (int x = 0; x < 24; ++x)
+				sheet[size_t(y + 6) * width + x + 4] = { panel_r[x < 6 ? 0 : x < 11 ? 1 : x < 16 ? 2 : 3], 0, panel_b[y < 4 ? 0 : y < 14 ? 1 : 2], 204 };
+		return renderer.load_image(sheet[0].data(), width, height);
+	}
+
+	void check_sampling_frame(const pixels& frame, image_sampling sampling, double opacity) {
+		FGUI_CHECK(frame.size() == 96 * 64);
+		const bool linear = sampling == image_sampling::linear;
+		int changed = 0, channels = 0, worst = 0;
+		for (int y = 0; y < 64; ++y) {
+			for (int x = 0; x < 96; ++x) {
+				rgba expected{}, tolerance{};
+				const auto scale = [&](double value) { return static_cast<uint8_t>(std::lround(value * opacity)); };
+				const auto sample = [&](const auto& levels, double position, size_t channel, bool filtered) {
+					if (!filtered) {
+						FGUI_CHECK(position > 0 && position < double(std::size(levels)) && std::abs(position - std::round(position)) > 0.005);
+						return scale(levels[static_cast<size_t>(position)] * 0.8);
+					}
+					const double center = std::clamp(position - 0.5, 0., double(std::size(levels) - 1));
+					const auto a = levels[static_cast<size_t>(center)], b = levels[static_cast<size_t>(std::ceil(center))];
+					tolerance[channel] = a != b;
+					return scale((a + (b - a) * (center - std::floor(center))) * 0.8);
+				};
+				const auto icon = [&](double u, double v, bool filtered) {
+					expected = { sample(icon_r, u, 0, filtered), 0, sample(icon_b, v, 2, filtered), scale(204) };
+				};
+				const double px = x + 0.5, py = y + 0.5;
+				const double rx = 0.8 * (px - 81) + 0.6 * (py - 14);
+				const double ry = 0.8 * (py - 14) - 0.6 * (px - 81);
+				if (x >= 1 && x < 34 && ((y >= 1 && y < 14) || (y >= 17 && y < 30))) {
+					icon((px - 1.25) / 3.3, (py - (y < 14 ? 1.25 : 17.25)) / 3.3, linear);
+				} else if (x >= 1 && x < 34 && y >= 34 && y < 46) {
+					icon(9.75 - (px - 1.25) * 9.5 / 33, 3.75 - (py - 34.25) * 3.5 / 12, linear);
+				} else if (std::abs(rx) < 10 && std::abs(ry) < 6) {
+					icon(5 + rx / 2, 2 + ry / 3, linear);
+				} else if (x >= 3 && x < 15 && y >= 50 && y < 61) {
+					expected = { scale(160), 0, scale(96), scale(160) };
+				} else if (x >= 40 && x < 48 && y >= 48 && y < 56) {
+					icon(1 + (px - 40) / 8, 0.5 + (py - 48) / 8, true);
+				} else if (x >= 34 && x < 68 && y >= 2 && y < 32) {
+					int r = x < 42 ? 160 : x < 52 ? 112 : x < 62 ? 192 : 48;
+					if (linear && (x == 51 || x == 52)) {
+						r = x == 51 ? 132 : 172;
+						tolerance[0] = 1;
+					}
+					expected = { scale(r), 0, scale(y < 8 ? 192 : y < 28 ? 48 : 160), scale(204) };
+				} else if (x >= 22 && x < 29 && y >= 54 && y < 59) {
+					expected = { scale(x < 26 ? 160 : 48), 0, scale(y < 57 ? 192 : 160), scale(204) };
+				}
+				const auto& got = frame[size_t(y) * 96 + x];
+				int errors = 0;
+				for (size_t c = 0; c < 4; ++c) {
+					const int error = std::abs(got[c] - expected[c]);
+					errors += error > tolerance[c];
+					worst = (std::max)(worst, error);
+				}
+				if (errors && !changed)
+					std::printf("sampling %s %g (%d,%d): got [%d,%d,%d,%d] expected [%d,%d,%d,%d]\n", linear ? "linear" : "nearest", opacity, x, y,
+						got[0], got[1], got[2], got[3], expected[0], expected[1], expected[2], expected[3]);
+				changed += errors != 0;
+				channels += errors;
+			}
+		}
+		if (changed)
+			std::printf("sampling: changed pixels=%d channels=%d max_error=%d\n", changed, channels, worst);
+		FGUI_CHECK(changed == 0);
+	}
+
+	void check_sampling(c_renderer& renderer, const shooter& shot) {
+		const auto sheet = load_sampling_sheet(renderer);
+		FGUI_CHECK(sheet);
+		for (const auto sampling : { image_sampling::linear, image_sampling::nearest }) {
+			c_draw_batch batch;
+			const s_pointf offset{ 3, 2 };
+			const auto local = [&](s_rectf area) {
+				return s_rectf::from_edges(area.m_left - offset.m_x, area.m_top - offset.m_y, area.m_right - offset.m_x, area.m_bottom - offset.m_y);
+			};
+			const auto edges = s_rectf::from_edges;
+			const s_image_desc parts[]{
+				{ sheet, edges(1.25f, 1.25f, 34.25f, 14.45f), {}, {}, edges(3, 1, 13, 5), 0, sampling },
+				{ sheet, edges(34.25f, 30.45f, 1.25f, 17.25f), {}, {}, edges(13, 5, 3, 1), 0, sampling },
+				{ sheet, edges(34.25f, 34.25f, 1.25f, 46.25f), {}, {}, edges(3.25f, 4.75f, 12.75f, 1.25f), 0, sampling },
+				{ sheet, edges(71, 8, 91, 20), {}, {}, edges(3, 1, 13, 5), 0.6435011f, sampling },
+				{ sheet, edges(3, 50, 15, 61), {}, {}, edges(30.125f, 3.125f, 30.875f, 3.875f), 0, sampling },
+				{ sheet, edges(40, 48, 48, 56), {}, {}, edges(4, 1.5f, 5, 2.5f) }
+			};
+			const s_nine_slice_desc panels[]{
+				{ sheet, edges(34, 32, 68, 2), 6, 4, 8, 6, {}, pixel_snap::nearest, edges(28, 6, 4, 26), sampling },
+				{ sheet, edges(29, 59, 22, 54), 6, 4, 8, 6, {}, {}, edges(4, 6, 28, 26), sampling }
+			};
+			for (auto part : parts) {
+				part.m_bounds = local(part.m_bounds);
+				batch.add_image(part);
+			}
+			for (auto panel : panels) {
+				panel.m_bounds = local(panel.m_bounds);
+				batch.add_nine_slice(panel);
+			}
+			for (const float opacity : { 1.f, 0.5f }) {
+				const auto immediate = shot([&](c_renderer& r) {
+					for (auto part : parts) {
+						part.m_tint.m_a = opacity;
+						r.draw_image_desc(part);
+					}
+					for (auto panel : panels) {
+						panel.m_tint.m_a = opacity;
+						r.draw_nine_slice(panel);
+					}
+				});
+				check_sampling_frame(immediate, sampling, opacity);
+				const auto replay = shot([&](c_renderer& r) { r.draw_batch(batch, offset, opacity); });
+				FGUI_CHECK(!batch.missing_items());
+				compare("sampling batch", replay, immediate, 96, 64);
+			}
+		}
+		renderer.unload_image(sheet);
+	}
+
 	template <typename t_shot>
 	void check_hosted_mode(c_context& context, const t_shot& shot) {
 		FGUI_CHECK(get_render_mode(context) == render_mode::hosted && get_render_mode() == render_mode::none);
@@ -302,6 +435,51 @@ FGUI_TEST(image_part_pixels_dx11) {
 }
 FGUI_DX12_TEST(image_part_pixels_dx12) { run_dx12(check_parts); }
 
+FGUI_TEST(image_part_pixels_sampling_dx11) {
+	if (!owned_worker("image_part_pixels_sampling_dx11"))
+		return;
+	c_dx11_host host;
+	const auto target = host.make_target(96, 64);
+	c_context context;
+	FGUI_CHECK(initialize_hosted(context, host.config()));
+	check_sampling(*context.get_renderer(), [&](const painting& paint) {
+		host.clear(target, pixel_scene::transparent);
+		FGUI_CHECK(begin_frame_hosted(context, target.frame()));
+		paint(*context.get_renderer());
+		const auto result = end_frame_hosted(context);
+		FGUI_CHECK(result && !result.m_ticket && !result.m_uploads && !result.m_missing_draws && !result.m_dropped_instances);
+		host.check_messages();
+		return host.read(target);
+	});
+	FGUI_CHECK(shutdown_hosted(context));
+	host.finish();
+	std::puts("sampling dx11 ok");
+}
+
+FGUI_DX12_TEST(image_part_pixels_sampling_dx12) {
+	c_dx12_host host;
+	const auto target = host.make_target();
+	c_dx12_ui ui(host);
+	ui.start();
+	ui.loose();
+	check_sampling(ui.renderer(), [&](const painting& paint) {
+		auto recording = host.record();
+		host.clear(recording, target, pixel_scene::transparent);
+		FGUI_CHECK(ui.begin(recording, target));
+		paint(ui.renderer());
+		const auto result = ui.end();
+		FGUI_CHECK(result && result.m_uploads == (ui.frame() ? 0u : 1u) && !result.m_missing_draws && !result.m_dropped_instances);
+		host.capture(recording, target);
+		const auto value = submit_checked(host, recording);
+		FGUI_CHECK(ui.submitted(ui.frame(), value));
+		host.check();
+		return host.read(recording);
+	});
+	FGUI_CHECK(ui.shutdown());
+	finish_checked(host);
+	std::puts("sampling dx12 ok");
+}
+
 FGUI_TEST(hosted_mode_dx11) {
 	if (!owned_worker("hosted_mode_dx11"))
 		return;
@@ -347,21 +525,7 @@ FGUI_DX12_TEST(hosted_mode_dx12) {
 				host.end_pass(recording);
 			FGUI_CHECK(result && result.m_uploads == uploads && !result.m_missing_draws && !result.m_dropped_instances);
 			host.capture(recording, target);
-			UINT64 value = 0;
-			try {
-				value = host.submit(recording);
-				FGUI_CHECK(value && value != UINT64_MAX);
-				host.wait(value);
-				const c_host_scope scope;
-				const auto completed = host.fence()->GetCompletedValue();
-				FGUI_CHECK(completed != UINT64_MAX && completed >= value);
-				FGUI_CHECK(host.device()->GetDeviceRemovedReason() == S_OK);
-			} catch (...) {
-				// unwinding would release the recording without proof of completion
-				std::fprintf(stderr, "hosted DX12 submission completion unproven\n");
-				std::fflush(stderr);
-				std::_Exit(1);
-			}
+			const auto value = submit_checked(host, recording);
 			FGUI_CHECK(ui.submitted(ui.frame(), value));
 			host.check();
 			return host.read(recording);
@@ -369,7 +533,7 @@ FGUI_DX12_TEST(hosted_mode_dx12) {
 		FGUI_CHECK(ui.shutdown());
 		FGUI_CHECK(get_render_mode(ui.context()) == render_mode::none);
 	}
-	finish(host);
+	finish_checked(host);
 	std::puts("mode hosted dx12 none ok");
 	std::puts("mode hosted dx12 native ok");
 }

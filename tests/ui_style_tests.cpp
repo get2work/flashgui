@@ -1912,6 +1912,56 @@ FGUI_TEST(ui_style_controls) {
 	FGUI_CHECK(!allocations && !ui.stats().m_measured && !ui.stats().m_problem_count);
 }
 
+FGUI_TEST(ui_combined_theme) {
+	c_ui_fixture fixture;
+	auto& ui = fixture.m_ui;
+	s_ui_paint face;
+	s_ui_result result;
+	const auto draw = [&] {
+		auto panel = ui.window("w", "Window");
+		{
+			auto accent = ui.override_color(ui_color::accent, { 0.f, 1.f, 0.f });
+			auto painter = ui.override_painter([](c_ui_context& context, const s_ui_paint& paint, void* user) {
+				if (paint.m_part == ui_part::button) {
+					FGUI_CHECK(to_hex(context.color(ui_color::accent)) == 0x00ff00);
+					*static_cast<s_ui_paint*>(user) = paint;
+				}
+				context.paint_default(paint);
+			}, &face);
+			result = ui.button("apply", "Apply");
+		}
+		FGUI_CHECK(to_hex(ui.color(ui_color::accent)) == to_hex(ui.style().m_theme[ui_color::accent]));
+		ui.button("other", "Other");
+	};
+	fixture.settle(draw);
+	FGUI_CHECK(to_hex(ui.color(ui_color::accent)) == 0x60a5fa && face.m_bounds.height() == 24.f);
+	fixture.key(VK_TAB);
+	fixture.move(fixture.middle(face.m_bounds));
+	fixture.frame(draw);
+	fixture.frame(draw);
+	const float shown = face.m_hover;
+	FGUI_CHECK(result.m_focused && shown > 0.f && shown < 1.f);
+
+	auto style = ui.style();
+	style.m_theme = make_theme(make_palette(ui_preset::light));
+	style.m_metrics = make_metrics(ui_density::compact);
+	ui.set_style(style);
+	fixture.move({ 790.f, 590.f });
+	fixture.frame(draw);
+	FGUI_CHECK(result.m_focused && !result.m_hovered && face.m_hover == shown && face.m_bounds.height() == 23.f);
+	FGUI_CHECK(to_hex(ui.color(ui_color::accent)) == 0x124e97 && fixture.count(ui_part::button) == 1);
+	fixture.frame(draw);
+	FGUI_CHECK(face.m_hover > 0.f && face.m_hover < shown && ui.output().m_redraw_after == 0.f);
+	fixture.m_elapsed = 0.f; // only switching off motion can finish this fade
+	style.m_motion.m_enabled = false;
+	ui.set_style(style);
+	fixture.key(VK_SPACE);
+	fixture.frame(draw);
+	FGUI_CHECK(result.m_focused && result.m_activated && face.m_hover == 0.f && !ui.stats().m_transitions);
+	fixture.frame(draw);
+	FGUI_CHECK(!result.m_activated && result.m_focused && ui.output().m_redraw_after < 0.f && !ui.stats().m_problem_count);
+}
+
 FGUI_TEST(ui_style_choice_pitch) {
 	c_ui_fixture fixture;
 	auto& ui = fixture.m_ui;

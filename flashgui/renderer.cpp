@@ -292,7 +292,7 @@ namespace {
 		return inside;
 	}
 
-	// size: of the whole image. params are how far from each border the outermost sample may lie, which the shader does not read yet
+	// size: of the whole image. params are how far from each border the outermost sample may lie
 	bool set_source(s_shape_instance& instance, s_rectf part, s_pointf size) {
 		const double width = size.m_x, height = size.m_y;
 		double left = part.m_left, top = part.m_top, right = part.m_right, bottom = part.m_bottom;
@@ -309,9 +309,25 @@ namespace {
 	}
 
 	template <typename t_shape>
-	bool make_image(s_shape_instance& instance, t_shape type, const s_image_desc& desc, s_pointf size, double scale) {
-		return make_box(instance, type, desc.m_bounds, desc.m_tint, desc.m_snap, 0.f, desc.m_rotation_radians, scale) &&
-			(!desc.m_source || set_source(instance, *desc.m_source, size));
+	bool set_sampling(t_shape& type, image_sampling sampling) {
+		if (sampling == image_sampling::linear)
+			type = t_shape::linear_image_quad;
+		else if (sampling == image_sampling::nearest)
+			type = t_shape::nearest_image_quad;
+		else if (sampling != image_sampling::legacy_linear)
+			return false;
+		return true;
+	}
+
+	template <typename t_shape>
+	bool make_image(s_shape_instance& instance, t_shape type, const s_image_desc& desc, const c_resources& resources, double scale) {
+		if (!make_box(instance, type, desc.m_bounds, desc.m_tint, desc.m_snap, 0.f, desc.m_rotation_radians, scale) || !set_sampling(type, desc.m_sampling))
+			return false;
+		instance.shape_type = type;
+		if (!desc.m_source && desc.m_sampling == image_sampling::legacy_linear)
+			return true;
+		const auto size = resources.size(desc.m_image);
+		return set_source(instance, desc.m_source.value_or(s_rectf::from_edges(0, 0, size.m_x, size.m_y)), size);
 	}
 
 	struct s_slice_axis {
@@ -372,11 +388,12 @@ namespace {
 		}
 	};
 
-	uint32_t make_nine_slice(s_shape_instance (&parts)[9], uint32_t type, const s_nine_slice_desc& desc, s_pointf size, double scale, int32_t dx = 0, int32_t dy = 0) {
+	template <typename t_shape>
+	uint32_t make_nine_slice(s_shape_instance (&parts)[9], t_shape type, const s_nine_slice_desc& desc, s_pointf size, double scale, int32_t dx = 0, int32_t dy = 0) {
 		const auto source = desc.m_source.value_or(s_rectf::from_edges(0, 0, size.m_x, size.m_y));
 		const auto& bounds = desc.m_bounds;
 		s_slice_axis x, y;
-		if (!set_paint(parts[0], desc.m_tint, desc.m_snap) ||
+		if (!set_sampling(type, desc.m_sampling) || !set_paint(parts[0], desc.m_tint, desc.m_snap) ||
 			!x.split(bounds.m_left, bounds.m_right, source.m_left, source.m_right, size.m_x, desc.m_left, desc.m_right, scale, desc.m_snap, dx) ||
 			!y.split(bounds.m_top, bounds.m_bottom, source.m_top, source.m_bottom, size.m_y, desc.m_top, desc.m_bottom, scale, desc.m_snap, dy))
 			return 0;
@@ -1548,8 +1565,7 @@ void c_renderer::draw_image_desc(const s_image_desc& desc) {
 		return;
 
 	s_shape_instance instance{};
-	instance.shape_type = image_quad;
-	if (make_image(instance, image_quad, desc, desc.m_source ? m_resources->size(desc.m_image) : s_pointf(), m_dpi_scale))
+	if (make_image(instance, image_quad, desc, *m_resources, m_dpi_scale))
 		push_instance(instance, texture);
 }
 
@@ -1680,7 +1696,7 @@ void c_renderer::build_item(c_draw_batch& batch, uint32_t index) {
 			made = make_triangle(shape, *corners, m_dpi_scale);
 		else if (const auto* image = std::get_if<s_image_desc>(&item.m_desc)) {
 			texture = m_resources->resolve(image->m_image);
-			made = texture && make_image(shape, type, *image, m_resources->size(image->m_image), m_dpi_scale);
+			made = texture && make_image(shape, type, *image, *m_resources, m_dpi_scale);
 		}
 		if (made)
 			emit(shape);

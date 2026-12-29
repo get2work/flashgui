@@ -2,9 +2,11 @@
 
 **Baseline: 2026-12-21 · `master` · HEAD `5886689` plus local changes.** The audit started with seven modified files (README and integration/support sources). Evidence concerns that working tree, not a clean checkout. “Exists today” describes this snapshot, not a guarantee of correctness. Everything in unchecked tasks, including module names not yet in the tree, is proposed. Phase numbers are stable references, not a mandatory serial schedule.
 
-**2026-12-28 integration before tables and plots: independently reviewed and CPU-checked, not phase acceptance.** [Evidence and open checks](handoff.md#december-28-integration). The visible WARP results apply to `9191dd8`, not the redesigned Notes page. The attempted atlas filter change is excluded; the original image spacing limits still apply.
+**2026-12-28 integration before tables and plots: independently reviewed and CPU-checked, not phase acceptance.** [Evidence and open checks](handoff.md#december-28-integration). The visible WARP results apply to `9191dd8`, not the redesigned Notes page. That trial excluded the experimental atlas filter. The default still has the original spacing limits.
 
 **2026-12-29 integration (`8470695` plus indexed overlay).** Rebuild library and consumers together. x64 Debug and Release: six MSBuild targets built, installed static CMake package checked with C++17 consumers, 22 public headers checked. CPU: 454 passed in Debug; 449 passed in Release, five skipped for lack of the Debug heap. Both passed six `layer_path_*`, `hosted_frames_indexed_upload`, ten `curve_*`, `preview_obj` and `preview_limits`. WARP: seven drawing-mode selectors passed per configuration, plus four Debug nine-slice/UI selectors. Debug CPU gallery: 368 checks, 18 previews. No native gallery, hardware or performance result. Local logs under `_scratch/index29/`: `integrated/logs`, `release/logs`, `gallery/d1`, `pixels`, `package/p1`, `full-link/zi` (matched `/ZI` fixture). Core accepted only the independent CPU scopes of P05-002.a, P06-002.a/b and P15-002.b in this overlay; no parent, dependent task or phase gate waived.
+
+**2026-12-29 sampling and layout update.** Selected CPU cases: 462 passed in Debug; 457 passed in Release with five Debug-heap skips. Debug and Release each passed 11/11 on WARP: seven drawing-mode selectors plus the poisoned atlas and Tools UI scene on DX11 and DX12. All six guarded slots are spent; each `_scratch/art29/guard/2026-12-29-*/progress.txt` records clean late checks. No hardware, desktop composition output, timing or phase acceptance.
 
 ## Start here
 
@@ -246,7 +248,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [ ] P06-002 Generate bounded path geometry.
   - [x] P06-002.a Flatten curves and arcs at device-space tolerance with bounded recursion. *Public `c_curve_builder` in `flashgui/path.h` takes device coordinates for quadratic and cubic curves and elliptical arcs. Tolerance 0.25 pixel, at most 12 subdivisions in depth and 4,096 points including the existing contour. CPU only.*
   - [x] P06-002.b Tessellate contours with explicit fill rules, joins, caps and miter limits. Reject unsupported topology before emitting partial ranges. *CPU `fill_path` and `stroke_path` build bounded meshes for simple contours. `draw_path` and `draw_local_path` record them without analytic AA.*
-- [ ] P06-003 Add image source regions, explicit sampling, rotation, mirroring and nine-slice margins; define edge clamping and small-destination behavior. *Source regions (`s_image_desc::m_source`, `image_part_values`), mirroring, image descriptor rotation (immediate and batched) and nine-slice with shrinking margins are implemented. Rotation was checked only on a solid tile, not for UV orientation. Sampler choice and per-region clamping remain open. Linear filtering can cross cuts; see [image parts](public_api.md#image-parts). Hosted DX11/12 Debug WARP verified exact nine-slice interior samples and immediate/batch pixel parity, not atlas clamping or hardware timing.*
+- [x] P06-003 Add image source regions, explicit sampling, rotation, mirroring and nine-slice margins; define edge clamping and small-destination behavior. *Core accepted [image parts](public_api.md#image-parts) and shrinking nine-slice margins. `image_part_pixels_sampling_{dx11,dx12}` verified clamped linear and point sampling, rotation, mirroring and immediate/batch parity on WARP in Debug and Release. Legacy filtering remains the default.*
 
 **Acceptance:** No visible seams, out-of-range indices or atlas bleed in reference scenes; transparent intersections retain order. **Required tests:** Extreme radii, degenerate curves, holes, winding, acute joins, fractional rotations, repeated stops and tiny mirrored slices on both backends.
 
@@ -277,7 +279,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 ## P08 — Dynamic glyphs, Unicode and layout
 
-**Status:** Planned as a phase; P08-001.a/.b accepted by Core 2026-12-21 after independent reviewer PASS (P08-001 complete). P08-002 and later remain gated. **Objective:** Share accurate shaped layout between text measurement, rendering and editing.
+**Status:** Planned as a phase; P08-001.a/.b accepted by Core 2026-12-21 after independent reviewer PASS (P08-001 complete). P08-004.c is accepted for CPU layout only; renderer and editor integration remain gated. **Objective:** Share accurate shaped layout between text measurement, rendering and editing.
 
 **Exists today:** DirectWrite fixed U+0020–U+00FF atlas per cached font, `?` fallback, advance-based measurement. **Required changes:** Harden the current path first, then introduce paged glyphs and reusable layout.
 
@@ -299,7 +301,7 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 - [ ] P08-004 Share reusable layout across consumers. *Standalone CPU `c_text_layout` exposes shaped runs, wrapping, clusters, hit tests, carets and bitmap rasterization. Renderer and UI still use the fixed atlas.*
   - [ ] P08-004.a Shape DirectWrite runs with fallback, bidi, clusters, ligatures and kerning; inspect mixed-script glyph order.
   - [ ] P08-004.b Share wrapping, alignment and line metrics across measurement and rendering; invalidate on scale or content change.
-  - [ ] P08-004.c Map caret positions to clusters and verify round trips at line and direction boundaries.
+  - [x] P08-004.c Map caret positions to clusters and verify round trips at line and direction boundaries. *Core accepted standalone CPU layout only (`text_layout_{selection,visual,bidi,wrap}`). DirectWrite clusters need not be graphemes. No UI editing or IME integration.*
 
 **Acceptance:** Repeated layouts reuse work; measurement and caret positions match drawn runs; no missing updates after abandon. **Required tests:** Missing collection, truncated/overlong UTF-8, surrogate encodings, padded subregions, upload failure/retry, atlas pressure, mixed RTL/LTR, combining marks, CJK, tabs, line breaks and DPI changes.
 

@@ -18,7 +18,7 @@ namespace {
 	using namespace fgui::tests;
 
 	constexpr s_rect whole{ 0, 0, 160, 100 };
-	constexpr uint32_t text_quad = 5, image_quad = 7;
+	constexpr uint32_t text_quad = 5, image_quad = 7, linear_image_quad = 10, nearest_image_quad = 11;
 
 	class c_recorder final : public c_backend {
 	public:
@@ -72,7 +72,8 @@ namespace {
 		for (const auto& cmd : list.cmds) {
 			for (uint32_t i = 0; i < cmd.instance_count; ++i) {
 				const auto& instance = list.instances.at(size_t(cmd.first_instance) + i);
-				const bool samples = instance.shape_type == text_quad || instance.shape_type == image_quad;
+				const auto type = instance.shape_type;
+				const bool samples = type == text_quad || type == image_quad || type == linear_image_quad || type == nearest_image_quad;
 				out.push_back({ static_cast<int>(instance.pos.x), samples ? cmd.texture : texture_handle(0), cmd.scissor });
 			}
 		}
