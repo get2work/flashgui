@@ -1,6 +1,7 @@
 #include "test.h"
 #include "unpaced.h"
 #include "window_backend.h"
+#include "../flashgui/window_frame.h"
 
 #include <algorithm>
 #include <chrono>
@@ -535,6 +536,21 @@ FGUI_TEST(window_live_close) { check_close(); }
 FGUI_TEST(window_live_hook) { check_hook(); }
 FGUI_TEST(window_live_messages) { check_messages(); }
 FGUI_TEST(window_live_fullscreen) { check_fullscreen(); }
+FGUI_TEST(window_live_coverage) {
+	c_context context;
+	auto desc = hidden();
+	desc.m_topmost = true;
+	FGUI_CHECK(start(context, desc) && unpace(context));
+	auto& own = *context.get_window();
+	FGUI_CHECK(own.covered_now() && !own.state().m_covered);
+	FGUI_CHECK(own.set_visible(true, false));
+	// a private desktop can cloak even its topmost window
+	FGUI_CHECK(own.covered_now() == window_cloaked(own.handle));
+	FGUI_CHECK(!own.state().m_visible);
+	FGUI_CHECK(own.set_mode(window_mode::minimized) && own.covered_now());
+	FGUI_CHECK(own.close() && own.covered_now());
+}
+
 FGUI_TEST(window_live_pace) { check_pace(); }
 FGUI_TEST(window_live_refusals) { check_refusals(); }
 FGUI_TEST(window_live_child) { check_child(); }

@@ -174,7 +174,7 @@ namespace {
 		note(gallery, "Gradient", ui.combo("gradient", "Gradient", settings.m_gradient, { "Radial", "Linear" }));
 		note(gallery, "Dusk color", ui.color_field("dusk", "Dusk color", settings.m_dusk, false));
 		note(gallery, "Tilt", ui.slider("tilt", "Tilt", page.m_tilt, { -24, 24, 1, "°" }));
-		note(gallery, "Soft shadow", ui.toggle("shadow", "Soft shadow", settings.m_shadow));
+		note(gallery, "Soft shadow", ui.leading_checkbox("shadow", "Soft shadow", settings.m_shadow));
 		{
 			auto off = ui.disabled(!settings.m_shadow, "Turn on the shadow first");
 			note(gallery, "Blur radius", ui.slider("radius", "Blur radius", settings.m_radius, { 1, 24, 1, " px" }));
@@ -269,19 +269,39 @@ namespace {
 		auto& renderer = ui.renderer();
 		size_t cursor = 0;
 		s_input_event event;
-		while (ui.next_pointer_event(item, cursor, event)) {
+		auto& view = page.m_view;
+		while (ui.next_viewport_event(item, cursor, event)) {
 			const auto type = event.m_type;
-			if (type == input_event_type::cancel || (type == input_event_type::key_down && event.m_key == VK_ESCAPE)) {
+			if (type == input_event_type::cancel) {
 				page.cancel_drag();
-			} else if (type == input_event_type::mouse_down && !event.m_button) {
+			} else if (type == input_event_type::mouse_down) {
 				page.cancel_drag();
 				page.m_anchor = renderer.client_to_logical(client(event.m_position));
 				page.m_start = page.m_view;
-				page.m_panning = (event.m_modifiers & modifier_shift) != 0;
+				page.m_panning = event.m_button == 1 || (event.m_modifiers & modifier_shift) != 0;
 				page.m_dragging = true;
-			} else if (page.m_dragging && (type == input_event_type::mouse_move || (type == input_event_type::mouse_up && !event.m_button))) {
+			} else if (page.m_dragging && (type == input_event_type::mouse_move || type == input_event_type::mouse_up)) {
 				move_view(page, renderer.client_to_logical(client(event.m_position)));
 				page.m_dragging = type != input_event_type::mouse_up;
+			}
+			if (type == input_event_type::wheel) {
+				const float zoom = static_cast<float>(view.m_zoom) + 5.f * event.m_wheel.y;
+				view.m_zoom = static_cast<int>(std::round(std::clamp(zoom, 50.f, 250.f)));
+				if (page.m_dragging)
+					page.m_start.m_zoom = view.m_zoom; // cancelling the drag must not undo the wheel
+				continue;
+			}
+			if (type != input_event_type::key_down)
+				continue;
+			switch (event.m_key) {
+			case VK_LEFT: view.m_yaw = (std::max)(view.m_yaw - 5, -180); break;
+			case VK_RIGHT: view.m_yaw = (std::min)(view.m_yaw + 5, 180); break;
+			case VK_UP: view.m_pitch = (std::max)(view.m_pitch - 5, -90); break;
+			case VK_DOWN: view.m_pitch = (std::min)(view.m_pitch + 5, 90); break;
+			case VK_PRIOR: view.m_zoom = (std::min)(view.m_zoom + 5, 250); break;
+			case VK_NEXT: view.m_zoom = (std::max)(view.m_zoom - 5, 50); break;
+			case VK_HOME: view.m_zoom = 50; break;
+			case VK_END: view.m_zoom = 250; break;
 			}
 		}
 		if (!item.m_active)
@@ -348,7 +368,7 @@ namespace {
 			return;
 
 		auto& view = page.m_view;
-		const auto item = ui.item("knot", ui_role::none, { 0.f, height });
+		const auto item = ui.item("knot", ui_role::viewport, { 0.f, height });
 		const auto line = ui.item("caption", ui_role::none);
 		drag_view(ui, item, page);
 		note(gallery, "Yaw", ui.slider("yaw", "Yaw", view.m_yaw, { -180, 180, 1, "°" }));
@@ -363,8 +383,15 @@ namespace {
 				page.m_model = {};
 		}
 
-		if (item.m_visible)
+		if (item.m_visible) {
 			draw_model(ui, page, item);
+			if (item.m_show_focus) {
+				s_ui_paint ring;
+				ring.m_part = ui_part::focus;
+				ring.m_bounds = item.m_bounds;
+				ui.paint(ring);
+			}
+		}
 		char text[64];
 		if (page.m_face < 0)
 			std::snprintf(text, sizeof(text), "Trefoil knot  ·  %zu triangles", page.m_knot.m_indices.size() / 3);

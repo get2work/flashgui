@@ -166,6 +166,10 @@ namespace fgui {
 			return *renderer.m_resources;
 		}
 
+		static c_resources& writable_resources(c_renderer& renderer) noexcept {
+			return *renderer.m_resources;
+		}
+
 		static bool frame_open(const c_renderer& renderer) noexcept {
 			return renderer.m_frame_open;
 		}

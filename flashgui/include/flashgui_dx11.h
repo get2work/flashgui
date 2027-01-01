@@ -6,6 +6,7 @@
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
 struct ID3D11RenderTargetView;
 
 namespace fgui {
@@ -43,6 +44,22 @@ namespace fgui {
 	*/
 	bool initialize_dx11(UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd = nullptr);
 	bool initialize_dx11(c_context& context, UINT buffer_count, IDXGISwapChain* swapchain, HWND hwnd = nullptr);
+
+	/*
+	* @param renderer - standalone D3D11 renderer, on its render thread between frames.
+	* @brief Use its immediate context only before begin_frame. Unbind outputs and finish queries first.
+	* FlashGUI does not preserve your pipeline state.
+	* @return Borrowed device until loss or renderer shutdown. Do not release it. Null in other modes or during a frame.
+	*/
+	ID3D11Device* dx11_device(c_renderer& renderer) noexcept;
+
+	/*
+	* @param renderer - as for dx11_device.
+	* @param view - same-device, single-sample Texture2D SRV, R8G8B8A8_UNORM with premultiplied alpha.
+	* @brief Retains the view without copying. Finish writes before begin_frame, including any MSAA resolve.
+	* @return A normal image for draw_image and unload_image, empty on invalid input, unavailable device or no free slot.
+	*/
+	image_handle import_dx11_image(c_renderer& renderer, ID3D11ShaderResourceView* view);
 
 	struct s_hosted_dx11_config {
 		ID3D11Device* m_device = nullptr;         // retained until shutdown

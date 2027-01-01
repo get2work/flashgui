@@ -1,6 +1,7 @@
 #include "ui_fixture.h"
 #include "../flashgui/ui_values.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -1516,6 +1517,254 @@ FGUI_TEST(ui_later_input) {
 	bench();
 	FGUI_CHECK(ui.event_used(0) && !ui.event_owned({ ui_used }, 0) && !ui.event_owned(first, 0) && !ui.event_owned(first, 1));
 	fixture.end();
+}
+
+FGUI_TEST(ui_viewport_drag) {
+	s_bench bench(1.5f);
+	auto& fixture = bench.m_fixture;
+	auto& ui = bench.m_ui;
+	s_ui_item view;
+	bool disabled = false, hidden = false, modal = false, value = false;
+	bench.m_draw = [&] {
+		if (std::exchange(modal, false))
+			ui.open_popup("dialog");
+		s_ui_popup_desc desc;
+		desc.m_modal = true;
+		if (auto popup = ui.popup("dialog", desc))
+			ui.button("stop", "Stop");
+		if (!hidden) {
+			auto off = ui.disabled(disabled);
+			view = ui.item("view", ui_role::viewport, { 180.f, 80.f });
+			FGUI_CHECK(!ui.button_behavior(view).m_context);
+		}
+		ui.checkbox("check", "Check", value);
+	};
+	bench.settle();
+	const auto inside = fixture.middle(view.m_bounds);
+	const auto next = [&](size_t& cursor, input_event_type type, uint8_t button = 0) {
+		s_input_event event;
+		FGUI_CHECK(ui.next_pointer_event(view, cursor, event) && event.m_type == type && event.m_button == button);
+	};
+	s_input_event event;
+	for (const uint8_t first : { uint8_t(0), uint8_t(1) }) {
+		const uint8_t second = static_cast<uint8_t>(first ^ 1);
+		fixture.down(inside, first);
+		fixture.down(inside, second);
+		fixture.move(nowhere);
+		fixture.up(nowhere, second);
+		fixture.begin();
+		bench();
+		FGUI_CHECK(view.m_active && view.m_focused && !view.m_hovered);
+		FGUI_CHECK(ui.event_owned(view, 0) && !ui.event_owned(view, 1) && ui.event_owned(view, 2) && !ui.event_owned(view, 3));
+		size_t cursor = 0;
+		next(cursor, input_event_type::mouse_down, first);
+		next(cursor, input_event_type::mouse_move);
+		FGUI_CHECK(!ui.next_pointer_event(view, cursor, event));
+		fixture.end();
+
+		fixture.up(nowhere, first);
+		fixture.begin();
+		bench();
+		cursor = 0;
+		next(cursor, input_event_type::mouse_up, first);
+		FGUI_CHECK(!view.m_active && ui.event_owned(view, 0));
+		fixture.end();
+	}
+	fixture.down(inside, 1);
+	fixture.up(inside, 1);
+	fixture.key(VK_LEFT);
+	fixture.key(VK_NEXT);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(view.m_show_focus && !ui.stats().m_problem_count);
+	for (size_t i = 0; i < 6; ++i)
+		FGUI_CHECK(ui.event_owned(view, i));
+	fixture.end();
+
+	for (const bool escape : { true, false }) {
+		fixture.down(inside, 1);
+		if (escape)
+			fixture.key(VK_ESCAPE);
+		else
+			fixture.m_input.cancel(input_cancel::capture_loss);
+		fixture.up(inside, 1);
+		fixture.begin();
+		bench();
+		size_t cursor = 0;
+		next(cursor, input_event_type::mouse_down, 1);
+		next(cursor, input_event_type::cancel);
+		FGUI_CHECK(!ui.next_pointer_event(view, cursor, event) && !view.m_active);
+		fixture.end();
+	}
+
+	// the later checkbox commits first. wheel input has no replay index; a removed viewport loses its queued drag
+	const auto check = fixture.middle(ui_part::check);
+	fixture.down(check);
+	fixture.up(check);
+	fixture.wheel(inside, 0.5f);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(value && ui.event_owned(view, 2));
+	fixture.end();
+	fixture.down(check);
+	fixture.up(check);
+	fixture.down(inside, 1);
+	fixture.up(inside, 1);
+	hidden = true;
+	bench.frame();
+	FGUI_CHECK(!value && !bench.m_state.m_delayed.empty());
+	hidden = false;
+	fixture.begin();
+	bench();
+	size_t replay = 0;
+	FGUI_CHECK(!ui.next_pointer_event(view, replay, event));
+	fixture.end();
+
+	// the click and Left wait behind the checkbox, then arrive before fresh input
+	fixture.down(check);
+	fixture.up(check);
+	fixture.down(inside);
+	fixture.up(inside);
+	fixture.key(VK_LEFT);
+	fixture.begin();
+	bench();
+	const auto order = fixture.m_input.events().m_first_order + 2;
+	size_t cursor = 0;
+	FGUI_CHECK(value && ui.event_used(4) && !ui.event_owned(view, 4));
+	FGUI_CHECK(!ui.next_viewport_event(view, cursor, event));
+	fixture.end();
+
+	fixture.wheel(inside, 0.5f);
+	fixture.key(VK_HOME);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(ui.event_owned(view, 0) && ui.event_owned(view, 1));
+	cursor = 0;
+	FGUI_CHECK(ui.next_viewport_event(view, cursor, event) && event.m_type == input_event_type::mouse_down && event.m_order == order);
+	FGUI_CHECK(ui.next_viewport_event(view, cursor, event) && event.m_type == input_event_type::mouse_up && event.m_order == order + 1);
+	FGUI_CHECK(ui.next_viewport_event(view, cursor, event) && event.m_type == input_event_type::key_down && event.m_key == VK_LEFT);
+	FGUI_CHECK(ui.next_viewport_event(view, cursor, event) && event.m_type == input_event_type::key_up && event.m_key == VK_LEFT);
+	FGUI_CHECK(ui.next_viewport_event(view, cursor, event) && event.m_type == input_event_type::wheel && event.m_wheel.y == 0.5f);
+	FGUI_CHECK(ui.next_viewport_event(view, cursor, event) && event.m_type == input_event_type::key_down && event.m_key == VK_HOME);
+	FGUI_CHECK(ui.next_viewport_event(view, cursor, event) && event.m_type == input_event_type::key_up && event.m_key == VK_HOME);
+	FGUI_CHECK(!ui.next_viewport_event(view, cursor, event));
+	cursor = 0;
+	next(cursor, input_event_type::mouse_down);
+	next(cursor, input_event_type::mouse_up);
+	FGUI_CHECK(!ui.next_pointer_event(view, cursor, event));
+	fixture.end();
+
+	for (bool* block : { &disabled, &hidden, &modal }) {
+		fixture.down(inside, 1);
+		bench.frame();
+		FGUI_CHECK(view.m_active);
+		*block = true;
+		fixture.move(nowhere);
+		fixture.begin();
+		bench();
+		FGUI_CHECK(!ui.event_owned(view, 0));
+		fixture.end();
+		*block = false;
+		fixture.up(inside, 1);
+		fixture.begin();
+		bench();
+		FGUI_CHECK(!view.m_active && !ui.event_owned(view, 0));
+		fixture.end();
+	}
+	fixture.wheel(inside, 1.f);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(ui.event_used(0) && !ui.event_owned(view, 0));
+	fixture.end();
+}
+
+FGUI_TEST(ui_viewport_wheel) {
+	s_bench bench;
+	auto& fixture = bench.m_fixture;
+	auto& ui = bench.m_ui;
+	s_ui_item view;
+	bool disabled = false, clipped = false;
+	bench.m_draw = [&] {
+		if (auto area = ui.scroll_area("scroll", 120.f)) {
+			auto off = ui.disabled(disabled);
+			const float top = clipped ? 220.f : 0.f;
+			view = ui.item_at("view", ui_role::viewport, s_rectf::from_edges(0, top, 200, top + 90.f));
+			ui.item_at("overlay", ui_role::button, s_rectf::from_edges(0, 0, 40, 90));
+			ui.space(300.f);
+		}
+	};
+	bench.settle();
+	const auto bounds = view.m_bounds;
+	const auto inside = fixture.middle(bounds);
+	fixture.wheel(inside, -0.5f);
+	fixture.begin();
+	bench();
+	size_t cursor = 0;
+	s_input_event event;
+	FGUI_CHECK(ui.event_used(0) && ui.event_owned(view, 0) && !ui.next_pointer_event(view, cursor, event));
+	FGUI_CHECK(view.m_bounds.m_top == bounds.m_top);
+	fixture.end();
+	fixture.wheel({ bounds.m_left + 20.f, inside.m_y }, -0.25f);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(!ui.event_owned(view, 0) && view.m_bounds.m_top < bounds.m_top);
+	fixture.end();
+	disabled = true;
+	bench.frame();
+	const float before = view.m_bounds.m_top;
+	fixture.wheel(inside, -0.25f);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(!ui.event_owned(view, 0) && view.m_bounds.m_top < before);
+	fixture.end();
+	disabled = false;
+	bench.frame();
+	fixture.down({ inside.m_x, bounds.m_top + 12.f }, 1);
+	bench.frame();
+	FGUI_CHECK(view.m_active);
+	clipped = true;
+	fixture.move(nowhere);
+	fixture.begin();
+	bench();
+	FGUI_CHECK(!view.m_visible && !view.m_active && !ui.event_owned(view, 0));
+	fixture.end();
+	fixture.up(nowhere, 1);
+	bench.frame();
+}
+
+FGUI_TEST(ui_leading_checkbox) {
+	s_bench bench(1.5f);
+	auto& fixture = bench.m_fixture;
+	auto& ui = bench.m_ui;
+	bool leading = false, ordinary = false, disabled = false;
+	s_ui_result result;
+	bench.m_draw = [&] {
+		auto off = ui.disabled(disabled);
+		result = ui.leading_checkbox("first", "Show labels", leading);
+		ui.checkbox("last", "Ordinary", ordinary);
+	};
+	bench.settle();
+	const auto left = fixture.part(ui_part::check).m_bounds, right = fixture.part(ui_part::check, 1).m_bounds;
+	FGUI_CHECK(left.m_right < right.m_left);
+	// at 1.5x the snapped row edges have fractional logical coordinates.
+	const double side = ui.style().m_metrics.m_check;
+	for (const auto& box : { left, right }) {
+		FGUI_CHECK(std::abs(box.width() - side) < 0.0001);
+		FGUI_CHECK(std::abs(box.height() - side) < 0.0001);
+	}
+	fixture.click({ left.m_right + 24.f, fixture.middle(left).m_y });
+	bench.frame();
+	FGUI_CHECK(leading && !ordinary && result.m_activated && result.m_changed && result.m_committed && result.m_focused);
+	bench.press(VK_SPACE);
+	FGUI_CHECK(!leading && result.m_committed && fixture.part(ui_part::focus).m_bounds.m_left == left.m_left);
+	fixture.down(fixture.middle(left), 1);
+	fixture.up(fixture.middle(left), 1);
+	bench.frame();
+	FGUI_CHECK(result.m_context && !result.m_activated && !leading);
+	disabled = true;
+	fixture.click(fixture.middle(left));
+	bench.frame();
+	FGUI_CHECK(!leading && !result.m_changed && !fixture.part(ui_part::check).m_enabled);
 }
 
 FGUI_TEST(ui_combined_capture) {

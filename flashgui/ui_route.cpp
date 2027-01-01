@@ -50,7 +50,7 @@ namespace {
 
 	// the others change nothing that Escape could give back
 	bool steps_a_value(const s_ui_record& record) {
-		return record.m_role == ui_role::slider || record.m_role == ui_role::range_slider || record.m_role == ui_role::stepper;
+		return record.m_role == ui_role::slider || record.m_role == ui_role::range_slider || record.m_role == ui_role::stepper || record.m_role == ui_role::viewport;
 	}
 
 	bool types(const s_input_event& input) {
@@ -251,6 +251,14 @@ namespace {
 			}
 		}
 
+		const bool viewport = top && top->m_role == ui_role::viewport && has(*top, record_enabled | record_press);
+		const bool held = ((state.m_ui_buttons | state.m_host_buttons) & 3) != 0;
+		// the other button must neither replace the drag nor open a menu underneath it
+		if (button <= 1 && ((state.m_press && state.m_viewport_button) || (viewport && held))) {
+			state.m_ui_buttons |= bit;
+			return ui_used;
+		}
+
 		if (!top && covered(event.m_position)) {
 			state.m_ui_buttons |= bit;
 			state.m_active = state.m_touched = true;
@@ -274,12 +282,14 @@ namespace {
 			const auto* table = owner && !state.m_rescaled && top->m_role == ui_role::table ? state.last_table(top->m_parent) : nullptr;
 			state.m_table_press[button] = table ? table->key_at(event.m_position.m_y, state.m_last_table_hits) : 0;
 		}
-		if (button == 1)
-			state.m_right_press = owner;
-		if (button)
+		if (button > 1 || (button && !viewport)) {
+			if (button == 1)
+				state.m_right_press = owner;
 			return ui_used; // the release counts
+		}
 
 		state.m_press = owner;
+		state.m_viewport_button = viewport ? bit : 0;
 		// a piece of a control gives the focus to it. in a popup somebody keeps it, for the arrow keys
 		const auto* stop = find_stop(state.m_last, top->m_id);
 		if (!stop)
@@ -314,6 +324,12 @@ namespace {
 		if (state.m_exclusive.m_buttons & bit) {
 			state.m_exclusive.m_buttons &= ~bit;
 			owner = state.m_exclusive.m_id;
+		} else if (state.m_press && state.m_viewport_button) {
+			if (state.m_viewport_button != bit)
+				return ui_used;
+			owner = std::exchange(state.m_press, 0);
+			if (button)
+				return owner; // a drag release, never a context click
 		} else if (button <= 1)
 			owner = std::exchange(button ? state.m_right_press : state.m_press, 0);
 		if (!owner)
@@ -336,6 +352,9 @@ namespace {
 		const auto* record = under(event.m_position);
 		if (state.m_host_buttons || (!record && !covered(event.m_position)))
 			return ui_nobody;
+		if (record && record->m_role == ui_role::viewport && has(*record, record_enabled) && event.m_input.m_wheel.y != 0.f &&
+			(!state.m_ui_buttons || state.m_press == record->m_id))
+			return record->m_id;
 		if (state.m_ui_buttons)
 			return ui_used;
 
@@ -601,6 +620,8 @@ namespace {
 	// on the old value: with another row chosen in a list, nobody calls the control any more in which that one was typed. so it waits for
 	// the next frame, and after it everything, whatever it is for: nothing overtakes, and nothing is dropped
 	void c_router::pass(s_ui_event& event, bool fresh) {
+		if (event.m_input.m_type == input_event_type::wheel)
+			return; // like scrolling, only in the current frame, by input index
 		const bool owned = event.m_owner != ui_nobody && event.m_owner != ui_used, held = m_holds;
 		const uint64_t recipient = event.m_opened ? event.m_opened : owned ? event.m_owner : 0;
 		const bool target = recipient && event.m_input.m_type != input_event_type::mouse_move;
@@ -662,6 +683,7 @@ uint16_t fgui::keys_of(ui_role role) noexcept {
 	case ui_role::keybind:
 	case ui_role::group:
 		return keys_activate;
+	case ui_role::viewport:
 	case ui_role::slider:
 	case ui_role::range_slider:
 	case ui_role::stepper:
@@ -891,6 +913,14 @@ static uint64_t next_focus(const s_ui_state& state, uint64_t id) {
 }
 
 void s_ui_state::settle_owners() {
+	// a delayed drag must not restart on a viewport that disappeared and came back
+	for (auto& event : m_delayed) {
+		if (!event.m_owner || event.m_owner == ui_used || called(event.m_owner))
+			continue;
+		const auto* owner = find_record(m_last, event.m_owner);
+		if (owner && owner->m_role == ui_role::viewport)
+			event.m_owner = ui_used;
+	}
 	for (uint64_t* const held : { &m_press, &m_right_press })
 		if (*held && !called(*held))
 			*held = 0;
@@ -932,6 +962,11 @@ void s_ui_state::settle_owners() {
 	}
 
 	settle_popups(*this);
+	if (m_press && m_viewport_button && m_popups.top()) {
+		const auto* owner = find_record(m_records, m_press);
+		if (!owner || owner->m_surface != m_popups.top())
+			discard_input(m_press);
+	}
 	for (uint32_t i = 0; i < m_popups.m_count; ++i)
 		if (auto& opener = m_popups.m_open[i].m_opener; opener && !find_stop(m_records, opener))
 			opener = next_focus(*this, opener);

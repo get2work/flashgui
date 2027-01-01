@@ -82,6 +82,8 @@ double s_ui_numbers::limited(uint8_t index, double value) const noexcept {
 // one edit per call ------------------------------------------------------------------------------------------------
 
 void fgui::hold_back(s_ui_state& state, s_ui_event& event, bool ends_now) {
+	if (event.m_input.m_type == input_event_type::wheel)
+		return; // event_owned has no index for replayed wheel input
 	const bool owned = event.m_owner != ui_nobody && event.m_owner != ui_used;
 	const bool cancels = event.m_input.m_type == input_event_type::cancel;
 	auto& delayed = state.m_delayed;

@@ -79,8 +79,7 @@ s_ui_result s_ui_state::check_at(const s_ui_item& item, const s_rectf& box, ui_c
 	return result;
 }
 
-s_ui_result c_ui_context::checkbox(c_ui_key key, std::string_view label, ui_check& value) {
-	auto& state = *m_state;
+static s_ui_result checkbox_row(s_ui_state& state, c_ui_key key, std::string_view label, ui_check& value, bool leading) {
 	if (!state.ready(key))
 		return {};
 
@@ -90,7 +89,10 @@ s_ui_result c_ui_context::checkbox(c_ui_key key, std::string_view label, ui_chec
 	if (state.asks_width())
 		state.ask_width(state.measure(label, font).m_x + metrics.m_control_gap + metrics.m_check);
 	auto box = state.centred(row, metrics.m_check);
-	box.m_left = (std::max)(box.m_right - metrics.m_check, box.m_left);
+	if (leading)
+		box.m_right = (std::min)(box.m_left + metrics.m_check, box.m_right);
+	else
+		box.m_left = (std::max)(box.m_right - metrics.m_check, box.m_left);
 
 	// the whole row reacts, the ring marks the box
 	const auto item = state.add_item(key, ui_role::checkbox, row, row);
@@ -99,15 +101,30 @@ s_ui_result c_ui_context::checkbox(c_ui_key key, std::string_view label, ui_chec
 		return result;
 
 	auto text = row;
-	text.m_right = box.m_left - metrics.m_control_gap;
+	if (leading)
+		text.m_left = box.m_right + metrics.m_control_gap;
+	else
+		text.m_right = box.m_left - metrics.m_control_gap;
 	state.draw_text(item.m_id, text, label, font, item.m_enabled ? ui_color::text_primary : ui_color::text_disabled, ui_align::start);
 	return result;
 }
 
-s_ui_result c_ui_context::checkbox(c_ui_key key, std::string_view label, bool& value) {
-	auto state = value ? ui_check::on : ui_check::off;
-	const auto result = checkbox(key, label, state);
+static s_ui_result checkbox_row(s_ui_state& state, c_ui_key key, std::string_view label, bool& value, bool leading) {
+	auto check = value ? ui_check::on : ui_check::off;
+	const auto result = checkbox_row(state, key, label, check, leading);
 	if (result.m_changed)
-		value = state == ui_check::on;
+		value = check == ui_check::on;
 	return result;
+}
+
+s_ui_result c_ui_context::checkbox(c_ui_key key, std::string_view label, ui_check& value) {
+	return checkbox_row(*m_state, key, label, value, false);
+}
+
+s_ui_result c_ui_context::checkbox(c_ui_key key, std::string_view label, bool& value) {
+	return checkbox_row(*m_state, key, label, value, false);
+}
+
+s_ui_result c_ui_context::leading_checkbox(c_ui_key key, std::string_view label, bool& value) {
+	return checkbox_row(*m_state, key, label, value, true);
 }

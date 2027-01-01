@@ -11,6 +11,8 @@
 
 namespace fgui {
 
+	class c_resources;
+
 	class c_dx11_backend : public c_backend, private c_dx11_pipeline {
 	public:
 		c_dx11_backend() = default;
@@ -26,6 +28,9 @@ namespace fgui {
 		* @brief Initializes an SM5 renderer. Throws if initialization fails. Serialize calls with the caller's immediate context use.
 		*/
 		void initialize(HWND hwnd, UINT buffer_count, bool per_pixel_alpha, IDXGISwapChain* external = nullptr);
+
+		ID3D11Device* standalone_device() noexcept;
+		image_handle import_image(c_resources& resources, ID3D11ShaderResourceView* view);
 
 		void begin_frame() override;
 		void submit(const s_draw_list& list) override;

@@ -83,7 +83,8 @@ namespace fgui {
 
 	enum class ui_role : uint8_t {
 		none, button, checkbox, toggle, radio_group, slider, range_slider, stepper, combo, list, text_field, color, keybind,
-		tab_list, nav_list, tree_item, menu_item, group, window, popup, scroll_area, table
+		tab_list, nav_list, tree_item, menu_item, group, window, popup, scroll_area, table,
+		viewport // slider keys, left or right drag, vertical wheel before scrolling
 	};
 
 	/*
@@ -448,6 +449,7 @@ namespace fgui {
 		* @param item - from item or item_at in this frame.
 		* @param index - in c_input::events(), as for event_used.
 		* @return true only for events routed to this enabled item, including a captured release outside it. Call before end_frame.
+		* A viewport owns vertical wheel events over it. For delayed keys use next_viewport_event instead.
 		*/
 		bool event_owned(const s_ui_item& item, size_t index) const noexcept;
 
@@ -455,9 +457,18 @@ namespace fgui {
 		* @param item - enabled item in this frame, before end_frame.
 		* @param cursor - start at zero per item and frame. Advances over delayed input first.
 		* @param out - owned mouse down, move or up in client pixels, or cancel (shared loss or this item's Escape).
+		* A viewport captures the first left or right press until its release or cancellation, with no right-click menu.
 		* @return false when no more events match.
 		*/
 		bool next_pointer_event(const s_ui_item& item, size_t& cursor, s_input_event& out) const noexcept;
+
+		/*
+		* @param item - enabled viewport in this frame, before end_frame.
+		* @param cursor - start at zero per viewport and frame.
+		* @param out - pointer events as above, navigation key down/up and vertical wheel, in order. Wheel never waits.
+		* @return false when no more events match. Use instead of combining next_pointer_event with current input indices.
+		*/
+		bool next_viewport_event(const s_ui_item& item, size_t& cursor, s_input_event& out) const noexcept;
 
 		const s_ui_stats& stats() const noexcept;
 		s_ui_problem problem(size_t index) const noexcept; // below both m_problem_count and 8
@@ -545,6 +556,11 @@ namespace fgui {
 		s_ui_result button(c_ui_key key, std::string_view label, const s_ui_button_desc& desc = {});
 		s_ui_result checkbox(c_ui_key key, std::string_view label, bool& value);
 		s_ui_result checkbox(c_ui_key key, std::string_view label, ui_check& value); // mixed becomes on
+
+		/*
+		* @brief Like checkbox, with the check before the label. The whole row toggles the value.
+		*/
+		s_ui_result leading_checkbox(c_ui_key key, std::string_view label, bool& value);
 		s_ui_result toggle(c_ui_key key, std::string_view label, bool& value);
 
 		// an index outside the items shows no selection and stays as it is until the user picks one

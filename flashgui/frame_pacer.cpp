@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "frame_pacer.h"
+#include "include/flashgui/window.h"
 #include "window_frame.h"
 
 #include <cmath>
@@ -130,7 +131,10 @@ void c_uncovered::cover(const RECT& by) noexcept {
 static bool opaque(HWND hwnd, RECT& bounds) noexcept {
 	if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
 		return false;
+	SetLastError(ERROR_SUCCESS);
 	const auto ex = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+	if (!ex && GetLastError() != ERROR_SUCCESS)
+		return false;
 	if (ex & (WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP))
 		return false;
 	if (ex & WS_EX_LAYERED) {
@@ -161,15 +165,32 @@ static BOOL CALLBACK cover_with(HWND hwnd, LPARAM lparam) {
 	return !search.m_left.empty();
 }
 
-static bool covered_by_windows(HWND hwnd, HWND root) noexcept {
+static bool covered_by_windows(HWND hwnd, HWND root, bool empty_is_covered = false) noexcept {
+	const c_physical_pixels physical;
+	if (window_cloaked(root) || !MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL))
+		return true;
+
 	RECT client{};
-	if (!GetClientRect(hwnd, &client) || !MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&client), 2))
+	if (!GetClientRect(hwnd, &client))
+		return false;
+	if (client.right <= 0 || client.bottom <= 0)
+		return empty_is_covered;
+	// a client at the screen origin also maps with a zero offset
+	SetLastError(ERROR_SUCCESS);
+	if (!MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&client), 2) && GetLastError() != ERROR_SUCCESS)
 		return false;
 	s_cover_search search{ root, c_uncovered(client) };
 	if (search.m_left.empty())
 		return false;
 	EnumWindows(cover_with, reinterpret_cast<LPARAM>(&search));
 	return search.m_left.empty();
+}
+
+bool c_window::covered_now() const noexcept {
+	if (!handle || !IsWindowVisible(handle) || IsIconic(handle))
+		return true;
+	const HWND root = GetAncestor(handle, GA_ROOT);
+	return root && (IsIconic(root) || covered_by_windows(handle, root, true));
 }
 
 c_frame_pacer::c_frame_pacer(HWND hwnd, bool owned) : m_hwnd(hwnd), m_owned(owned) {
@@ -281,9 +302,8 @@ bool c_frame_pacer::look_covered(pace_time now) noexcept {
 	if (GetForegroundWindow() == root)
 		return m_covered = false;
 
-	const c_physical_pixels physical;
 	// only the first look after a frame: the next one may be long in coming, and until then nobody would take it back
-	return m_covered = std::exchange(m_occluded, false) || window_cloaked(root) || !MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONULL) || covered_by_windows(m_hwnd, root);
+	return m_covered = std::exchange(m_occluded, false) || covered_by_windows(m_hwnd, root);
 }
 
 void c_frame_pacer::gather(std::shared_ptr<c_frame_pacer> pacer) noexcept {

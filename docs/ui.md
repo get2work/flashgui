@@ -6,7 +6,7 @@ variables, and a program that does not include it links none of it.
 **Status: in development.** Tested mainly with a recording backend, on a graphics device only in part
 ([what has run](testing.md#ui-cases)). The new [keyed tables](#keyed-tables) and [plots](#plots) have recording checks only. Every name and signature is in the
 [public API](public_api.md#ui) and in [ui.h](../flashgui/include/flashgui/ui.h);
-[ui_demo](../ui_demo/gallery.h) shows all controls. On [Graphics](../ui_demo/page_graphics.cpp), tilt the indexed landscape over a gradient and shadow, or drag the knot to orbit, Shift-drag to pan and hover to identify a face. The effects and model preview produce CPU images, not GPU render targets. The examples assume C++17, a Unicode build and static linking as in
+[ui_demo](../ui_demo/gallery.h) shows all controls. On [Graphics](../ui_demo/page_graphics.cpp), tilt the indexed landscape over a gradient and shadow, or drag the knot to orbit, right-drag or Shift-drag to pan, use the wheel to zoom and hover to identify a face. The effects and model preview produce CPU images, not GPU render targets. The examples assume C++17, a Unicode build and static linking as in
 [build](build.md). Functions such as `save` are yours.
 
 - [A settings window](#a-settings-window) · [Inside your own renderer](#inside-your-own-renderer) · [Frame rules](#frame-rules)
@@ -385,6 +385,8 @@ ui.toggle("live", "Live preview", options.m_live);
 ui.radio("quality", options.m_quality, { "Draft", "Normal", "Best" });
 ```
 <!--/code-->
+
+For a check on the left use `ui.leading_checkbox("grid", "Show the grid", options.m_grid)` instead of the first checkbox above. It takes a `bool&`. Click anywhere in the row or press Space or Enter with focus. The default `checkbox` still puts the check on the right.
 
 ### Choosing from a list
 
@@ -889,6 +891,12 @@ and adds no measured extent. Scroll, clipping, disabled state, ID scopes and pop
 
 Call the behavior even when scrolled out. Draw at `item.m_bounds` only if `item.m_visible`. Before `ui.end_frame`, `ui.event_owned(item, i)` checks whether event `i` in `c_input::events()` went to this frame's enabled `item` or `item_at` result, including a captured release outside its bounds. For a drag, use `ui.next_pointer_event(item, cursor, event)` until false before `ui.end_frame`, starting `cursor` at zero per enabled item and frame. Unlike a current input index, this includes delayed events first. Handle mouse down, move and up in client pixels and stop dragging on `cancel` (shared loss or the item's non-repeating Escape press). See [Graphics](../ui_demo/page_graphics.cpp). The host can skip events
 for which `ui.event_used(i)` is true. See the draggable, keyboard-adjustable meter in [Values](../ui_demo/page_values.cpp).
+
+Use `ui_role::viewport` for a custom surface like the [Graphics preview](../ui_demo/page_graphics.cpp). Start `cursor` at zero per viewport and frame and call `ui.next_viewport_event(item, cursor, event)` until false before `ui.end_frame`. This single stream includes delayed clicks and navigation keys before fresh input. Do not also apply events by index:
+
+- The first left (`m_button == 0`) or right (`1`) down focuses it and owns the drag. Ignore the button field on moves. The other button does not take over or request a context menu. Capture ends on the matching up, Escape or input cancellation. After processing pointer events, drop an unfinished drag when `!item.m_active`, and also if you stop calling the item. Disabling, fully clipping or blocking the item with a popup ends capture.
+- Over the top enabled viewport, a vertical wheel goes to the item instead of scrolling its ancestors. Read `event.m_wheel.y` in notches (including fractions) for `wheel` events. Wheel input acts in the current frame, not on replay. Another drag or an overlaid control does not send wheel input through to the viewport.
+- Tab focuses it like a slider. Handle arrow, Home, End and Page keys on `key_down` (including repeats), ignore `key_up` for single steps and draw a focus cue for `m_show_focus`. The role does not change a camera or draw anything.
 
 ## Batches and icons
 

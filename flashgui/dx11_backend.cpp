@@ -1,5 +1,7 @@
 #include "pch.h"
-#include "include/flashgui.h"
+#include "include/flashgui_dx11.h"
+#include "frame_pacer.h"
+#include "resources.h"
 #include "dx11_backend.h"
 
 using namespace fgui;
@@ -386,6 +388,75 @@ void c_dx11_backend::post_present() {
 		frame_failed(m_device->GetDeviceRemovedReason(), "check the device after present");
 	if (get_client_size().empty())
 		set_target_size({});
+}
+
+static c_dx11_backend* interop_backend(c_renderer& renderer) noexcept {
+	// resize and present can dispatch window messages even outside the open-frame interval
+	if (s_backend_access::pacer(renderer)->use().now().any())
+		return nullptr;
+	return dynamic_cast<c_dx11_backend*>(s_backend_access::get(&renderer));
+}
+
+ID3D11Device* fgui::dx11_device(c_renderer& renderer) noexcept {
+	auto* backend = interop_backend(renderer);
+	return backend ? backend->standalone_device() : nullptr;
+}
+
+image_handle fgui::import_dx11_image(c_renderer& renderer, ID3D11ShaderResourceView* view) {
+	auto* backend = interop_backend(renderer);
+	if (!backend || !view || !backend->standalone_device())
+		return {};
+	return backend->import_image(s_backend_access::writable_resources(renderer), view);
+}
+
+ID3D11Device* c_dx11_backend::standalone_device() noexcept {
+	if (mode() != render_mode::standalone || !m_owned_swapchain || !m_device || m_recording || stopped() || m_device_lost ||
+		frame_failed(m_device->GetDeviceRemovedReason(), "check the device before native rendering"))
+		return nullptr;
+	return m_device.Get();
+}
+
+image_handle c_dx11_backend::import_image(c_resources& resources, ID3D11ShaderResourceView* view) {
+	ComPtr<ID3D11Device> owner;
+	view->GetDevice(&owner);
+	if (owner != m_device) {
+		ComPtr<IUnknown> first, second;
+		if (!owner || FAILED(owner.As(&first)) || FAILED(m_device.As(&second)) || first != second)
+			return {};
+	}
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+	view->GetDesc(&srv);
+	if (srv.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || srv.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
+		return {};
+
+	ComPtr<ID3D11Resource> resource;
+	ComPtr<ID3D11Texture2D> texture;
+	view->GetResource(&resource);
+	if (!resource || FAILED(resource.As(&texture)))
+		return {};
+
+	D3D11_TEXTURE2D_DESC desc{};
+	texture->GetDesc(&desc);
+	const auto mip = srv.Texture2D.MostDetailedMip;
+	if (!desc.Width || !desc.Height || desc.ArraySize != 1 || desc.SampleDesc.Count != 1 ||
+		!(desc.BindFlags & D3D11_BIND_SHADER_RESOURCE) || mip >= desc.MipLevels || mip >= D3D11_REQ_MIP_LEVELS)
+		return {};
+
+	const auto image = resources.candidate<image_handle>();
+	if (!image)
+		return {};
+	for (texture_handle slot = first_texture_slot; slot < m_textures.size(); ++slot) {
+		if (m_textures[slot])
+			continue;
+		m_textures[slot] = view;
+		resources.commit(image, slot, (std::max)(desc.Width >> mip, 1u), (std::max)(desc.Height >> mip, 1u));
+		if (resources.resolve(image) == slot)
+			return image;
+		m_textures[slot].Reset();
+		return {};
+	}
+	return {};
 }
 
 texture_handle c_dx11_backend::create_texture(uint32_t width, uint32_t height, const uint8_t* rgba_pixels) {

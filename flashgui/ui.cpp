@@ -524,6 +524,13 @@ s_ui_item s_ui_state::add_item(uint64_t id, ui_role role, const s_rectf& bounds,
 		record.m_flags |= record_enabled;
 	add_record(record);
 
+	if (role == ui_role::viewport) {
+		const auto popup = m_popups.top();
+		if (!item.m_visible || !item.m_enabled || (popup && popup != m_layout.m_surface))
+			discard_input(id);
+	} else if (m_press == id && m_viewport_button) {
+		discard_input(id); // not a click on the control that replaced the viewport
+	}
 	if (!item.m_enabled) {
 		release(id); // enabling it again before the button goes up must not make that a click
 		if (m_reason_size)
@@ -682,7 +689,7 @@ bool c_ui_context::event_used(size_t index) const noexcept {
 	return event && event->m_owner != ui_nobody;
 }
 
-static bool accepts_events(const s_ui_state& state, const s_ui_item& item) noexcept {
+static bool accepts_events(const s_ui_state& state, const s_ui_item& item, bool viewport = false) noexcept {
 	if (!state.m_in_frame || !state.m_input || state.m_input_frame != state.m_input->get_frame())
 		return false;
 	if (!item.m_enabled || !item.m_id || item.m_id == ui_used)
@@ -691,7 +698,7 @@ static bool accepts_events(const s_ui_state& state, const s_ui_item& item) noexc
 	// routing used the last frame; the item may be gone or disabled now
 	for (auto it = state.m_records.rbegin(); it != state.m_records.rend(); ++it)
 		if (it->m_id == item.m_id)
-			return (it->m_flags & record_enabled) != 0;
+			return (it->m_flags & record_enabled) != 0 && (!viewport || it->m_role == ui_role::viewport);
 	return false;
 }
 
@@ -704,9 +711,8 @@ bool c_ui_context::event_owned(const s_ui_item& item, size_t index) const noexce
 	return index < input.m_count && event->m_input.m_type == input.m_data[index].m_type;
 }
 
-bool c_ui_context::next_pointer_event(const s_ui_item& item, size_t& cursor, s_input_event& out) const noexcept {
-	const auto& state = *m_state;
-	if (cursor >= state.m_events.size() || !accepts_events(state, item))
+static bool next_item_event(const s_ui_state& state, const s_ui_item& item, size_t& cursor, s_input_event& out, bool viewport) noexcept {
+	if (cursor >= state.m_events.size() || !accepts_events(state, item, viewport))
 		return false;
 	while (cursor < state.m_events.size()) {
 		const auto& event = state.m_events[cursor++];
@@ -721,8 +727,18 @@ bool c_ui_context::next_pointer_event(const s_ui_item& item, size_t& cursor, s_i
 		case input_event_type::cancel:
 			out = input;
 			return true;
+		case input_event_type::wheel:
+			if (!viewport)
+				continue;
+			out = input;
+			return true;
 		case input_event_type::key_down:
-			if (input.m_key != VK_ESCAPE || input.m_repeat)
+		case input_event_type::key_up:
+			if (viewport && input.m_key >= VK_PRIOR && input.m_key <= VK_DOWN) {
+				out = input;
+				return true;
+			}
+			if (type != input_event_type::key_down || input.m_key != VK_ESCAPE || input.m_repeat)
 				continue;
 			out = input;
 			out.m_type = input_event_type::cancel;
@@ -733,6 +749,14 @@ bool c_ui_context::next_pointer_event(const s_ui_item& item, size_t& cursor, s_i
 		}
 	}
 	return false;
+}
+
+bool c_ui_context::next_pointer_event(const s_ui_item& item, size_t& cursor, s_input_event& out) const noexcept {
+	return next_item_event(*m_state, item, cursor, out, false);
+}
+
+bool c_ui_context::next_viewport_event(const s_ui_item& item, size_t& cursor, s_input_event& out) const noexcept {
+	return next_item_event(*m_state, item, cursor, out, true);
 }
 
 s_ui_problem c_ui_context::problem(size_t index) const noexcept {

@@ -27,7 +27,7 @@ namespace {
 		{ "Layout", "Make the window narrow to see groups and labels move below each other.", draw_layout },
 		{ "Notices", "Notifications end by themselves. Tooltips also appear for the keyboard focus.", draw_notices },
 		{ "Settings", "Try a style across the gallery. Each preset keeps your color edits until you reset or quit.", draw_settings },
-		{ "Graphics", "Drag the knot to orbit, Shift-drag to pan. Point at a facet to identify it.", draw_graphics },
+		{ "Graphics", "Drag or use arrows to orbit, right-drag to pan. Wheel or Page Up/Down zooms.", draw_graphics },
 	};
 	constexpr int layout_page = 7, graphics_page = 10;
 	static_assert(pages[layout_page].m_draw == draw_layout);

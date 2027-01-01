@@ -1,5 +1,6 @@
 #include "test.h"
 #include <flashgui.h>
+#include <flashgui_dx11.h>
 #include "../flashgui/backend.h"
 #include "../flashgui/image_decoder.h"
 #include "../flashgui/resources.h"
@@ -1210,6 +1211,17 @@ namespace {
 		~c_target_fixture() { m_renderer->abandon_frame(); }
 		c_target_recorder& backend() { return dynamic_cast<c_target_recorder&>(*s_backend_access::get(m_renderer.get())); }
 	};
+}
+
+FGUI_TEST(renderer_target_dx11_import_rejected) {
+	static_assert(std::is_same_v<decltype(&dx11_device), ID3D11Device* (*)(c_renderer&) noexcept>);
+	static_assert(std::is_same_v<decltype(&import_dx11_image), image_handle (*)(c_renderer&, ID3D11ShaderResourceView*)>);
+	c_target_fixture fixture(1);
+	auto& renderer = *fixture.m_renderer;
+	FGUI_CHECK(!dx11_device(renderer) && !import_dx11_image(renderer, nullptr));
+	fixture.backend().set_mode(render_mode::standalone);
+	FGUI_CHECK(!dx11_device(renderer) && !import_dx11_image(renderer, nullptr));
+	FGUI_CHECK(!renderer.get_resource_stats().m_live_images && !fixture.m_upload.m_calls);
 }
 
 FGUI_TEST(renderer_target_handles) {

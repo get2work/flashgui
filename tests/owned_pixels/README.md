@@ -2,7 +2,7 @@
 
 `owned_pixels` is a separate x64 regression executable, **not** a library feature. It exercises both public initializers in each [owned mode](../owned_tests.md). The existing [external tests](../gpu_tests.md) use application-owned WARP devices and swapchains; they share [pixel_scene.h](../pixel_scene.h), not the instrumented backend objects.
 
-Each case covers DX11 and DX12. `pixels_standalone` and `pixels_transparent` use `render_mode::standalone`; `pixels_hosted` and `pixels_composition` use `render_mode::caller_window`. In each pair the first window is opaque, the second uses premultiplied alpha. For `render_mode::hosted` without a swapchain see the [drawing mode matrix](../../docs/testing.md#drawing-mode-regressions).
+Each of the four mode cases covers DX11 and DX12. `pixels_standalone` and `pixels_transparent` use `render_mode::standalone`; `pixels_hosted` and `pixels_composition` use `render_mode::caller_window`. In each pair the first window is opaque, the second uses premultiplied alpha. For `render_mode::hosted` without a swapchain see the [drawing mode matrix](../../docs/testing.md#drawing-mode-regressions).
 
 ## Build and run
 
@@ -11,6 +11,7 @@ Use the [build prerequisites](../../docs/build.md), Windows, a desktop-capable t
 ```bat
 MSBuild.exe tests\owned_pixels\owned_pixels.vcxproj /t:Build /p:Configuration=Debug /p:Platform=x64 /p:SolutionDir=%CD%\
 x64\Debug\owned_pixels.exe --list
+x64\Debug\owned_pixels.exe --case pixels_import_dx11
 x64\Debug\owned_pixels.exe --case pixels_standalone
 x64\Debug\owned_pixels.exe --case pixels_transparent
 x64\Debug\owned_pixels.exe --case pixels_hosted
@@ -29,7 +30,9 @@ Never define the test macro on the library or a consumer. Each backend has one g
 
 ## Scope and oracle
 
-Each worker runs DX11 twice, then DX12 twice, requesting two then three buffers per API with vsync off. No live DX12 device is deliberately carried across initialization. The standalone initializer shows its own window on the private desktop. Caller-window cases reuse one hidden, nonactivating popup (`WS_EX_NOREDIRECTIONBITMAP` for composition); each API starts at 128 × 81. The test verifies the caller still owns a hidden HWND after shutdown. It checks actual buffer and swapchain dimensions against both the client and FlashGUI dimensions, requested count, single sampling, format and alpha mode. Composition requires premultiplied alpha. Normalize pitched rows to RGBA8 UNORM; DX11 composition is BGRA8, the rest RGBA8.
+`pixels_import_dx11` alone uses one standalone DX11 window and one submitted frame. Import the resolved texture before a 4x MSAA clear and resolve. Reject null, multisampled, sRGB and mid-frame imports. Drop caller references, record an 8 × 4 image, unload it before submission and require its exact premultiplied pixels over transparent black, then check stale-handle rejection after replacement. The readback serializes work; this is not an in-flight retirement test.
+
+For the four mode cases, each worker runs DX11 twice, then DX12 twice, requesting two then three buffers per API with vsync off. No live DX12 device is deliberately carried across initialization. The standalone initializer shows its own window on the private desktop. Caller-window cases reuse one hidden, nonactivating popup (`WS_EX_NOREDIRECTIONBITMAP` for composition); each API starts at 128 × 81. The test verifies the caller still owns a hidden HWND after shutdown. It checks actual buffer and swapchain dimensions against both the client and FlashGUI dimensions, requested count, single sampling, format and alpha mode. Composition requires premultiplied alpha. Normalize pitched rows to RGBA8 UNORM; DX11 composition is BGRA8, the rest RGBA8.
 
 - DX11 copies buffer 0 to a staging texture on the immediate context, flushes, then polls [read mapping](https://learn.microsoft.com/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-map) with `DO_NOT_WAIT`. Only `S_OK` permits CPU access.
 - DX12 copies the **current** buffer via a separate direct list on the supplied creating queue, transitioning `PRESENT → COPY_SOURCE → PRESENT`. Use `GetCopyableFootprints` and a [readback buffer](https://learn.microsoft.com/windows/win32/direct3d12/readback-data-using-heaps) in `COPY_DEST`. A new zero-initialized fence must signal and complete value 1 on that queue before mapping. Signal failure, removal, `UINT64_MAX` or timeout terminates only the worker without unwinding in-flight resources. Both APIs bound readback polling to 10 s and release local back-buffer references before returning.

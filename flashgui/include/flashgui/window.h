@@ -41,6 +41,14 @@ namespace fgui {
 		bool needs_resize() const { return m_needs_resize; }
 		void resize_complete() { m_needs_resize = false; }
 		bool minimized() const; // width/height keep the last non-zero size meanwhile
+
+		/*
+		* @brief On the window thread, before begin_frame. Checks now, independent of pacing and state().
+		* @return True if closed, hidden, minimized, cloaked, off all monitors, empty or fully covered by opaque windows.
+		* Partial or uncertain coverage counts as visible.
+		*/
+		bool covered_now() const noexcept;
+
 		HINSTANCE get_instance() const { return m_hinstance; }
 		DWORD get_pid() const { return m_pid; }
 

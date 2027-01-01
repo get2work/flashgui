@@ -461,8 +461,9 @@ namespace fgui {
 		bool m_has_pointer = false;
 		uint64_t m_hover = 0;
 		uint64_t m_hover_surface = 0;
-		uint64_t m_press = 0;        // the control that holds the left button, if any
+		uint64_t m_press = 0;        // drag owner, normally the left button
 		uint64_t m_right_press = 0;
+		uint8_t m_viewport_button = 0; // while m_press: bit of a viewport drag, zero for other controls
 		uint8_t m_ui_buttons = 0;    // that went down over the ui
 		uint8_t m_host_buttons = 0;  // that are held but not ours
 		s_ui_grab m_grab{}, m_next_grab{};     // the second is for the next frame

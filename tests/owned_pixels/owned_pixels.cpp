@@ -266,6 +266,73 @@ namespace {
 	}
 }
 
+FGUI_TEST(pixels_import_dx11) {
+	if (!owned_worker("pixels_import_dx11"))
+		return;
+	disable_text_service();
+	c_readback capture(gpu_api::dx11, 2, false);
+	{
+		c_session session;
+		FGUI_CHECK(initialize_unpaced_dx11(2));
+		pump();
+		auto* device = dx11_device(*render);
+		FGUI_CHECK(device && !import_dx11_image(*render, nullptr));
+		ComPtr<ID3D11DeviceContext> immediate;
+		device->GetImmediateContext(&immediate);
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = 8;
+		desc.Height = 4;
+		desc.MipLevels = desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.SampleDesc.Count = 4;
+		desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		ComPtr<ID3D11Texture2D> target, resolved;
+		ComPtr<ID3D11RenderTargetView> output;
+		ComPtr<ID3D11ShaderResourceView> view;
+		FGUI_CHECK(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &target)));
+		FGUI_CHECK(SUCCEEDED(device->CreateRenderTargetView(target.Get(), nullptr, &output)));
+		FGUI_CHECK(SUCCEEDED(device->CreateShaderResourceView(target.Get(), nullptr, &view)));
+		FGUI_CHECK(!import_dx11_image(*render, view.Get()));
+		desc.SampleDesc.Count = 1;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		desc.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+		FGUI_CHECK(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &resolved)));
+		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+		srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srv.Texture2D.MipLevels = 1;
+		srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+		FGUI_CHECK(SUCCEEDED(device->CreateShaderResourceView(resolved.Get(), &srv, &view)));
+		FGUI_CHECK(!import_dx11_image(*render, view.Get()));
+		srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		FGUI_CHECK(SUCCEEDED(device->CreateShaderResourceView(resolved.Get(), &srv, &view)));
+		const auto image = import_dx11_image(*render, view.Get());
+		const auto size = render->image_size(image);
+		FGUI_CHECK(render->is_valid(image) && size.m_x == 8 && size.m_y == 4);
+		FGUI_CHECK(render->get_resource_stats().m_live_images == 1);
+
+		// the import is live, not a snapshot of the texture at registration
+		const float color[] = { 64.f / 255.f, 0.f, 32.f / 255.f, 128.f / 255.f };
+		immediate->ClearRenderTargetView(output.Get(), color);
+		immediate->ResolveSubresource(resolved.Get(), 0, target.Get(), 0, srv.Format);
+		render->begin_frame();
+		FGUI_CHECK(!dx11_device(*render) && !import_dx11_image(*render, view.Get()));
+		view.Reset();
+		resolved.Reset();
+		render->draw_image(image, { 0, 0 }, { 8, 4 });
+		render->unload_image(image);
+		FGUI_CHECK(!render->is_valid(image) && render->get_resource_stats().m_pending_releases == 1);
+		end(capture, 1);
+		pixels expected(capture.frame().size(), transparent);
+		for (size_t row = 0; row < 4; ++row)
+			std::fill_n(expected.data() + row * window->width, 8, rgba{ 64, 0, 32, 128 });
+		compare("import", capture.frame(), expected, window->width, window->height);
+		FGUI_CHECK(!render->get_resource_stats().m_pending_releases);
+		const auto replacement = render->load_image(white.data(), 1, 1);
+		FGUI_CHECK(replacement && replacement != image && !render->is_valid(image));
+	}
+	capture.check_messages();
+}
+
 FGUI_TEST(pixels_standalone) {
 	run("pixels_standalone", owned_mode::standalone);
 }

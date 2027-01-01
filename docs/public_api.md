@@ -15,7 +15,7 @@ language mode. See [build](build.md) and [architecture](architecture.md).
 | --- | --- |
 | [flashgui.h](../flashgui/include/flashgui.h) | Default DX12 standalone and host-window creation, shared lifecycle, renderer, window, input and Win32 provider. No native D3D device argument, but Windows, DirectWrite and DirectXMath types are visible. |
 | [flashgui_dx12.h](../flashgui/include/flashgui_dx12.h) | Includes the umbrella and `flashgui/hosted.h`; adds external DX12 initialization and the DX12 hosted calls `initialize_hosted`, `begin_frame_hosted`, `record_uploads_hosted` and `report_submitted`. |
-| [flashgui_dx11.h](../flashgui/include/flashgui_dx11.h) | Includes the umbrella and `flashgui/hosted.h`; adds the three DX11 entry points and the DX11 hosted calls `initialize_hosted` and `begin_frame_hosted`. |
+| [flashgui_dx11.h](../flashgui/include/flashgui_dx11.h) | Includes the umbrella and `flashgui/hosted.h`; adds DX11 initialization, [standalone image import](#standalone-dx11-images) and the DX11 hosted calls `initialize_hosted` and `begin_frame_hosted`. |
 | [flashgui/renderer.h](../flashgui/include/flashgui/renderer.h), [flashgui/window.h](../flashgui/include/flashgui/window.h) | `c_renderer`, `c_window`. |
 | [flashgui/window_desc.h](../flashgui/include/flashgui/window_desc.h), [flashgui/frame_pacing.h](../flashgui/include/flashgui/frame_pacing.h) | `s_window_desc`, `s_window_state`, `s_window_region`; `s_frame_pacing`. Included by the two above. See [Windows of the library](#windows-of-the-library) and [Frame rate and slowdown](#frame-rate-and-slowdown). |
 | [flashgui/vec2.h](../flashgui/include/flashgui/vec2.h), [flashgui/handles.h](../flashgui/include/flashgui/handles.h), [flashgui/draw_list.h](../flashgui/include/flashgui/draw_list.h) | Vectors, handles, `s_context_config`, context status and retention statistics, rectangle and exposed command data. |
@@ -746,6 +746,20 @@ panel.remove(status);                                 // the next draw shows jus
 - **Rebuild** the static library and its callers together for `remove` and nine-slice support: batch storage changed.
 - Not possible: scaling, turning or tinting a whole batch, layers or other batches inside, italic text. One very long text is one item, so add it line by line.
 
+## Standalone DX11 images
+
+In `flashgui_dx11.h` (include `<d3d11.h>` to use the native interfaces):
+
+```text
+ID3D11Device* dx11_device(c_renderer& renderer) noexcept;
+image_handle import_dx11_image(c_renderer& renderer, ID3D11ShaderResourceView* view);
+```
+
+- **Standalone DX11 only**, e.g. `initialize_dx11(desc)` then `dx11_device(*render)`. Both calls return null for a caller HWND, external chain, hosted renderer, DX12, stopped renderer, lost device or open frame. Use the render thread between frames, never from a callback into the renderer. The device is borrowed until loss or shutdown; do not release it. `GetImmediateContext` gives you a separate reference to release.
+- Create your own offscreen attachments on that device. Import a live, single-sample, non-array `Texture2D` SRV with format `DXGI_FORMAT_R8G8B8A8_UNORM`. The shader samples level zero of the view; `image_size` reports that mip's pixels. Supply **premultiplied** RGBA in the UI's color space (or opaque pixels). No conversion, sRGB decode or pixel validation. Null, foreign and unsupported views or no free slot give an empty handle.
+- Import once per view. Each import retains the SRV and texture, not a copy. Submit all writes on the same immediate context **before** `begin_frame`: unbind outputs, resolve MSAA to the single-sample image, end queries and leave no conflicting bindings or maps. Rebind your own state each time: standalone submission resets immediate state, skipped frames need not. No concurrent use, cross-device synchronization or access to the library's swapchain.
+- Draw with `draw_image` or `draw_image_desc` inside the frame. Only write again after `end_frame` or `abandon_frame` returns. Immediate-context ordering does not require a CPU wait between passes. Replace the image on target resize and call `unload_image` on the old handle, not every frame: [retirement can block](resource_lifetime.md#from-draw-to-retirement-today). Drop your own references before shutdown and recreate everything on a replacement device.
+
 ## Images, fonts and numeric handles
 
 ```text
@@ -1059,6 +1073,7 @@ void fgui::wait_for_frame() noexcept;                                         //
   ends the slowdown, never the limit, and closing is noticed within 0.1 s. For a low rate use the slowdown: with a limit of 10 input can show 0.1 s late.
 - **Covered** means that opaque windows hide the whole client area, or that it is on another virtual desktop or outside of all monitors. It is looked up at most every 100 ms.
   A window above that is see-through without telling Windows makes yours slow although it is visible.
+- **Before your own pass**, call `bool c_window::covered_now() const noexcept` on the window thread before `begin_frame`. This checks the current client even with pacing off. It does not use the last Present result or read or update `state().m_covered`. A missing, hidden, minimized, cloaked, off-monitor or empty window also returns true. Otherwise only full coverage by opaque top-level windows above the root counts. The search ignores tool, transparent, no-redirection and shaped windows, and layered windows without proven opacity. This is a window-system estimate, not a pixel test. Keep pumping messages and recheck after a bounded wait: uncovering need not send your window a message.
 - Several windows on one thread: the thread waits for the earliest. For exact rates of each use `frame_wait::manual` with `wait_for_frame` (`two_windows` in the same file).
 - A stopped context makes at most 100 loops per second, unless its pacing is off. The same if a frame could not be presented although the window can be seen.
 - **A failed resize** is tried again after 50 ms, then after twice as long each time, at most a second. Nothing can be drawn meanwhile, except on D3D12 with buffers of the old size, so the loop waits for
@@ -1123,9 +1138,9 @@ Everything that `ui.h` declares is built.
 
 | | Built | |
 | --- | --- | --- |
-| Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `event_owned`, `next_pointer_event`, `shortcut_pressed`, `stats`, `problem` | |
+| Frame and report | `begin_frame`, `end_frame`, `output`, `event_used`, `event_owned`, `next_pointer_event`, `next_viewport_event`, `shortcut_pressed`, `stats`, `problem` | |
 | Containers | `window`, `group`, `row`, `check_row`, `columns`, `scroll_area`, `popup`, `open_popup`, `close_popup`, `push_id`, `disabled` | |
-| Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `toggle`, `radio`, `combo`, `list_box`, `table`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper`, `range_slider` (`float`, `int`), `text_field`, `color_field`, `keybind`, `space` | |
+| Controls | `label`, `section`, `progress`, `badge`, `button`, `checkbox` (two or three states), `leading_checkbox` (bool), `toggle`, `radio`, `combo`, `list_box`, `table`, `tabs`, `nav_list`, `tree_row`, `menu_item`, `slider`, `stepper`, `range_slider` (`float`, `int`), `text_field`, `color_field`, `keybind`, `space` | |
 | Display | `plot(key, samples, count, desc = {})` returns `s_ui_plot_result` | [Read-only line or bars](ui.md#plots), CPU recording only so far |
 | Notices | `tooltip`, `notify`, `dismiss_notice`, `clear_notices`, `shortcut_text` | |
 | Look | `set_style`, `style`, `current_style`, `override_style`, `override_color`, `override_metric`, `override_painter`, `s_ui_style::set_painter` | [Custom styles](ui.md#themes-scale-and-density), nine presets in two densities |
@@ -1344,6 +1359,10 @@ looks different without input, negative for never) and `m_lost_id`. With `c_win3
 
 `item_at(c_ui_key, ui_role, const s_rectf&)` returns an `s_ui_item` with the same routing as `item` but no effect on the flow cursor or measured extent. Bounds are logical offsets from the content or current row cell origin; empty or nonfinite bounds register nothing. See [manual placement](ui.md#your-own-controls).
 
+`ui_role::viewport` is a custom item, not a renderer. Both `item` and `item_at` give it slider navigation keys and capture the first left or right drag, including movement and release outside its bounds. Use `next_viewport_event` with a zero-based cursor per viewport and frame for pointer events, navigation key down/up and vertical wheel in order. It includes delayed pointer and key events that have no current `event_owned` index. Wheel input never waits. A right drag does not request a context menu. See [routing and cancellation](ui.md#your-own-controls).
+
+`s_ui_result leading_checkbox(c_ui_key key, std::string_view label, bool& value)` places the indicator before the label. Same whole-row hit area, painter, focus and result as `checkbox`.
+
 `stats().m_problem_count` and `problem(index)` report mistakes, such as the same name twice in one scope. Debug builds also write them to the debug output.
 
 ### Keyboard
@@ -1371,6 +1390,9 @@ the UI.** Tab belongs to the UI from the start; a left click outside of the UI t
 **Planned, not callable today** except where marked implemented. These sketches
 describe migration, not final signatures. See [decisions](decisions.md) and [roadmap](roadmap.md).
 
+- **UI (implemented):** opt into `ui_role::viewport` for custom dual-button drags and wheel input, or `leading_checkbox` for a left-hand check. Rebuild with the updated library. Older role numbers and the standard checkbox layout are unchanged; add the new role to exhaustive switches.
+- **`c_window::covered_now()`** is additive. Link the updated library to query visibility before a frame. Coverage also recognizes clients at screen origin and ignores windows whose extended style cannot be read.
+- **[Standalone DX11 images](#standalone-dx11-images) (implemented):** additive. Link the updated library to use the two free functions; existing image calls need no changes.
 - **Managed targets:** rebuild the library and all callers together; `c_renderer` and `s_resource_stats` changed layout. The appended `m_live_targets` makes five-name structured bindings ill-formed. Add a sixth name or access members by name.
 - **Hosted rendering (implemented):** additive ([Hosted rendering](#hosted-rendering)). One static library holds both
   backends, so a DX11-only host links the DX12 import libraries too.

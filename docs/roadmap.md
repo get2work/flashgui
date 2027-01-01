@@ -429,6 +429,8 @@ Core coordinated this documentation-only pass at `5886689` plus seven pre-existi
 
 **Status:** CPU previews implemented; GPU viewports planned. **Objective:** Render interactive model previews as ordered UI content, not a game engine.
 
+**Partial interop:** [Standalone DX11 image import](public_api.md#standalone-dx11-images) lets a caller composite its own resolved offscreen pass. No built-in GPU viewport, P07 producer or DX12 import. In `run_f02`, Debug and Release built and passed `renderer_target_dx11_import_rejected` on the recording backend. Debug also passed `pixels_import_dx11` on the Microsoft Basic Render Driver with the D3D debug layer off (import, rejection, resolve, unload and exact pixels). No Release pixel run or hardware validation in this batch. Device mismatch, loss and delayed in-flight retirement remain unverified.
+
 **Exists today:** [CPU preview](../flashgui/include/flashgui/preview.h) with depth, optional back-face culling, textured flat lighting and a bounded triangular OBJ subset (P15-002). The Graphics page demonstrates orbit, pan, zoom and face picking (P15-003). **Required changes:** Isolate mesh pipelines and compose through P07 targets.
 
 **Dependencies:** P07, P03, P05-002; P10 only for optional UI routing adapter. **Affected modules:** Proposed viewport module, asset loader, specialized shaders and DX adapters. **Responsible:** 3D Graphics Engineer, DirectX Engineer, Shader Engineer, GPU Validation Reviewer.
