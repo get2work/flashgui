@@ -6,7 +6,7 @@ A small C++17 GUI library for Direct3D 11 and 12 on Windows, for tools, overlays
 
 <img src="docs/images/example.png" width="1000" alt="The FlashGUI demo gallery: page navigation, a list of profiles, sliders, a stepper, a color field and Save and Revert buttons on a dark theme">
 
-<sub>The pictures are the library's own draw commands painted on the CPU, not screenshots of a window.</sub>
+<sub>The gallery pictures are the library's own draw commands painted on the CPU, not screenshots of a window.</sub>
 
 ## What it does
 
@@ -29,6 +29,17 @@ A small C++17 GUI library for Direct3D 11 and 12 on Windows, for tools, overlays
 <img src="docs/images/notices.png" width="410" alt="Info, success, warning and error notifications stacked over a page of buttons and fields">
 <img src="docs/images/themes.png" width="410" alt="The same settings group in the Azure, Vermilion, Tundra and Mint themes">
 <br><sub>Notifications over a page of the gallery; one panel in four of the themes.</sub>
+</p>
+
+## Built with FlashGUI
+
+[Mesh Tool](https://github.com/get2work/rt_meshtool) uses FlashGUI to lay out the controls around the preview and handle mouse and keyboard input.
+Mesh Tool renders the 3D model itself and displays the result through `fgui::import_dx11_image`.
+
+<p>
+<a href="docs/images/mesh_tool_editor.png"><img src="docs/images/mesh_tool_editor.png" width="48%" alt="Mesh Tool editor with Accessories selected, a 3D model in the center and four accessory options on the right"></a>
+<a href="docs/images/mesh_tool_library.png"><img src="docs/images/mesh_tool_library.png" width="48%" alt="Mesh Tool library with Crimson Frost selected, a 3D preview and the model details panel"></a>
+<br><sub>Editor and library screenshots from the Mesh Tool v0.1.8 read-only demo.</sub>
 </p>
 
 ## Quick start
